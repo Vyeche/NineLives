@@ -83,7 +83,17 @@ def size_px(conf: str = "") -> int:
         return 128
 
 
-CAT_PX = size_px()           # the cat on the desktop (px, scaled from the 192 px frames with cairo); read
+def _size_from_argv() -> int:
+    """The size the launcher recorded when it started this panel (--size N), so the panel draws at
+    the size the launcher sized it for even if the setting changes in between."""
+    try:
+        i = sys.argv.index("--size")
+        return max(16, int(sys.argv[i + 1]))
+    except (ValueError, IndexError):
+        return 0
+
+
+CAT_PX = _size_from_argv() or size_px()   # the cat on the desktop (px, scaled from the 192 px frames with cairo); read
                              # when the panel starts (the launcher starts it again when the setting changes)
 DOCK = 72                    # what the bottom of each output keeps for the dock (COSMIC's: 72 px)
 TOP_BAR = 36                 # and the top for the panel bar
@@ -1478,7 +1488,7 @@ def supervise(args) -> int:
                     continue
                 if not planned:                      # (a restart we asked for isn't a crash)
                     restarts.append(now)
-                inner = [sys.executable or "python3", os.path.abspath(__file__), "run", "--supervisor", str(os.getpid())]
+                inner = [sys.executable or "python3", os.path.abspath(__file__), "run", "--supervisor", str(os.getpid()), "--size", str(size)]
                 if args.main_pid:
                     inner += ["--main-pid", str(args.main_pid)]
                 if args.main_socket:
@@ -1550,6 +1560,7 @@ def parse(argv) -> "object":
     p.add_argument("--out", default="", help="run: the output's size, WxH (instead of --probe)")
     p.add_argument("--at", default="", help="run: where the cat sits first, X,Y on its output")
     p.add_argument("--supervisor", type=int, default=0)
+    p.add_argument("--size", type=int, default=0, help="run: the cat's size in px (the launcher passes it)")
     p.add_argument("--main-pid", type=int, default=0)
     p.add_argument("--main-socket", default="")
     p.add_argument("--output", default="", help="start: the output's name (default: the one in use)")

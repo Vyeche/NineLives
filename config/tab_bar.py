@@ -3428,6 +3428,8 @@ def _cat_tick_one(tm, bar, st, now: float) -> None:
     st["seen"] = seen
     if mode in DRAWN and not _cat_ready(tm, bar, st):
         return
+    if st.get("path"):                               # a walk paused while the cat was hidden: go on
+        _timer_on("walk")
     _bubble_refit(tm, bar, st, now)
     asleep = _cat_base(now)[0] == "asleep"
     events = []

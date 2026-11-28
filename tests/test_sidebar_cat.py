@@ -557,6 +557,7 @@ class Climbing(PicturesStay):
         clock = [5000.0]
         seen = []
         steps = [0.02, 0.05, 0.033, 0.04, 0.01]                      # an uneven timer
+        tb._cat["quiet_since"] = clock[0]                            # awake on the test's own timeline
         with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
             start = clock[0]
             tb._cat_walk_tick()
