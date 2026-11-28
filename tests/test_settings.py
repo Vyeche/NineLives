@@ -73,7 +73,7 @@ class Reading(SettingsCase):
     def test_defaults_with_no_files(self):
         got = {k: self.s.value(k, self.conf, self.state, compact=True) for k in self.s.ROWS if k and k != "edit"}
         self.assertEqual(got, {"sounds": "on", "volume": "100%", "soundset": "NineLives", "cat": "shown",
-                               "catsize": "large", "cattalk": "on", "catsounds": "on", "cateyes": "on", "quests": "on", "buttons": "shown", "commands": "off", "tips": "on"})
+                               "catsize": "large", "catgender": "she", "cattalk": "on", "catsounds": "on", "cateyes": "on", "quests": "on", "buttons": "shown", "commands": "off", "tips": "on"})
 
     def test_switch_files_read_back(self):
         for key, (_label, name, (on, off), _d) in self.s.TOGGLES.items():
@@ -156,12 +156,33 @@ class Reading(SettingsCase):
         self.assertEqual(set(self.s.SIZE_VALUES), set(nine.CAT_SIZES))               # the same three sizes
         self.assertEqual(self.s.SIZE_VALUES[0], nine.DEFAULT_SIZE)
 
+    def test_the_cat_gender(self):
+        conf = self.conf
+        self.assertEqual(self.s.value("catgender", conf, self.state), "she")      # no file: she
+        self.assertEqual(self.s.ROWS.index("catgender"), self.s.ROWS.index("catsize") + 1)   # with the cat rows
+        self.assertTrue(self.s.change("catgender", conf, 1))
+        self.assertEqual(self.s.value("catgender", conf, self.state), "he")
+        with open(os.path.join(conf, "cat-gender"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "he")              # what tab_bar.py, cat-float.py and kitty-cat gender read
+        self.assertTrue(self.s.change("catgender", conf, -1))
+        self.assertFalse(os.path.exists(os.path.join(conf, "cat-gender")))   # she: no file
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nl_nine_g", os.path.join(os.path.dirname(self.s.__file__), "nine.py"))
+        nine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nine)
+        self.assertEqual(self.s.GENDER_VALUES, nine.CAT_GENDERS)
+        for text, want in (("male\n", "he"), ("female", "she"), ("He", "he"), ("tomcat", "she")):
+            with open(os.path.join(conf, "cat-gender"), "w") as f:
+                f.write(text)
+            self.assertEqual(self.s.value("catgender", conf, self.state), want, text)
+            self.assertEqual(nine.cat_gender(conf), want, text)
+
     def test_list(self):
         self.touch("cat-off")
         self.s.set_volume(self.conf, 35)
         self.assertEqual(self.s.listing(self.conf, self.state).splitlines(),
                          ["Sounds: on", "Volume: 35%", "Sound set: NineLives", "The cat: hidden",
-                          "Cat size: large", "The cat talks: on", "Cat sounds: on", "Eyes follow the mouse: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Full commands in tab names: off",
+                          "Cat size: large", "Cat is: she", "The cat talks: on", "Cat sounds: on", "Eyes follow the mouse: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Full commands in tab names: off",
                           "Prompt tips: on"])
 
     def test_full_commands_is_off_until_its_file_is_there(self):
@@ -372,13 +393,13 @@ class Drawing(SettingsCase):
         self.assertIn(f"{self.s.MUTED}off", out)
 
     def test_narrow_keeps_words_whole(self):
-        out = plain(self.s.render(self.conf, self.state, self.s.ROWS.index("edit"), 24, 17,
+        out = plain(self.s.render(self.conf, self.state, self.s.ROWS.index("edit"), 24, 18,
                                   "kitty 0.51.0 · ~/.config/kitty"))
         self.assertIn("Edit kitty.conf…", out)                 # the short label, not a cut one
         self.assertIn("100%", out)                              # the volume without its bar
         self.assertNotIn("■", out)
         self.assertNotIn("0.51…", out)                          # the header is dropped, never cut
-        self.assertIn("Enter change · Esc close", plain(self.s.render(self.conf, self.state, 0, 28, 19)))
+        self.assertIn("Enter change · Esc close", plain(self.s.render(self.conf, self.state, 0, 28, 20)))
 
     def test_a_very_narrow_pane_never_wraps(self):
         for cols in range(8, 30):

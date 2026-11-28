@@ -3,13 +3,18 @@
 ## Nine, in your sidebar
 
 Nine, a drawn silver tabby (green eyes, a white bib and socks, a teal collar with a gold 9 tag), lives
-on the sidebar's floor under your tabs, all the time. It:
+on the sidebar's floor under your tabs, all the time. She wears a little pink bow on her collar; if
+you'd rather Nine were a he, `kitty-cat gender he` (or **Cat is** in the settings list) gives him a
+plain collar (only the drawing changes: the cat talks as "I", and these pages say "it"). It:
 
 - blinks, and now and then winks, twitches an ear, flicks its tail or glances about;
-- follows your mouse pointer with its eyes while you move it over your terminals (its pupils look
-  that way: left, right, up, down or in between), and looks back at you a few seconds after it
-  stops; asleep, it doesn't look;
-- walks a few steps along the floor every minute or so (never constantly);
+- now and then follows your mouse pointer with its eyes, like a cat: when you start moving it over
+  your terminals after a rest, it notices about half the time and its pupils follow it (left, right,
+  up, down or in between) for a few seconds, then it loses interest and looks back at you; its
+  interest comes back after 20 seconds to a minute, and once in a while it glances at a pointer at
+  rest. Walking, talking or asleep, it doesn't look;
+- walks a few steps along the floor every minute or so (never constantly), seen from the side like a
+  plush toy: four stubby legs stepping in pairs, its head resting on its front, its tail up in a curl;
 - walks up to a tab that starts waiting for you (or just finished) and points at it with its paw:
   along the floor to the sidebar's right edge, then up in a few quick, even hops (and back down the
   same way);
@@ -24,7 +29,8 @@ the end of **+ New tab**, and with no room even for that (or on a kitty that can
 its sidebar) the cat face below is back. While the experimental floating cat (`cat-float.py`) is out
 on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.
 
-**Click it** and its speech bubble floats above it (and moves with it): what needs you first, then
+**Click it** and its speech bubble floats above it (and moves with it, clear of the sidebar's
+edges, as big as its words need): what needs you first, then
 today's quest, a tip, a joke and a word of the day. **Go there ↵** goes to the tab it's about,
 **Next tip ›** (named after what comes next) moves on, **×** in the top right corner closes it, and a
 click anywhere else in the sidebar does too. The words come out letter by letter while its mouth
@@ -44,11 +50,12 @@ kitty-cat talk on | events | off   # how much it says by itself (events: only ab
 kitty-cat sounds on | off          # its meows (on by default)
 kitty-cat eyes on | off            # its eyes follow the mouse (on by default)
 kitty-cat size large | medium | small   # how big it is (large: as big as the floating cat)
+kitty-cat gender she | he          # she wears a little pink bow on her collar (the default); he, a plain one
 kitty-cat off | on                 # hide the cat, or bring it back (at once, no restart)
 ```
 
-The settings list (**Ctrl+Shift+F2**) has the same five rows: **The cat**, **Cat size**, **The cat
-talks**, **Cat sounds**, **Eyes follow the mouse**.
+The settings list (**Ctrl+Shift+F2**) has the same six rows: **The cat**, **Cat size**, **Cat is**,
+**The cat talks**, **Cat sounds**, **Eyes follow the mouse**.
 
 How the eyes know where the pointer is: kitty tells the sidebar nothing about the pointer over it
 (except while you drag a tab or the cat), but every terminal window remembers the cell the pointer

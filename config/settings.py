@@ -6,7 +6,7 @@
     settings.py list      print every setting and its value
 
 Each change is made at once, in the same files the kitty-* shell commands use (in kitty's config
-folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-talk, cat-sounds-off, cat-eyes-off, quests-off,
+folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-gender, cat-talk, cat-sounds-off, cat-eyes-off, quests-off,
 buttons-off, full-commands, tips-off), so the sidebar, the shell commands and this list always agree.
 """
 import hashlib
@@ -41,8 +41,8 @@ TOGGLES = {
                   "A soft meow or mrrp when the cat says something (with the other sounds, at their "
                   "volume). (kitty-cat sounds)"),
     "cateyes": ("Eyes follow the mouse", "cat-eyes-off", ("on", "off"),
-                "The cat's eyes follow the mouse pointer over your terminals, and look back at you "
-                "once it rests. Off: they look ahead. (kitty-cat eyes)"),
+                "Now and then the cat's eyes follow the mouse pointer over your terminals for a few "
+                "seconds, then look back at you. Off: they look ahead. (kitty-cat eyes)"),
     "quests": ("Quests", "quests-off", ("on", "off"),
                "Shortcut quests and badges; the next one shows under + New tab. Badges are kept. (kitty-quests)"),
     "buttons": ("Sidebar buttons", "buttons-off", ("shown", "hidden"),
@@ -55,20 +55,23 @@ TOGGLES = {
              "A tip or your next quest under each new shell prompt. (kitty-tips)"),
 }
 LABELS = {k: v[0] for k, v in TOGGLES.items()}
-LABELS.update(volume="Volume", catsize="Cat size", cattalk="The cat talks", edit="Edit kitty.conf in your editor…")
+LABELS.update(volume="Volume", catsize="Cat size", catgender="Cat is", cattalk="The cat talks",
+              edit="Edit kitty.conf in your editor…")
 TALK_VALUES = ("on", "events only", "off")   # in the cat-talk file: (missing), events, off
 SIZE_VALUES = ("large", "medium", "small")   # in the cat-size file: (missing), medium, small (nine.py's CAT_SIZES)
+GENDER_VALUES = ("she", "he")                # in the cat-gender file: (missing), he (nine.py's CAT_GENDERS)
 DESCRIPTIONS = {k: v[3] for k, v in TOGGLES.items()}
 DESCRIPTIONS.update(
     volume="How loud the tab sounds are, 5–100 %. You hear the new level. (kitty-sounds volume N)",
     catsize="How big Nine is: large (as big as the floating cat), medium or small. A sidebar full of "
             "tabs makes it smaller to fit. (kitty-cat size)",
+    catgender="She wears a little pink bow on her collar; he, a plain collar. (kitty-cat gender)",
     cattalk="On: the cat speaks up by itself now and then, briefly (a tab needs you or finished, a "
             "badge, a tip), never while you type. Events only: no tips. Off: only when you click it. "
             "(kitty-cat talk)",
     edit="Opens kitty.conf in your editor; Ctrl+Shift+F5 reloads it after you save.")
 # the rows in order; None is a blank line
-ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "cattalk", "catsounds", "cateyes", "quests", "buttons", "commands", "tips",
+ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "catgender", "cattalk", "catsounds", "cateyes", "quests", "buttons", "commands", "tips",
         None, "edit")
 OFF_VALUES = {"off", "hidden"}
 SHORT_LABELS = {"edit": "Edit kitty.conf…", "buttons": "Buttons", "commands": "Full commands",
@@ -202,6 +205,30 @@ def set_cat_size(conf: str, v: str) -> None:
     os.replace(path + ".tmp", path)
 
 
+def cat_gender(conf: str) -> str:
+    """she or he (the cat-gender file: he or male; else she)."""
+    try:
+        with open(os.path.join(conf, "cat-gender"), encoding="utf-8") as f:
+            v = f.read(32).strip().lower()
+    except OSError:
+        return "she"
+    return "he" if v in ("he", "male") else "she"
+
+
+def set_cat_gender(conf: str, v: str) -> None:
+    path = os.path.join(conf, "cat-gender")
+    if v != "he":
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(conf, exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write("he\n")
+    os.replace(path + ".tmp", path)
+
+
 def badges(state: str) -> int:
     try:
         with open(os.path.join(state, "badges"), encoding="utf-8") as f:
@@ -223,6 +250,8 @@ def value(key: str, conf: str, state: str, compact: bool = False) -> str:
         return "events" if compact and v == "events only" else v
     if key == "catsize":
         return cat_size(conf)
+    if key == "catgender":
+        return cat_gender(conf)
     if key not in TOGGLES:
         return ""
     on = is_on(key, conf)
@@ -315,6 +344,9 @@ def change(key: str, conf: str, step: int = 1, wrap: bool = False) -> bool:
     if key == "catsize":
         i = SIZE_VALUES.index(cat_size(conf))
         set_cat_size(conf, SIZE_VALUES[(i + (1 if step > 0 else -1)) % len(SIZE_VALUES)])
+        return True
+    if key == "catgender":
+        set_cat_gender(conf, "he" if cat_gender(conf) == "she" else "she")
         return True
     if key not in TOGGLES:
         return False

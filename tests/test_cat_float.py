@@ -61,6 +61,16 @@ class Geometry(unittest.TestCase):
         alone = cf.layout(cat, None, (9, 18), (1920, 1200))
         self.assertEqual((alone["cols"], alone["rows"], alone["margin"]), (15, 8, cat))
 
+    def test_the_bubble_keeps_clear_of_the_edges(self):
+        m = cf.BUBBLE_MARGIN
+        self.assertGreaterEqual(m, 8)
+        for cat in ((0, 900), (1920 - 128, 900), (900, 0), (900, 1200 - 128)):
+            lay = cf.layout(cat, (300, 120), (9, 18), (1920, 1200), 128)
+            bx = lay["margin"][0] + lay["bubble"][0]
+            by = lay["margin"][1] + lay["bubble"][1]
+            self.assertTrue(m <= bx <= 1920 - m - 300, (cat, bx))
+            self.assertTrue(cf.TOP_BAR + m <= by <= 1200 - m - 120, (cat, by))
+
     def test_cell_pos_and_drag(self):
         self.assertEqual(cf.cell_pos(100, 40, 9, 18), (11, 2, 1, 4))
         self.assertEqual(cf.drag_to((500, 600), (20, 30), (25, 10)), (505, 580))

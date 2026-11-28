@@ -96,7 +96,7 @@ k "ninelives cat"           "Ask the cat: the helper cat in this tab (Ctrl+Alt+C
 k "kitty-quests"            "Quests + badges: use a shortcut once to earn it (off / on)"
 k "kitty-tips"              "Show a random tip (kitty-tips all / off / on)"
 k "kitty-sounds"            "Hear each sound (volume 5-100 / classic / off / on)"
-k "kitty-cat"               "The cat: off / on, size large|medium|small, talk on|events|off, sounds on|off, eyes on|off"
+k "kitty-cat"               "The cat: off / on, size large|medium|small, gender she|he, talk on|events|off, sounds on|off, eyes on|off"
 k "kitty-buttons"           "The sidebar's search field, buttons and × (off / on)"
 k "kitty-commands"          "A running command's tab shows git push, not its arguments (full / short)"
 h "Kittens (type in any tab)"

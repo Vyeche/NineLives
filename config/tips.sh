@@ -53,6 +53,9 @@ _nl_play() {  # _nl_play VOLUME FILE: VOLUME on paplay's scale (65536 = full); a
   else paplay --volume="$1" "$2" 2>/dev/null; fi
 }
 _nl_conf="${KITTY_CONFIG_DIRECTORY:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}"   # this kitty's config folder (switch files live here)
+_nl_cat_gender() {  # she or he: the cat-gender file (he or male; else she), as nine.py's cat_gender
+  case "$(cat "$_nl_conf"/cat-gender 2>/dev/null | tr 'A-Z' 'a-z' | tr -d '[:space:]')" in he|male) echo he;; *) echo she;; esac
+}
 kitty-tips() {
   case "${1:-}" in
     off) touch "$_nl_conf"/tips-off && echo "kitty tips off (kitty-tips on to bring them back)";;
@@ -124,20 +127,23 @@ kitty-cat() {
     "eyes on")     rm -f "$_nl_conf"/cat-eyes-off && echo "the cat's eyes follow the mouse again";;
     "size large")  rm -f "$_nl_conf"/cat-size && echo "the cat is large (as big as the floating cat)";;
     "size medium"|"size small") echo "$2" > "$_nl_conf"/cat-size && echo "the cat is $2 now";;
-    "talk "*|"sounds "*|"size "*|"eyes "*) echo "usage: kitty-cat talk on|events|off   kitty-cat sounds on|off   kitty-cat eyes on|off   kitty-cat size large|medium|small";;
+    "gender she"|"gender female") rm -f "$_nl_conf"/cat-gender && echo "Nine is a she (a little bow on her collar)";;
+    "gender he"|"gender male")    echo he > "$_nl_conf"/cat-gender && echo "Nine is a he (a plain collar)";;
+    "talk "*|"sounds "*|"size "*|"eyes "*|"gender "*) echo "usage: kitty-cat talk on|events|off   kitty-cat sounds on|off   kitty-cat eyes on|off   kitty-cat size large|medium|small   kitty-cat gender she|he";;
     *)   printf '%s\n' "Nine, the cat in the sidebar, sits under your tabs and watches them for you:" \
            "  it walks up to a tab that needs you (or just finished) and points at it" \
            "  it hops when a tab finishes, looks startled when one starts waiting, naps at night" \
            "  click it: what needs you, today's quest, a tip, a joke (Go / Next / ×); drag it about" \
            "  now and then it says something by itself, briefly, with a soft meow" \
-           "  its eyes follow your mouse pointer, and look back at you when it rests" \
+           "  now and then its eyes follow your mouse pointer a few seconds, like a cat's" \
            "With no room for it (a full sidebar), it sits small at the end of \"+ New tab\", or its face:" \
            "  =O.O= !  a tab needs you   =^ω^= ♪  finished   =>.<=  failed   =-.-= zZ  napping" \
            "kitty-cat off | on                 hide it, or bring it back (Ctrl+Alt+C still calls it)" \
            "kitty-cat talk on | events | off   how much it says by itself (now: $(cat "$_nl_conf"/cat-talk 2>/dev/null || echo on))" \
            "kitty-cat sounds on | off          its meows (now: $([ -e "$_nl_conf"/cat-sounds-off ] && echo off || echo on))" \
            "kitty-cat eyes on | off            its eyes follow the mouse (now: $([ -e "$_nl_conf"/cat-eyes-off ] && echo off || echo on))" \
-           "kitty-cat size large | medium | small   how big it is (now: $(cat "$_nl_conf"/cat-size 2>/dev/null || echo large))";;
+           "kitty-cat size large | medium | small   how big it is (now: $(cat "$_nl_conf"/cat-size 2>/dev/null || echo large))" \
+           "kitty-cat gender she | he          she wears a bow on her collar (now: $(_nl_cat_gender))";;
   esac
 }
 kitty-buttons() {
@@ -201,7 +207,7 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
     *) echo "usage: ninelives [settings | cat]"; return 2;;
   esac
   local c="$_nl_conf" B=$'\e[1m' D=$'\e[37m' R=$'\e[0m' n=0 rank next="" vol snd
-  _nl_row() { local pad=$((44 - ${#2})); ((pad < 1)) && pad=1   # pad by characters: ★ is 3 bytes
+  _nl_row() { local pad=$((48 - ${#2})); ((pad < 1)) && pad=1   # pad by characters: ★ is 3 bytes
           printf '  %-8s %s%*s%s%s%s\n' "$1" "$2" "$pad" "" "$D" "$3" "$R"; }
   [ -r "$_nl_state/badges" ] && n=$(grep -c . "$_nl_state/badges")
   # ranks as in tab_bar.py: Kitten 0, House Cat 4, Alley Cat 9, Nine Lives 16 (all)
@@ -215,7 +221,7 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
   printf '%sNineLives%s  %skitty %s · config %s%s\n' "$B" "$R" "$D" \
     "$(kitty --version 2>/dev/null | cut -d' ' -f2)" "$shown" "$R"
   _nl_row sounds "$snd" "kitty-sounds [volume N|off|on|classic]"
-  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), talk $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds $([ -e "$c/cat-sounds-off" ] && echo off || echo on), eyes $([ -e "$c/cat-eyes-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|talk …|sounds …|eyes …]"
+  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), $(_nl_cat_gender), talk $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds $([ -e "$c/cat-sounds-off" ] && echo off || echo on), eyes $([ -e "$c/cat-eyes-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|gender …|talk …|sounds …|eyes …]"
   if [ -e "$c/quests-off" ]; then _nl_row quests "hidden (badges kept: $n/16)" "kitty-quests on"
   else local m=0
        [ -r "$_nl_state/uses" ] && m=$(awk -F'\t' '$2 >= 10' "$_nl_state/uses" | grep -c .)

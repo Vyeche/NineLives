@@ -160,6 +160,24 @@ class Switches(TipsCase):
         self.assertIn("usage", self.sh("kitty-cat size huge"))
         self.assertFalse(self.exists("cat-size"))
 
+    def test_cat_gender(self):
+        out = self.sh("kitty-cat 2>&1; ninelives 2>&1")
+        self.assertIn("(now: she)", out)
+        self.assertNotIn("No such file", out)                              # no file (she): nothing on stderr
+        self.sh("kitty-cat gender he")
+        with open(os.path.join(self.conf, "cat-gender")) as f:
+            self.assertEqual(f.read().strip(), "he")                    # what tab_bar.py and cat-float.py read
+        self.assertIn("(now: he)", self.sh("kitty-cat"))
+        self.assertRegex(self.sh("ninelives"), r"cat\s+shown, large, he,")
+        self.sh("kitty-cat gender female")
+        self.assertFalse(self.exists("cat-gender"))                        # she: no file
+        self.sh("kitty-cat gender male")
+        self.assertTrue(self.exists("cat-gender"))
+        self.sh("kitty-cat gender she")
+        self.assertFalse(self.exists("cat-gender"))
+        self.assertIn("usage", self.sh("kitty-cat gender other"))
+        self.assertFalse(self.exists("cat-gender"))
+
     def test_cat_eyes(self):
         self.assertIn("eyes follow the mouse (now: on)", self.sh("kitty-cat"))
         self.sh("kitty-cat eyes off")

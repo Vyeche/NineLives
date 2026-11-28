@@ -10,7 +10,12 @@ Needs pycairo (python3-cairo).
 Nine: a silver tabby sitting up, with a wide fluffy-cheeked head, rounded ears with pale tufts, big
 green eyes with slit pupils, an M on the forehead, a white muzzle, bib and socks, a teal collar with a
 gold tag shaped like a 9, and a tail curled round its front paws. A dark outline keeps it readable on
-the light and the dark theme.
+the light and the dark theme. Walking, it's seen from the side like a plush toy: a bean of a body on
+four stubby legs, the big head resting on its front end, the tail up in a curl.
+
+She or he (the cat-gender setting): she wears a little pink bow on her collar (config/cat/<size>/,
+the default), he a plain collar (config/cat/he/<size>/: only the frames with a collar; the mouths and
+eyes are the same for both).
 
 The sitting poses are drawn without a mouth: the mouth is a picture of its own (mouth-w, mouth-smile,
 mouth-small, mouth-open, mouth-o), placed over the body, so the cat can talk (lip sync) in any of its
@@ -36,8 +41,12 @@ IRIS, PUPIL = (0.47, 0.80, 0.38), (0.10, 0.11, 0.12)
 COLLAR, TAG, TAG_INK = (0.05, 0.58, 0.62), (0.98, 0.77, 0.22), (0.45, 0.30, 0.02)
 MOUTH_IN, TONGUE = (0.42, 0.16, 0.22), (0.94, 0.48, 0.56)
 BLUSH = (0.96, 0.55, 0.62)
+BOW = (0.91, 0.36, 0.55)                 # her bow: a rose pink, darker than the blush (reads on both themes)
 SLEEPY_Z = (0.60, 0.50, 0.76)            # lavender, like the sidebar cat asleep: reads on both themes
 SIZES = (96, 192, 384)                   # px; the smallest at least as big as the cat on screen is shown
+GENDERS = ("she", "he")                  # the cat-gender setting: she (a bow on the collar) is config/cat/<size>/,
+                                         # he (a plain collar) config/cat/he/<size>/ (the frames with a collar)
+gender = "she"                           # the one being drawn
 OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "cat"))
 UNITS = 114                              # the drawing's square: the cat is 100 tall, room for a hop
 SIT_Y = 4                                # the sitting cat's offset down the square: its tail's outline ends
@@ -74,7 +83,8 @@ EYES_ON = ("idle", "ear", "tail-left", "tail-right", "wave")
 
 def pose(**kw):
     p = {"blink_l": 0.0, "blink_r": 0.0, "mouth": None, "ear": 0.0, "tail": 0.0, "hop": 0.0,
-         "paw": 0.0, "point": 0.0, "look": 0.0, "sleep": False, "blush": False, "eyes": "open"}
+         "paw": 0.0, "point": 0.0, "look": 0.0, "sleep": False, "blush": False, "eyes": "open",
+         "turn": 0.0}
     p.update(kw)
     return p
 
@@ -130,9 +140,14 @@ def eyes(cr, way):
 
 
 def head(cr, p):
-    """The head, centred on (50, 38): ears, the wide cheeky face, eyes, muzzle, nose (no mouth)."""
+    """The head, centred on (50, 38): ears, the wide cheeky face, eyes, muzzle, nose (no mouth).
+    turn (0..1): turned that much towards the right (3/4 at 1): the face's features move over and
+    the far eye narrows (walking; walking left is the mirror image)."""
+    turn = p["turn"]
+    f = 7.0 * turn                                    # how far the features move over
     for side, twitch in ((-1, p["ear"]), (1, 0.0)):  # rounded ears, the left one twitches
-        cr.save(); cr.translate(50 + side * 17, 21); cr.rotate(side * 0.38 - twitch * 0.42)
+        cr.save(); cr.translate(50 + side * 17 + 3 * turn, 21 + (2.5 * turn if side < 0 else 0))
+        cr.rotate(side * 0.38 - twitch * 0.42)
         cr.move_to(-10, 9); cr.curve_to(-8, -2, -4, -13, 0, -14); cr.curve_to(4, -13, 8, -2, 10, 9)
         cr.close_path(); _fill_stroke(cr, FUR)
         cr.move_to(-5.5, 7); cr.curve_to(-4, 0, -2, -7, 0, -8); cr.curve_to(2, -7, 4, 0, 5.5, 7); cr.close_path()
@@ -148,9 +163,12 @@ def head(cr, p):
     cr.curve_to(73, 58, 62, 61, 50, 61); cr.curve_to(38, 61, 27, 58, 23, 52)
     cr.curve_to(22, 50, 20, 49, 16, 49); cr.curve_to(17, 45, 20, 42, 24, 38); cr.close_path()
     _fill_stroke(cr, FUR)
+    cr.save(); cr.translate(f, 0)                     # (the features, turned)
     cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.2); cr.set_line_cap(1); cr.set_line_join(1)
     cr.move_to(42, 25); cr.line_to(45, 19); cr.line_to(50, 24); cr.line_to(55, 19); cr.line_to(58, 25); cr.stroke()   # the M
     for side in (-1, 1):                              # cheek stripes
+        if turn and side > 0:
+            continue                                  # (the near cheek's would run off the face)
         for dy in (0, 4.5):
             cr.move_to(50 + side * 26, 41 + dy); cr.line_to(50 + side * 20, 42 + dy); cr.stroke()
     _ellipse(cr, 45.5, 50, 7.5, 5.5); cr.set_source_rgb(*WHITE); cr.fill()           # the muzzle
@@ -158,6 +176,9 @@ def head(cr, p):
     _ellipse(cr, 50, 56, 6, 3.5); cr.fill()
     look = p["look"] * 2.2
     for x, blink in ((39, p["blink_l"]), (61, p["blink_r"])):
+        cr.save()
+        if turn and x < 50:                           # the far eye, narrower
+            cr.translate(x, 36); cr.scale(1 - 0.22 * turn, 1); cr.translate(-x, -36)
         if p["sleep"] or blink >= 0.85:               # shut: a soft smiling curve
             cr.arc(x, 35.5, 5.2, 0.15 * math.pi, 0.85 * math.pi)
             cr.set_source_rgb(*LINE); cr.set_line_width(2.2); cr.stroke()
@@ -171,6 +192,7 @@ def head(cr, p):
             cr.set_source_rgb(*LINE); cr.set_line_width(1.5); cr.stroke()
             if blink < 0.6:
                 _pupil(cr, x + look, 36.6, 2.6 if wide else 4.4, blink)
+        cr.restore()
     if p["blush"]:
         for x in (32, 68):
             _ellipse(cr, x, 47, 4, 2.2); cr.set_source_rgba(*BLUSH, 0.65); cr.fill()
@@ -183,10 +205,22 @@ def head(cr, p):
         for i, dy in enumerate((-2.5, 0.5, 3.5)):
             cr.move_to(50 + side * 9, 51 + dy * 0.5); cr.line_to(50 + side * 31, 47 + dy * 2.0 + up + i * 0.4)
             cr.stroke()
+    cr.restore()
+
+
+def bow(cr, x, y):
+    """Her little bow, two rounded loops and a knot, centred on (x, y) (on the collar)."""
+    cr.save(); cr.translate(x, y); cr.rotate(-0.12)
+    for side in (-1, 1):
+        cr.move_to(0, 0); cr.curve_to(side * 2.5, -4.2, side * 6.2, -3.8, side * 5.6, 0)
+        cr.curve_to(side * 6.2, 3.8, side * 2.5, 4.2, 0, 0); cr.close_path()
+        _fill_stroke(cr, BOW, 1.2)
+    _ellipse(cr, 0, 0, 1.8, 2.0); _fill_stroke(cr, BOW, 1.1)
+    cr.restore()
 
 
 def collar(cr, cx=50.0, y=62.0, w=13.0):
-    """The teal collar and its gold 9 tag."""
+    """The teal collar and its gold 9 tag; her bow on it (gender "she")."""
     cr.move_to(cx - w, y - 1); cr.curve_to(cx - w * 0.5, y + 3.5, cx + w * 0.5, y + 3.5, cx + w, y - 1)
     cr.set_source_rgb(*LINE); cr.set_line_width(5.6); cr.stroke_preserve()
     cr.set_source_rgb(*COLLAR); cr.set_line_width(3.2); cr.stroke()
@@ -194,6 +228,8 @@ def collar(cr, cx=50.0, y=62.0, w=13.0):
     cr.select_font_face("DejaVu Sans", 0, 1); cr.set_font_size(7.0)
     ext = cr.text_extents("9")
     cr.move_to(cx - ext.x_advance / 2 - 0.2, y + 9.1); cr.set_source_rgb(*TAG_INK); cr.show_text("9")
+    if gender == "she":
+        bow(cr, cx - w * 0.62, y + 1.4)
 
 
 def sitting(cr, p):
@@ -235,43 +271,48 @@ def sitting(cr, p):
 
 
 def walking(cr, step: int):
-    """Walking to the right, chibi style: the same big round head as sitting, a small bean of a body
-    on little paddle paws, bobbing along; the tail a soft curl, swaying. step: 0..WALK_STEPS-1."""
+    """Walking to the right, chibi style, in profile like a plush toy: a horizontal bean of a body
+    on four stubby legs, the big round head resting on its front end (turned 3/4 the way it goes,
+    no neck), the collar where they meet, the tail up from the back in a soft curl. The legs go in
+    diagonal pairs, their tops under the body (the far ones a shade darker); the cat bobs a little
+    as they pass, head and body together, its paws on the floor. step: 0..WALK_STEPS-1."""
     ph = step * 2 * math.pi / WALK_STEPS
-    swing = math.sin(ph)
-    cr.translate(0, -1.8 * abs(math.sin(ph)))         # a gentle bob
 
-    def paw(x, a, near):
-        _ellipse(cr, x + 3.5 * a, 97 - 2.2 * max(0.0, a), 6.2, 4.0)
-        _fill_stroke(cr, WHITE if near else EAR_IN, 2.0)
-    paw(64, -swing, False); paw(34, swing, False)      # far paws, behind the body
-    # the tail: up from the back, a curl at its tip, swaying
-    cr.move_to(28, 80); cr.curve_to(14, 78, 10, 62, 16 + 2 * swing, 54)
-    cr.curve_to(20 + 2 * swing, 48, 28 + 2 * swing, 52, 24 + 2 * swing, 58)
+    def leg(x, pair, near):
+        """A stubby round leg from under the body down to a round paw, in step with its pair (1 or
+        -1): forward and back, lifted a little while it swings forward."""
+        a, fwd = pair * math.sin(ph), pair * math.cos(ph)
+        px, py = x + 3.4 * a, 97.5 - 2.4 * max(0.0, fwd)
+        cr.move_to(x, 80); cr.line_to(px, py - 3)
+        cr.set_source_rgb(*LINE); cr.set_line_width(12.4); cr.stroke_preserve()
+        cr.set_source_rgb(*(FUR if near else FUR_DARK)); cr.set_line_width(7.6); cr.stroke()
+        _ellipse(cr, px + 0.8, py, 6.0, 3.8); _fill_stroke(cr, WHITE if near else EAR_IN, 2.2)
+
+    leg(70, -1, False); leg(32, 1, False)             # far legs, a shade darker
+    leg(60, 1, True); leg(22, -1, True)               # near legs (diagonal pairs); the body hides their tops
+    cr.translate(0, -1.6 * abs(math.cos(ph)))         # the bob (highest as the legs pass): head and body together
+    # the tail: up from the back end, a soft curl at the top, swaying
+    sw = 2.2 * math.sin(ph)                           # (sways)
+    cr.move_to(20, 72); cr.curve_to(8, 68, 5, 52, 9 + sw, 40)
+    cr.curve_to(12 + sw, 32, 22 + sw, 34, 19 + sw, 42)
     cr.set_source_rgb(*LINE); cr.set_line_width(10.0); cr.stroke_preserve()
     cr.set_source_rgb(*FUR); cr.set_line_width(5.2); cr.stroke()
-    cr.move_to(26, 92); cr.curve_to(22, 76, 34, 68, 52, 68)          # the body: a short round bean
-    cr.curve_to(70, 68, 80, 76, 76, 90); cr.curve_to(74, 97, 30, 98, 26, 92); cr.close_path()
+    cr.move_to(7.5, 55); cr.line_to(12.5, 54); cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.0); cr.stroke()   # a ring
+    # the body: a horizontal bean, rounder at the back, its front under the head
+    cr.move_to(20, 66)
+    cr.curve_to(30, 58, 62, 57, 74, 63); cr.curve_to(84, 68, 84, 83, 74, 86)
+    cr.curve_to(58, 90, 32, 90, 20, 86); cr.curve_to(10, 82, 10, 70, 20, 66); cr.close_path()
     _fill_stroke(cr, FUR)
-    cr.move_to(42, 92); cr.curve_to(46, 84, 62, 84, 68, 92); cr.close_path()
-    cr.set_source_rgb(*WHITE); cr.fill()
-    cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.2)
-    for x in (36, 44):                                # back stripes
-        cr.move_to(x, 70); cr.line_to(x + 1, 76); cr.stroke()
-    paw(60, swing, True); paw(38, -swing, True)        # near paws
-    # the chest: up from the front of the body to under the chin, so the head sits on it (no gap
-    # between the collar and the body)
-    cr.move_to(46, 84); cr.curve_to(42, 70, 46, 56, 58, 54); cr.curve_to(70, 56, 74, 70, 70, 84)
-    cr.curve_to(64, 88, 52, 88, 46, 84); cr.close_path()
-    cr.set_source_rgb(*FUR); cr.fill()
-    cr.move_to(46, 84); cr.curve_to(42, 70, 46, 56, 58, 54); cr.curve_to(70, 56, 74, 70, 70, 84)
-    cr.set_source_rgb(*LINE); cr.set_line_width(2.6); cr.stroke()
-    cr.move_to(58, 60); cr.curve_to(51, 64, 51, 76, 58, 82); cr.curve_to(65, 76, 65, 64, 58, 60)   # its bib
-    cr.set_source_rgb(*WHITE); cr.fill()
-    cr.save(); cr.translate(57, 37); cr.rotate(0.05 * swing); cr.scale(0.86, 0.86); cr.translate(-50, -38)
-    collar(cr, 50, 63, 13)                            # the big head, as sitting, looking ahead, smiling
-    head(cr, pose(look=0.8, blush=True))
-    mouth(cr, "w")
+    cr.move_to(54, 87.5); cr.curve_to(62, 81, 72, 80, 79.5, 77)  # its white belly and chest, at the front
+    cr.curve_to(78, 83, 72, 87, 64, 88); cr.close_path(); cr.set_source_rgb(*WHITE); cr.fill()
+    cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.4)
+    for x in (24, 33, 42):                            # tabby stripes across its back
+        cr.move_to(x - 1.5, 62.5 if x > 24 else 66); cr.curve_to(x + 1, 66, x + 1.5, 69, x + 0.5, 73); cr.stroke()
+    # the head on the body's front end, overlapping it; the collar where they meet
+    cr.save(); cr.translate(65, 42); cr.scale(0.8, 0.8); cr.translate(-50, -38)
+    collar(cr, 53, 63, 14)
+    head(cr, pose(turn=1.0, blush=True))
+    mouth(cr, "w", 57, 50.5)
     cr.restore()
 
 
@@ -302,12 +343,24 @@ def draw(cr, size, name):
     cr.restore()
 
 
+def frame_dir(out: str, size: int, who: str) -> str:
+    """Where a size's frames are: she in out/<size>, he (only the frames with a collar) out/he/<size>."""
+    return os.path.join(out, str(size)) if who == "she" else os.path.join(out, who, str(size))
+
+
 def names() -> list:
     return list(FRAMES) + [f"walk-{w}-{i}" for w in ("right", "left") for i in range(1, WALK_STEPS + 1)] \
         + [f"mouth-{m}" for m in MOUTHS] + [f"eyes-{w}" for w in EYE_LOOK]
 
 
-def render(cairo, name: str, size: int):
+def collared(name: str) -> bool:
+    """A frame with the collar drawn in (it differs between she and he); not a mouth or the eyes."""
+    return not name.startswith(("mouth-", "eyes-"))
+
+
+def render(cairo, name: str, size: int, who: str = "she"):
+    global gender
+    gender = who
     s = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     cr = cairo.Context(s)
     cr.set_antialias(cairo.ANTIALIAS_GOOD)
@@ -329,7 +382,7 @@ def png(surface) -> bytes:
     # the drawing's own colours first (a small patch like the gold tag mustn't lose its slot to edge
     # pixels), then the most used
     keep = []
-    for c in (FUR, FUR_DARK, WHITE, EAR_IN, LINE, NOSE, IRIS, PUPIL, COLLAR, TAG, TAG_INK, MOUTH_IN, TONGUE, SLEEPY_Z):
+    for c in (FUR, FUR_DARK, WHITE, EAR_IN, LINE, NOSE, IRIS, PUPIL, COLLAR, TAG, TAG_INK, MOUTH_IN, TONGUE, SLEEPY_Z, BOW):
         want = (round(c[2] * 255), round(c[1] * 255), round(c[0] * 255), 255)
         near = [p for p in count if p[3] == 255 and max(abs(a - b) for a, b in zip(p, want)) <= 2]
         if near:
@@ -400,16 +453,18 @@ def main() -> int:
         print("make-cat.py needs pycairo (python3-cairo, or pip install pycairo)", file=sys.stderr)
         return 1
     args = sys.argv[1:]
-    for size in SIZES:
-        d = os.path.join(OUT_DIR, str(size))
-        os.makedirs(d, exist_ok=True)
-        for f in os.listdir(d):                       # frames that are gone from the list
-            if f.endswith(".png") and f[:-4] not in names():
-                os.remove(os.path.join(d, f))
-        for name in names():
-            with open(os.path.join(d, name + ".png"), "wb") as f:
-                f.write(png(render(cairo, name, size)))
-    print(f"{len(names())} frames × {len(SIZES)} sizes in {os.path.normpath(OUT_DIR)}")
+    for who in GENDERS:
+        want = [n for n in names() if who == "she" or collared(n)]
+        for size in SIZES:
+            d = frame_dir(OUT_DIR, size, who)
+            os.makedirs(d, exist_ok=True)
+            for f in os.listdir(d):                   # frames that are gone from the list
+                if f.endswith(".png") and f[:-4] not in want:
+                    os.remove(os.path.join(d, f))
+            for name in want:
+                with open(os.path.join(d, name + ".png"), "wb") as f:
+                    f.write(png(render(cairo, name, size, who)))
+        print(f"{len(want)} frames × {len(SIZES)} sizes in {OUT_DIR}")
     if args[:1] == ["--sheet"] and len(args) > 1:
         sheet(cairo, args[1])
         print(args[1])

@@ -546,7 +546,8 @@ class EyesFollowTheMouse(PicturesStay):
     """The eyes: a patch over the sitting poses whose eyes are open and look ahead, at the body's
     place and size, the way the pointer is; sent only when that way changes; the old patch off.
     Where the pointer is: the terminal window whose last pointer cell changed, or a drag over the
-    sidebar; ahead once it rests, while the cat sleeps, or with kitty-cat eyes off."""
+    sidebar. Only now and then (a spell of interest, the cat's dice); ahead once it rests, while
+    the cat sleeps, walks or talks, or with kitty-cat eyes off."""
     def test_every_patch_is_kept_alive(self):
         tb = self.tb
         tm, b, st = self.ready()
@@ -559,6 +560,36 @@ class EyesFollowTheMouse(PicturesStay):
         ids = [tb._cat_iid(n) for n in tb._ch().FRAMES + tuple(f"mouth-{m}" for m in tb._ch().MOUTHS) + tb._eye_names()]
         self.assertEqual(len(set(ids)), len(ids))                   # no image id twice
         self.assertLess(max(ids), tb.BUB_BODY)
+
+    def test_he_or_she_switches_the_frames(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        size = st["geom"]["size"]
+        cat = tb._cat_dir()
+
+        def read(*p):
+            with open(os.path.join(cat, *p), "rb") as f:
+                return f.read()
+        self.assertEqual(tb._cat_png(size, "idle"), read(str(size), "idle.png"))     # she: the bow
+        with open(self.kitty_path("cat-gender"), "w") as f:
+            f.write("he\n")
+        tb._cat_prefs["at"] = -1e9
+        self.assertTrue(tb._cat_prefs_check(1000.0))                 # changed: laid out again
+        self.assertEqual(tb._cat_png(size, "idle"), read("he", str(size), "idle.png"))
+        self.assertNotEqual(tb._cat_png(size, "idle"), read(str(size), "idle.png"))
+        self.assertEqual(tb._cat_png(size, "mouth-w"), read(str(size), "mouth-w.png"))   # (shared)
+        b.screen.fed.clear()
+        self.assertTrue(tb._cat_ready(tm, b, st))                    # his frames sent
+        self.assertIn(f"a=t,f=100,i={tb._cat_iid('idle')}".encode(), b"".join(b.screen.fed))
+        b.screen.fed.clear()
+        self.assertTrue(tb._cat_ready(tm, b, st))
+        self.assertEqual(b.screen.fed, [])                          # then not again
+        os.remove(self.kitty_path("cat-gender"))
+        tb._cat_prefs["at"] = -1e9
+        self.assertTrue(tb._cat_prefs_check(1001.0))
+        self.assertTrue(tb._cat_ready(tm, b, st))                    # hers again
+        self.assertIn(f"a=t,f=100,i={tb._cat_iid('idle')}".encode(), b"".join(b.screen.fed))
+        self.assertEqual(tb._cat_png(size, "idle"), read(str(size), "idle.png"))
 
     def test_a_reload_that_brings_the_eyes_sends_them(self):
         tb = self.tb
@@ -627,12 +658,25 @@ class EyesFollowTheMouse(PicturesStay):
         w.current_mouse_position = lambda: {"cell_x": w.cell[0], "cell_y": w.cell[1], "in_left_half_of_cell": True}
         return w
 
+    def dice(self, roll=0.0, high=True):
+        """The cat's dice pinned: random() gives roll; uniform() its high (or low) end."""
+        d = mock.Mock()
+        d.random = lambda: roll
+        d.uniform = lambda a, b: b if high else a
+        p = mock.patch.object(self.tb, "_cat_rng", d)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_the_window_whose_cell_moved_has_the_pointer(self):
         tb = self.tb
         tm, b, st = self.ready()
         w = self.pointer(tm)
         nine = tb._nine()
         t = 1000.0
+        self.dice(0.0)                                               # always curious (a long spell)
+        spell = mock.patch.object(nine, "EYES_SPELL", (60.0, 60.0))
+        spell.start()
+        self.addCleanup(spell.stop)
         tb._cat["quiet_since"] = t                                   # (awake)
         tb._gaze_sample(t)
         self.assertEqual(st["eyes"], "")                             # first look: old news, ahead
@@ -647,12 +691,17 @@ class EyesFollowTheMouse(PicturesStay):
         tb._gaze_sample(t + 0.5 + nine.EYES_STILL + 0.1)
         self.assertEqual(st["eyes"], "")                             # rested: back to looking at you
         w.cell = (61, 0)
+        tb._cat_rng.uniform = lambda a, b: a                         # (the shortest cooldowns from here)
         with mock.patch.object(tb, "_cat_base", return_value=("asleep", "", "")):
             tb._gaze_sample(t + 20)
         self.assertEqual(st["eyes"], "")                             # asleep: nothing changes
         w.cell = (62, 0)
         tb._gaze_sample(t + 21)
-        self.assertEqual(st["eyes"], "up-right")
+        self.assertEqual(st["eyes"], "")                             # woken: where it went is old news
+        w.cell = (62, 1)
+        tb._gaze_sample(t + 21.25 + nine.EYES_COOL[0])
+        self.assertEqual(st["eyes"], "up-right")                     # curious again
+        t += nine.EYES_COOL[0]
         open(self.kitty_path("cat-eyes-off"), "w").close()           # kitty-cat eyes off
         tb._cat_prefs["at"] = -1e9
         tb._cat_prefs_check(t + 22)
@@ -664,6 +713,60 @@ class EyesFollowTheMouse(PicturesStay):
         tb._cat_prefs_check(t + 23)
         w.cell = (64, 0)
         tb._gaze_sample(t + 23)
+        self.assertEqual(st["eyes"], "")                             # (that spell ended: a cooldown)
+        w.cell = (64, 1)
+        tb._gaze_sample(t + 24 + nine.EYES_COOL[0])
+        self.assertEqual(st["eyes"], "up-right")
+
+    def test_now_and_then(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        w = self.pointer(tm)
+        nine = tb._nine()
+        t = 1000.0
+        tb._cat["quiet_since"] = t
+        self.dice(0.9)                                               # not curious this time
+        tb._gaze_sample(t)
+        w.cell = (60, 0)
+        tb._gaze_sample(t + 0.25)
+        self.assertEqual(st["eyes"], "")
+        self.dice(0.0)                                               # it keeps moving: no second roll
+        w.cell = (61, 0)
+        tb._gaze_sample(t + 0.5)
+        self.assertEqual(st["eyes"], "")
+        w.cell = (62, 0)                                             # it rested, now it moves again
+        t += 0.5 + nine.EYES_REST
+        tb._gaze_sample(t)
+        self.assertEqual(st["eyes"], "up-right")                     # noticed
+        w.cell = (63, 0)
+        tb._gaze_sample(t + nine.EYES_SPELL[1])
+        self.assertEqual(st["eyes"], "")                             # bored again, though it moves
+
+    def test_not_while_walking_or_talking(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        w = self.pointer(tm)
+        nine = tb._nine()
+        t = 1000.0
+        tb._cat["quiet_since"] = t
+        self.dice(0.0)
+        tb._gaze_sample(t)
+        st["path"] = [(0.0, st["y"])]                                # walking
+        w.cell = (60, 0)
+        tb._gaze_sample(t + 0.25)
+        self.assertEqual(st["eyes"], "")
+        st["path"] = []
+        talking = mock.Mock()
+        talking.done = lambda now: False
+        st["bubble"] = {"reveal": talking}                           # talking
+        w.cell = (61, 0)
+        t += 0.25 + nine.EYES_REST
+        tb._gaze_sample(t)
+        self.assertEqual(st["eyes"], "")
+        talking.done = lambda now: True                              # said it all: free to look
+        w.cell = (62, 0)
+        t += nine.EYES_REST
+        tb._gaze_sample(t)
         self.assertEqual(st["eyes"], "up-right")
 
     def test_a_drag_over_the_sidebar_counts(self):
@@ -674,6 +777,7 @@ class EyesFollowTheMouse(PicturesStay):
         clock = mock.patch.object(tb.time, "monotonic", lambda: t + 0.05)   # one clock: _gaze_seen reads it
         clock.start()
         self.addCleanup(clock.stop)
+        self.dice(0.0)                                               # curious
         tb._cat["quiet_since"] = t
         tb._gaze_sample(t)
         tb._gaze_seen(tm, 5, 10)                                     # a tab dragged at the top left
@@ -783,6 +887,26 @@ class BubbleFollowsTheCat(PicturesStay):
         spec = st["bubble"]["spec"]
         self.assertLessEqual(spec["w"], 18 * 10)
         self.assertTrue(all(x1 <= spec["w"] for _, _, x1, _, _ in spec["regions"]))
+
+    def test_clear_of_the_edges_and_never_cut_short(self):
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tm, b, st = self.ready()
+        long = ("Good afternoon! It's Saturday, November 28. Nothing to report. I'm keeping watch. Three tabs "
+                "are busy, two are done, and one is waiting for you. The build in tab two is still going.")
+        tb._bubble_open(tm, b, st, [{"kind": "hello", "key": "hello", "title": "Hello", "text": long,
+                                     "action": None}], prompted=True)
+        g, spec = st["geom"], st["bubble"]["spec"]
+        m = tb._bubble_margin(g)
+        self.assertGreaterEqual(m, 8)
+        self.assertEqual(spec["chars"], long)                        # every word, no …
+        for cx in (0.0, g["width"] - g["px"]):                       # the cat at either side
+            st["x"] = cx
+            x, y, tx, ty, down = tb._bubble_where(st)
+            self.assertGreaterEqual(x, m, cx)
+            self.assertLessEqual(x + spec["w"], g["width"] - m, cx)
+            self.assertGreaterEqual(y, m)
+            self.assertLessEqual(y + spec["h"], g["height"] - m)
 
     def test_text_cat_gets_it_in_cells(self):
         tb = self.tb
