@@ -15,6 +15,7 @@ NineLives' settings as a list over the current tab, one row per setting with its
    Volume                ■■■■■■■■□□  80%
    Sound set                   NineLives
    The cat                         shown
+   Cat size                        large
    The cat talks                      on
    Cat sounds                         on
    Quests                     on · ★3/16
@@ -49,6 +50,7 @@ running an older `tab_bar.py` than the installed one, which means a restart is d
 | `kitty-sounds classic` / `ninelives` | desktop sounds / NineLives sounds | `sounds-classic` |
 | `kitty-buttons` / `off` / `on` | explain / hide / show the sidebar's search field and buttons and the × on the current tab | `buttons-off` |
 | `kitty-cat` / `off` / `on` | explain / hide / show the cat | `cat-off` |
+| `kitty-cat size large` / `medium` / `small` | how big the cat is: as big as the floating cat (128 px), 104 px, 80 px; the floating cat follows it too | `cat-size` (medium, small; missing: large) |
 | `kitty-cat talk on` / `events` / `off` | how much the cat says by itself: all (news and tips), only news about your tabs, nothing (only when clicked) | `cat-talk` |
 | `kitty-cat sounds on` / `off` | the cat's meows (on by default; the sounds' mute and volume apply too) | `cat-sounds-off` |
 | `kitty-commands` / `full` / `short` | explain / whole command lines / program and subcommand only, in tab names (see [The sidebar](The-Sidebar#commands-in-tab-names)) | `full-commands` (there: whole lines) |

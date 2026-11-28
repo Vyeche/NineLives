@@ -36,6 +36,9 @@ SLEEPY_Z = (0.60, 0.50, 0.76)            # lavender, like the sidebar cat asleep
 SIZES = (96, 192, 384)                   # px; the smallest at least as big as the cat on screen is shown
 OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "cat"))
 UNITS = 114                              # the drawing's square: the cat is 100 tall, room for a hop
+SIT_Y = 4                                # the sitting cat's offset down the square: its tail's outline ends
+                                         # 4 units above the bottom (none of it cut off), a hop's ears stay in
+HOP_UP = 9                               # how far up a full hop lifts it
 
 # sitting poses: frame -> pose (only what differs from pose()); "mouth" None = drawn without one
 FRAMES = {
@@ -47,7 +50,7 @@ FRAMES = {
     "tail-right": {"tail": 1.0},
     "look-left": {"look": -1.0},
     "look-right": {"look": 1.0},
-    "nod": {"hop": -0.25, "blink_l": 0.5, "blink_r": 0.5, "mouth": "w"},
+    "nod": {"hop": -0.12, "blink_l": 0.5, "blink_r": 0.5, "mouth": "w"},
     "hop-low": {"hop": 0.45, "mouth": "smile"},
     "hop": {"hop": 1.0, "mouth": "smile", "blush": True, "eyes": "happy"},
     "wave": {"paw": 1.0, "tail": 0.3},
@@ -230,7 +233,16 @@ def walking(cr, step: int):
     for x in (36, 44):                                # back stripes
         cr.move_to(x, 70); cr.line_to(x + 1, 76); cr.stroke()
     paw(60, swing, True); paw(38, -swing, True)        # near paws
-    cr.save(); cr.translate(57, 33); cr.rotate(0.05 * swing); cr.scale(0.86, 0.86); cr.translate(-50, -38)
+    # the chest: up from the front of the body to under the chin, so the head sits on it (no gap
+    # between the collar and the body)
+    cr.move_to(46, 84); cr.curve_to(42, 70, 46, 56, 58, 54); cr.curve_to(70, 56, 74, 70, 70, 84)
+    cr.curve_to(64, 88, 52, 88, 46, 84); cr.close_path()
+    cr.set_source_rgb(*FUR); cr.fill()
+    cr.move_to(46, 84); cr.curve_to(42, 70, 46, 56, 58, 54); cr.curve_to(70, 56, 74, 70, 70, 84)
+    cr.set_source_rgb(*LINE); cr.set_line_width(2.6); cr.stroke()
+    cr.move_to(58, 60); cr.curve_to(51, 64, 51, 76, 58, 82); cr.curve_to(65, 76, 65, 64, 58, 60)   # its bib
+    cr.set_source_rgb(*WHITE); cr.fill()
+    cr.save(); cr.translate(57, 37); cr.rotate(0.05 * swing); cr.scale(0.86, 0.86); cr.translate(-50, -38)
     collar(cr, 50, 63, 13)                            # the big head, as sitting, looking ahead, smiling
     head(cr, pose(look=0.8, blush=True))
     mouth(cr, "w")
@@ -245,18 +257,18 @@ def draw(cr, size, name):
         _, way, n = name.split("-")
         if way == "left":                             # the graphics protocol can't mirror: draw it
             cr.translate(UNITS, 0); cr.scale(-1, 1)
-        cr.translate(7, 13)
+        cr.translate(7, SIT_Y)                        # its paws on the same floor as the sitting paws
         walking(cr, int(n) - 1)
     elif name.startswith("mouth-"):
-        cr.translate(7, 13)
+        cr.translate(7, SIT_Y)                        # where the sitting head's mouth is (only those wear it)
         mouth(cr, name[6:])
     else:
         p = pose(**FRAMES[name])
-        cr.translate(7, 13 - p["hop"] * 12)
+        cr.translate(7, SIT_Y - p["hop"] * HOP_UP)
         sitting(cr, p)
         if p["sleep"]:
             cr.select_font_face("DejaVu Sans", 0, 1)
-            for x, y, s in ((80, 16, 11), (89, 7, 9), (96, 0, 7)):
+            for x, y, s in ((80, 18, 11), (89, 9, 9), (96, 2, 7)):
                 cr.set_font_size(s); cr.move_to(x, y); cr.set_source_rgb(*SLEEPY_Z); cr.show_text("z")
     cr.restore()
 

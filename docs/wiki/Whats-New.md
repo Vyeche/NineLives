@@ -3,6 +3,14 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-11-28
+- **Fix: a light line under the sidebar.** kitty leaves the pixels under the sidebar's last whole row (less than a row's height) and paints them the window's background, a white strip under the cat in the light theme (and a slightly lighter one in the dark). The themes now set `tab_bar_margin_color` to the sidebar's colour, so the strip is the sidebar's grey.
+- **Fix: the cat's head came off when it walked.** The walking frames drew the head and collar floating over a low body; Nine now has a chest that carries its head, walking both ways at every size.
+- **Fix: the bottom of the cat was cut off.** Its tail's outline (and its paws' at the small size) ran past the bottom of the picture, in the sidebar and on the desktop. Every pose now fits with a few pixels to spare, its paws on the floor.
+- **A bigger cat, and a size setting:** Nine is now as big as the floating cat (128 px, 6 rows of 20 px; it was 80). **Cat size** in the settings list, or `kitty-cat size large|medium|small`, makes it smaller; a busy sidebar shrinks it before it gives up the floor. The floating cat follows the same setting.
+- **Climbing up to a tab:** the cat walks to the sidebar's right edge and goes up in a few quick, even hops on a small arc, and comes back down the same way, instead of sliding up with a wobble.
+- **One Nine at a time:** while the floating cat (`cat-float.py`) is out, the sidebar's cat steps aside, the cat face too, and comes back when it stops.
+
 ## 2026-11-27
 - **Nine, the cat that lives in your sidebar:** a drawn silver tabby (new look: green eyes, a white bib and socks, a teal collar with a gold 9 tag) sits on the sidebar's floor under your tabs, all the time, from the moment kitty starts. It blinks and fidgets, now and then walks a few steps, hops when a tab finishes, looks startled when one starts waiting, and naps at night or after 3 quiet minutes. It walks up to a tab that needs you (or just finished) and points at it with its paw. Drag it about; it sits where you leave it for a while, then walks home. When the tabs fill the sidebar it sits small at the end of **+ New tab**; with no room even for that (or on a kitty without what it needs) the cat face is back. See [The cat](The-Cat).
 - **Click the cat:** its speech bubble floats above it and moves with it: what needs you first (**Go there ↵** goes to the tab), then today's quest, a tip, a joke and a word of the day (**Next tip ›** says what it brings), a **×** in the corner closes it. The words come out letter by letter while its mouth moves. It never says the same thing twice in a row, walks forward through new lines, and ends on "That's all I've got for now".

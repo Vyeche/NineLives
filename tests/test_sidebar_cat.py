@@ -111,7 +111,7 @@ class WhereItGoes(CatCase):
         tb = self.tb
         b = sidebar(11)                                             # 25 rows and 12 blank lines: 37 of 38
         mode, pad = tb._cat_choose(b, tb._cat_state(b), 0)
-        self.assertEqual((mode, pad), ("floor", 4))                 # without the blank lines: room for 4
+        self.assertEqual((mode, pad), ("floor", 6))                 # without the blank lines: room for 6
         pads = tb._pad_entries(b, (R(tab_id=-1, title="x", _replace=lambda **k: R(**k)),), 4)
         self.assertEqual(sum(p.title.count("\n") + 1 for p in pads), 4)
         self.assertTrue(all(p.tab_id <= tb.PAD_ID for p in pads))
@@ -158,7 +158,8 @@ class PicturesStay(CatCase):
         self.boss.all_tab_managers = [tm]
         self.boss.active_tab_manager = tm
         st = tb._cat_state(b)
-        st["mode"] = "floor"
+        st["mode"], st["pad"] = tb._cat_choose(b, st, 0)
+        self.assertEqual(st["mode"], "floor")
         tb._cat_settle(b, st)
         b._vye_cat_wid, b._vye_cat_screen = tm.tabs[0].windows[0].id, b.screen      # (adopted)
         self.boss.window_id_map = {b._vye_cat_wid: R(os_window_id=1)}
@@ -177,8 +178,8 @@ class PicturesStay(CatCase):
         b.screen.fed.clear()
         tb._cat_settle(b, st)                                       # a redraw: put back at once
         placed = b"".join(b.screen.fed)
-        self.assertIn(f"a=p,i={tb._cat_iid('idle')},p={tb.BODY_P},r=4".encode(), placed)
-        self.assertIn(f"a=p,i={tb._cat_iid('mouth-w')},p={tb.MOUTH_P},r=4".encode(), placed)   # its mouth over it
+        self.assertIn(f"a=p,i={tb._cat_iid('idle')},p={tb.BODY_P},r=6".encode(), placed)          # large: 6 rows
+        self.assertIn(f"a=p,i={tb._cat_iid('mouth-w')},p={tb.MOUTH_P},r=6".encode(), placed)   # its mouth over it
         b.screen.fed.clear()
         self.assertFalse(tb._cat_place(b, st))                      # nothing changed: nothing sent
         self.assertEqual(b.screen.fed, [])
@@ -212,6 +213,89 @@ class PicturesStay(CatCase):
         tb._night = lambda: False
         st["bubble"] = None
         self.assertEqual(tb._cat_frame(st, time.monotonic()), "idle")
+
+
+class CatSize(CatCase):
+    """Large (the floating cat's 128 px, as near as whole rows get) unless the setting says medium or
+    small; a busy sidebar makes it smaller before it gives up the floor."""
+    def choose(self, n_tabs, size=None):
+        tb = self.tb
+        if size:
+            with open(self.kitty_path("cat-size"), "w") as f:
+                f.write(size + "\n")
+        tb._cat_prefs["at"] = -1e9                                  # (as at startup: read now)
+        b = sidebar(n_tabs)
+        st = tb._cat_state(b)
+        return tb._cat_choose(b, st, 0), st.get("rows")
+
+    def test_sizes_and_shrinking_to_fit(self):
+        self.assertEqual(self.choose(5), (("floor", 0), 6))          # 20 px rows: 128 px is 6 rows (120 px)
+        self.assertEqual(self.choose(14), (("floor", 6), 6))         # 31 rows of tabs: 7 left
+        self.assertEqual(self.choose(15), (("floor", 5), 5))         # 5 left: medium (104 px: 5 rows)
+        self.assertEqual(self.choose(16)[0], ("small", 0))           # 3 left: at the end of "+ New tab"
+        self.assertEqual(self.choose(5, "medium"), (("floor", 0), 5))
+        self.assertEqual(self.choose(5, "small"), (("floor", 0), 4))
+        self.assertEqual(self.choose(15, "small"), (("floor", 4), 4))
+
+    def test_a_new_setting_lays_it_out_again(self):
+        tb = self.tb
+        now = 1000.0
+        tb._cat_prefs_check(now)
+        self.assertFalse(tb._cat_prefs_check(now + 2))
+        with open(self.kitty_path("cat-size"), "w") as f:
+            f.write("small\n")
+        self.assertFalse(tb._cat_prefs_check(now + 2.5))            # (once a second)
+        self.assertTrue(tb._cat_prefs_check(now + 3.1))
+        self.assertEqual(tb._cat_prefs["size"], "small")
+
+    def test_drawn_at_the_size_chosen(self):
+        tb = self.tb
+        b = sidebar(5)
+        st = tb._cat_state(b)
+        st["mode"], st["pad"] = tb._cat_choose(b, st, 0)
+        tb._cat_settle(b, st)
+        g = st["geom"]
+        self.assertEqual((g["rows"], g["px"], g["size"]), (6, 120, 192))   # the 192 px frames, scaled down
+        self.assertEqual(g["floor_y"] + g["px"], b.screen.lines * 20)
+        spot = tb._visit_spot(b, st, 3)
+        self.assertLessEqual(spot[0] + g["px"], g["width"])
+
+
+class OneNineAtATime(CatCase):
+    """While the floating cat (cat-float.py) runs, the sidebar's steps aside: no drawn cat, no text
+    cat either; it comes back when the floating one stops."""
+    def float_lock(self, pid):
+        os.makedirs(self.tb.QUEST_DIR, exist_ok=True)
+        with open(os.path.join(self.tb.QUEST_DIR, "cat-float.lock"), "w") as f:
+            f.write(f"{pid}\n" if pid else "")
+
+    def test_it_steps_aside(self):
+        tb = self.tb
+        self.assertFalse(tb._float_running())                       # no lock file
+        self.float_lock(0)
+        self.assertFalse(tb._float_running())                       # a launcher that ended
+        if os.path.isdir("/proc"):                                  # (macOS has none: the pid alone counts)
+            self.float_lock(os.getpid())
+            self.assertFalse(tb._float_running())                   # a pid that isn't cat-float.py
+        pid = os.posix_spawn(sys.executable, [sys.executable, "-c", "import time; time.sleep(30)",
+                                              "cat-float.py"], dict(os.environ))
+        try:
+            self.float_lock(pid)
+            self.assertTrue(tb._float_running())
+            tb._cat_prefs["at"] = -1e9
+            b = sidebar(5)
+            st = tb._cat_state(b)
+            self.assertTrue(tb._cat_prefs_check(time.monotonic()))
+            self.assertEqual(tb._cat_choose(b, st, 0), ("off", 0))
+            self.assertEqual(tb._cat_face(), "")                    # nor the text cat
+        finally:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+        self.assertFalse(tb._float_running())                       # it stopped (its pid left behind)
+        tb._cat_prefs["at"] = -1e9
+        self.assertTrue(tb._cat_prefs_check(time.monotonic()))
+        self.assertEqual(tb._cat_choose(b, st, 0), ("floor", 0))   # back
+        self.assertNotEqual(tb._cat_face(), "")
 
 
 class Clicks(CatCase):
@@ -421,6 +505,85 @@ class GoThere(CatCase):
             tb._bubble_do(tm, "do")
             self.assertEqual(calls, [want])
             self.assertIsNone(st["bubble"])
+
+
+class OverlaysFollowTheFrame(PicturesStay):
+    """The mouth is drawn for the sitting head: it goes over those frames only, at the body's
+    place and size, and comes off for any other (walking, hopping, nodding, asleep)."""
+    def test_mouth_only_with_its_frames(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        ch = tb._ch()
+        tb._cat_place(b, st, force=True)
+        for frame in ch.FRAMES:
+            b.screen.fed.clear()
+            st["queue"] = [[frame, 1]]
+            tb._cat_place(b, st, force=True)
+            sent = b"".join(b.screen.fed)
+            mouth_puts = [m for m in ch.MOUTHS if f"a=p,i={tb._cat_iid('mouth-' + m)},p={tb.MOUTH_P}".encode() in sent]
+            if frame in ch.MOUTH:
+                self.assertEqual(mouth_puts, [ch.MOUTH[frame]], frame)
+                body = sent[sent.index(f"a=p,i={tb._cat_iid(frame)},".encode()):]
+                mouth = sent[sent.index(f"a=p,i={tb._cat_iid('mouth-' + ch.MOUTH[frame])},".encode()):]
+                keys = lambda c: [kv for kv in c.split(b"\x1b")[0].split(b",") if kv[:2] in (b"r=", b"X=", b"Y=")]  # noqa: E731
+                self.assertEqual(keys(body), keys(mouth), frame)    # the same place and size
+            else:
+                self.assertEqual(mouth_puts, [], frame)
+            st["queue"] = []
+            b.screen.fed.clear()
+            tb._cat_place(b, st)                                    # back to sitting
+            sent = b"".join(b.screen.fed)
+            if frame not in ch.MOUTH:
+                self.assertIn(f"a=p,i={tb._cat_iid('mouth-w')},p={tb.MOUTH_P}".encode(), sent, frame)
+        b.screen.fed.clear()
+        st["queue"] = [["walk-right-2", 1]]
+        tb._cat_place(b, st)
+        sent = b"".join(b.screen.fed)
+        self.assertIn(f"a=d,d=i,i={tb._cat_iid('mouth-w')},p={tb.MOUTH_P}".encode(), sent)   # its mouth off
+
+
+class Climbing(PicturesStay):
+    """Up to a tab and back down in even hops: steady, inside the sidebar, the frames hop and
+    hop-low, the place set by the time since the climb began (an uneven timer can't make it wobble)."""
+    def test_hops_up_and_down(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        g = st["geom"]
+        top = (g["width"] - g["px"], 40.0)
+        st["x"] = top[0]
+        tb._cat_walk(st, top)
+        self.assertEqual(st["path"], [top])                          # straight up from where it is
+        nine = tb._nine()
+        clock = [5000.0]
+        seen = []
+        steps = [0.02, 0.05, 0.033, 0.04, 0.01]                      # an uneven timer
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            start = clock[0]
+            tb._cat_walk_tick()
+            i = 0
+            while st["path"] and i < 2000:
+                clock[0] += steps[i % len(steps)]
+                tb._cat_walk_tick()
+                frame = st["shown"][1]
+                seen.append((clock[0] - start, frame, st["shown"][4], st["y"]))
+                i += 1
+        self.assertEqual(st["path"], [])
+        self.assertEqual(st["y"], 40.0)
+        frames = {f for _, f, _, _ in seen[:-1]}
+        self.assertEqual(frames, {"hop", "hop-low"})
+        self.assertGreater(len(seen), 30)
+        last = g["floor_y"]
+        for el, frame, drawn, y in seen[:-1]:
+            want, wf, done = nine.hop_at(g["floor_y"], 40.0, g["px"], el)
+            if not done:                                             # the picture: the clock's hop, not the ticks'
+                self.assertEqual(drawn, int(round(min(max(0.0, want), g["floor_y"]))), el)
+            self.assertLessEqual(drawn, g["floor_y"])
+            self.assertGreaterEqual(drawn, 0)
+            self.assertLessEqual(y, last)                            # where it is (its bubble follows that):
+            last = y                                                 # steadily up, no hops
+        self.assertEqual(tb._cat_frame(st, clock[0]), "look-left" if st["spot"] == "visit" else "idle")
+        tb._cat_go_home(st)                                          # and the same way down
+        self.assertEqual(st["path"][0], (top[0], g["floor_y"]))
 
 
 class BubbleFollowsTheCat(PicturesStay):

@@ -5,10 +5,12 @@ its own, tests) can import them as they are:
 
     moves and poses   MOVES, FIDGETS, pick_frame(), lip()   what it does, which picture shows
     walking           route(), step()                        where it goes, a step at a time
+    climbing          hop_at()                               up (or down) the sidebar in even hops
     talking           Reveal                                 the words coming out, the mouth in step
     the bubble        Bubble (render())                      a speech bubble as an RGBA picture; the
                                                              text is drawn by a function you hand it
     memory            Memory                                 what it said lately, so it doesn't repeat
+    how big           CAT_SIZES, cat_size(), cat_px()        the cat-size switch (small, medium, large)
 
 The pictures themselves are config/cat/ (scripts/make-cat.py); the lines it says come from
 cat-helper.py's suggestions().
@@ -65,6 +67,26 @@ def lip(ch: str) -> str:
     return "w"
 
 
+# ---- how big: the cat-size file in kitty's config folder (the settings list's "Cat size", kitty-cat size) --
+CAT_SIZES = {"small": 80, "medium": 104, "large": 128}   # px tall; large (the default) is the floating cat's
+DEFAULT_SIZE = "large"
+
+
+def cat_size(conf: str) -> str:
+    """small, medium or large (the file missing or saying anything else: large)."""
+    try:
+        with open(os.path.join(conf, "cat-size"), encoding="utf-8") as f:
+            v = f.read(32).strip()
+    except OSError:
+        return DEFAULT_SIZE
+    return v if v in CAT_SIZES else DEFAULT_SIZE
+
+
+def cat_px(conf: str) -> int:
+    """How tall the cat is, in px (the sidebar's cat: the nearest whole number of rows)."""
+    return CAT_SIZES[cat_size(conf)]
+
+
 # ---- walking ---------------------------------------------------------------------------------------------
 def route(pos, target, floor_y) -> list:
     """The way there, like a cat: down to the floor first (from up the sidebar), along the floor,
@@ -88,6 +110,38 @@ def step(pos, target, dt, speed) -> tuple:
         return target[0], target[1], True
     k = speed * dt / dist
     return pos[0] + dx * k, pos[1] + dy * k, False
+
+
+# ---- climbing: up to a tab (and back down) in even little hops, not a slide ------------------------------
+HOP_SECONDS = 0.32          # one hop
+HOP_RISE = 0.55             # at most this much of its height up (or down) a hop
+HOP_ARC = 0.14              # and the arc above the straight line, of its height
+# how far up its frame the hop pictures draw it (scripts/make-cat.py: HOP_UP × the pose's hop / UNITS):
+# while it climbs it is put that much lower, so the arc is the only thing that moves it up and down
+LIFT = {"hop": 9 * 1.0 / 114, "hop-low": 9 * 0.45 / 114}
+
+
+def hops(y0: float, y1: float, px: float) -> int:
+    """How many hops from y0 to y1 for a cat px tall (all the same height)."""
+    return max(1, -int(-abs(y1 - y0) // max(1.0, HOP_RISE * px)))
+
+
+def hop_at(y0: float, y1: float, px: float, el: float) -> tuple:
+    """(y, frame, done) el seconds into the climb from y0 to y1: each hop eases from one step to the
+    next (slow off, quick through the air, soft landing) on a small arc, the frame "hop-low" taking
+    off and landing, "hop" in the air. y is where the frame goes (LIFT taken off already). The time
+    since the climb began sets it, not the timer's ticks, so an uneven timer can't make it wobble."""
+    import math
+    n = hops(y0, y1, px)
+    if el >= n * HOP_SECONDS:
+        return float(y1), "hop-low", True
+    i = min(n - 1, int(max(0.0, el) // HOP_SECONDS))
+    t = (max(0.0, el) - i * HOP_SECONDS) / HOP_SECONDS
+    a, b = y0 + (y1 - y0) * i / n, y0 + (y1 - y0) * (i + 1) / n
+    e = t * t * (3 - 2 * t)
+    frame = "hop" if 0.2 <= t < 0.8 else "hop-low"
+    y = a + (b - a) * e - HOP_ARC * px * math.sin(math.pi * t) + LIFT[frame] * px
+    return y, frame, False
 
 
 # ---- talking: the words come out at a steady pace ---------------------------------------------------------
@@ -339,7 +393,7 @@ def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h) -> tuple:
     there's no room above. (x, y, tail x, tail y, tail points down)."""
     mid = cat_x + cat_px * 0.5
     x = min(max(0.0, mid - bw / 2), max(0.0, area_w - bw))
-    head = cat_y + cat_px * 0.12
+    head = cat_y + cat_px * 0.06                   # (its ears: the frames' top 6 % is empty)
     y = head - tail_h - bh + 2
     down = True
     if y < 0:

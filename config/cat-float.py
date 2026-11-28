@@ -61,7 +61,30 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CAT_DIR = os.path.join(HERE, "cat")
 
 # ---- settings ------------------------------------------------------------------------------------
-CAT_PX = 128                 # the cat on the desktop (px, scaled from the 192 px frames with cairo)
+def _conf() -> str:
+    return os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kitty")
+
+
+_nine_mod = {}
+
+
+def size_px(conf: str = "") -> int:
+    """How tall the cat is (px): the cat-size setting, as the sidebar's (nine.py's CAT_SIZES; the
+    settings list's "Cat size", kitty-cat size); 128 (large) if nine.py can't be read."""
+    try:
+        if "m" not in _nine_mod:                     # (loaded once)
+            spec = importlib.util.spec_from_file_location("ninelives_nine_size", os.path.join(HERE, "nine.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _nine_mod["m"] = mod
+        return int(_nine_mod["m"].cat_px(conf or _conf()))
+    except Exception:
+        return 128
+
+
+CAT_PX = size_px()           # the cat on the desktop (px, scaled from the 192 px frames with cairo); read
+                             # when the panel starts (the launcher starts it again when the setting changes)
 DOCK = 72                    # what the bottom of each output keeps for the dock (COSMIC's: 72 px)
 TOP_BAR = 36                 # and the top for the panel bar
 FPS = 30.0                   # the panel moves and the words appear this often while anything moves
@@ -171,7 +194,7 @@ def layout(cat_xy, bubble_wh, cell_wh, out_wh, cat: int = CAT_PX, side=None, top
     if side not in ("left", "right"):
         side = "left" if room_left >= bw or room_left >= room_right else "right"
     bx = cx + tuck - bw if side == "left" else cx + cat - tuck
-    mouth_y = cy + int(cat * 0.42)
+    mouth_y = cy + int(cat * 0.34)                # (just over its mouth: make-cat.py draws it at 0.48 of the frame)
     by = mouth_y + 14 - bh                       # the bubble's bottom just below the cat's mouth
     by = max(top, by)                            # no room above: it slides down beside the cat
     bx = min(max(0, bx), max(0, out_w - bw))
@@ -1387,7 +1410,8 @@ def lock(path: str):
 
 
 def is_running(state: str = "") -> bool:
-    """True while a launcher runs (its lock is held). For tab_bar.py: the sidebar cat can step aside."""
+    """True while a launcher runs (its lock is held). (tab_bar.py doesn't take the lock to ask: it
+    reads the pid the launcher writes in it, and its sidebar cat steps aside while that one runs.)"""
     f = lock(os.path.join(state or state_dir(), "cat-float.lock"))
     if f is None:
         return True
@@ -1407,6 +1431,13 @@ def supervise(args) -> int:
     held = lock(os.path.join(state, "cat-float.lock"))
     if held is None:
         return 0                                     # one is running already
+    try:                                             # our pid in it: the sidebar's cat steps aside (tab_bar.py)
+        held.truncate(0)
+        held.write(f"{os.getpid()}\n")
+        held.flush()
+    except OSError:
+        pass
+    size = size_px(conf)
     sock = os.path.join(runtime_dir(), f"ninelives-catfloat-{os.getpid()}.sock")
     proc, restarts = None, []
     stop = {"now": False}
@@ -1434,13 +1465,19 @@ def supervise(args) -> int:
             if not os.path.exists(os.path.join(conf, "cat-float")) and not args.force:
                 break
             show = not os.path.exists(os.path.join(conf, "cat-off"))
+            planned = False
+            if size_px(conf) != size:                # a new cat size: the panel again, at the new size
+                size = size_px(conf)
+                planned = proc is not None and proc.poll() is None
+                end_panel()
             if show and (proc is None or proc.poll() is not None):
                 now = time.monotonic()
                 restarts = [t for t in restarts if now - t < 300]
-                if len(restarts) >= 3:
+                if len(restarts) >= 3 and not planned:
                     time.sleep(5)
                     continue
-                restarts.append(now)
+                if not planned:                      # (a restart we asked for isn't a crash)
+                    restarts.append(now)
                 inner = [sys.executable or "python3", os.path.abspath(__file__), "run", "--supervisor", str(os.getpid())]
                 if args.main_pid:
                     inner += ["--main-pid", str(args.main_pid)]
@@ -1452,7 +1489,7 @@ def supervise(args) -> int:
                     if o:
                         inner += ["--out", f"{o['w']}x{o['h']}"]
                         saved = load_json(os.path.join(state, "cat-float.json"))
-                        x, y = restore(saved, o["w"], o["h"])
+                        x, y = restore(saved, o["w"], o["h"], size)
                         argv = panel_argv(sock, inner + ["--at", f"{x},{y}"], args.output, (x, y))
                     else:
                         argv = panel_argv(sock, inner + ["--probe"], args.output)
@@ -1471,6 +1508,10 @@ def supervise(args) -> int:
         end_panel()
         try:
             os.unlink(sock)
+        except OSError:
+            pass
+        try:
+            held.truncate(0)                         # (no pid: the sidebar's cat comes back)
         except OSError:
             pass
         held.close()
