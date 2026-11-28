@@ -6,7 +6,7 @@
     settings.py list      print every setting and its value
 
 Each change is made at once, in the same files the kitty-* shell commands use (in kitty's config
-folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-talk, cat-sounds-off, quests-off,
+folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-talk, cat-sounds-off, quests-off,
 buttons-off, full-commands, tips-off), so the sidebar, the shell commands and this list always agree.
 """
 import hashlib
@@ -52,17 +52,20 @@ TOGGLES = {
              "A tip or your next quest under each new shell prompt. (kitty-tips)"),
 }
 LABELS = {k: v[0] for k, v in TOGGLES.items()}
-LABELS.update(volume="Volume", cattalk="The cat talks", edit="Edit kitty.conf in your editor…")
+LABELS.update(volume="Volume", catsize="Cat size", cattalk="The cat talks", edit="Edit kitty.conf in your editor…")
 TALK_VALUES = ("on", "events only", "off")   # in the cat-talk file: (missing), events, off
+SIZE_VALUES = ("large", "medium", "small")   # in the cat-size file: (missing), medium, small (nine.py's CAT_SIZES)
 DESCRIPTIONS = {k: v[3] for k, v in TOGGLES.items()}
 DESCRIPTIONS.update(
     volume="How loud the tab sounds are, 5–100 %. You hear the new level. (kitty-sounds volume N)",
+    catsize="How big Nine is: large (as big as the floating cat), medium or small. A sidebar full of "
+            "tabs makes it smaller to fit. (kitty-cat size)",
     cattalk="On: the cat speaks up by itself now and then, briefly (a tab needs you or finished, a "
             "badge, a tip), never while you type. Events only: no tips. Off: only when you click it. "
             "(kitty-cat talk)",
     edit="Opens kitty.conf in your editor; Ctrl+Shift+F5 reloads it after you save.")
 # the rows in order; None is a blank line
-ROWS = ("sounds", "volume", "soundset", "cat", "cattalk", "catsounds", "quests", "buttons", "commands", "tips",
+ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "cattalk", "catsounds", "quests", "buttons", "commands", "tips",
         None, "edit")
 OFF_VALUES = {"off", "hidden"}
 SHORT_LABELS = {"edit": "Edit kitty.conf…", "buttons": "Buttons", "commands": "Full commands",
@@ -172,6 +175,30 @@ def set_talk(conf: str, v: str) -> None:
     os.replace(path + ".tmp", path)
 
 
+def cat_size(conf: str) -> str:
+    """How big the cat is: large, medium, small (the cat-size file: medium, small; else large)."""
+    try:
+        with open(os.path.join(conf, "cat-size"), encoding="utf-8") as f:
+            v = f.read(32).strip()
+    except OSError:
+        return "large"
+    return v if v in SIZE_VALUES else "large"
+
+
+def set_cat_size(conf: str, v: str) -> None:
+    path = os.path.join(conf, "cat-size")
+    if v not in SIZE_VALUES[1:]:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(conf, exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(v + "\n")
+    os.replace(path + ".tmp", path)
+
+
 def badges(state: str) -> int:
     try:
         with open(os.path.join(state, "badges"), encoding="utf-8") as f:
@@ -191,6 +218,8 @@ def value(key: str, conf: str, state: str, compact: bool = False) -> str:
     if key == "cattalk":
         v = talk(conf)
         return "events" if compact and v == "events only" else v
+    if key == "catsize":
+        return cat_size(conf)
     if key not in TOGGLES:
         return ""
     on = is_on(key, conf)
@@ -279,6 +308,10 @@ def change(key: str, conf: str, step: int = 1, wrap: bool = False) -> bool:
         if not wrap and not 0 <= n < len(TALK_VALUES):
             n %= len(TALK_VALUES)
         set_talk(conf, TALK_VALUES[n % len(TALK_VALUES)])
+        return True
+    if key == "catsize":
+        i = SIZE_VALUES.index(cat_size(conf))
+        set_cat_size(conf, SIZE_VALUES[(i + (1 if step > 0 else -1)) % len(SIZE_VALUES)])
         return True
     if key not in TOGGLES:
         return False

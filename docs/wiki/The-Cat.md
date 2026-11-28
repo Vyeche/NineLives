@@ -7,14 +7,19 @@ on the sidebar's floor under your tabs, all the time. It:
 
 - blinks, and now and then winks, twitches an ear, flicks its tail or glances about;
 - walks a few steps along the floor every minute or so (never constantly);
-- walks up to a tab that starts waiting for you (or just finished) and points at it with its paw;
+- walks up to a tab that starts waiting for you (or just finished) and points at it with its paw:
+  along the floor to the sidebar's right edge, then up in a few quick, even hops (and back down the
+  same way);
 - hops and waves when a tab finishes, looks startled when one starts waiting;
 - naps from 23:00 to 06:00 when nothing needs you, and after 3 quiet minutes;
 - can be dragged: put it anywhere in the sidebar; it sits there a while, then walks home.
 
-It stays inside the sidebar. When the tabs fill the sidebar it sits small at the end of **+ New tab**,
-and with no room even for that (or on a kitty that can't show pictures in its sidebar) the cat face
-below is back.
+It is as big as the floating cat (128 px, as near as whole rows of text get: 6 rows at 20 px), or
+medium or small if you like (`kitty-cat size`, or **Cat size** in the settings list). It stays inside
+the sidebar. A busy sidebar makes it smaller first; when the tabs fill the sidebar it sits small at
+the end of **+ New tab**, and with no room even for that (or on a kitty that can't show pictures in
+its sidebar) the cat face below is back. While the experimental floating cat (`cat-float.py`) is out
+on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.
 
 **Click it** and its speech bubble floats above it (and moves with it): what needs you first, then
 today's quest, a tip, a joke and a word of the day. **Go there ↵** goes to the tab it's about,
@@ -34,11 +39,12 @@ just does cat things.
 ```bash
 kitty-cat talk on | events | off   # how much it says by itself (events: only about your tabs; off: only when clicked)
 kitty-cat sounds on | off          # its meows (on by default)
+kitty-cat size large | medium | small   # how big it is (large: as big as the floating cat)
 kitty-cat off | on                 # hide the cat, or bring it back (at once, no restart)
 ```
 
-The settings list (**Ctrl+Shift+F2**) has the same three rows: **The cat**, **The cat talks**, **Cat
-sounds**.
+The settings list (**Ctrl+Shift+F2**) has the same four rows: **The cat**, **Cat size**, **The cat
+talks**, **Cat sounds**.
 
 ## The cat face
 

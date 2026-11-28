@@ -8,9 +8,31 @@ import unittest
 import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("cat_float", os.path.join(HERE, "..", "config", "cat-float.py"))
-cf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cf)
+_conf = tempfile.TemporaryDirectory()               # (no cat-size file: large, whatever this machine's says)
+with unittest.mock.patch.dict(os.environ, {"KITTY_CONFIG_DIRECTORY": _conf.name}):
+    spec = importlib.util.spec_from_file_location("cat_float", os.path.join(HERE, "..", "config", "cat-float.py"))
+    cf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cf)
+
+
+class CatSize(unittest.TestCase):
+    def test_the_same_setting_as_the_sidebar(self):
+        self.assertEqual(cf.CAT_PX, 128)                # large: the default
+        with tempfile.TemporaryDirectory() as conf:
+            self.assertEqual(cf.size_px(conf), 128)
+            for name, px in (("medium", 104), ("small", 80)):
+                with open(os.path.join(conf, "cat-size"), "w") as f:
+                    f.write(name + "\n")
+                self.assertEqual(cf.size_px(conf), px)
+
+    def test_the_panel_holds_all_of_it(self):
+        for px in (80, 104, 128):
+            for cell in ((9, 19), (10, 20), (11, 23), (8, 17)):
+                lay = cf.layout((300, 400), None, cell, (1920, 1200), px)
+                self.assertGreaterEqual(lay["rows"] * cell[1], px)          # its bottom outline too
+                self.assertGreaterEqual(lay["cols"] * cell[0], px)
+                lay = cf.layout((300, 400), (320, 90), cell, (1920, 1200), px)
+                self.assertGreaterEqual(lay["rows"] * cell[1], lay["cat"][1] + px)
 
 
 class Geometry(unittest.TestCase):

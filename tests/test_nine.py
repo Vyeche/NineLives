@@ -63,6 +63,66 @@ class Walking(unittest.TestCase):
         self.assertLessEqual(frames | {"point-left", "look-left", "sleepy"}, set(helper.FRAMES))   # all drawn
 
 
+class Climbing(unittest.TestCase):
+    """Up to a tab (and down again) in even hops on a small arc, set by the time since the climb
+    began: no sliding, no wobble, the same whatever the timer's ticks."""
+    def setUp(self):
+        self.n = load()
+
+    def visual(self, y, frame, px):
+        return y - self.n.LIFT[frame] * px             # where the cat itself is (its frame lifts it)
+
+    def test_even_hops_that_arrive(self):
+        n, px = self.n, 120
+        self.assertEqual(n.hops(640, 200, px), 7)       # 440 px, at most 66 a hop
+        self.assertEqual(n.hops(200, 640, px), 7)       # the same way down
+        self.assertEqual(n.hops(640, 630, px), 1)
+        total = n.hops(640, 200, px) * n.HOP_SECONDS
+        self.assertEqual(n.hop_at(640, 200, px, total), (200.0, "hop-low", True))
+        y, frame, done = n.hop_at(640, 200, px, 0.0)
+        self.assertFalse(done)
+        self.assertAlmostEqual(self.visual(y, frame, px), 640)
+        for i in range(1, 7):                           # each hop lands where the next takes off
+            y, frame, _ = n.hop_at(640, 200, px, i * n.HOP_SECONDS)
+            self.assertAlmostEqual(self.visual(y, frame, px), 640 - 440 * i / 7, places=6)
+
+    def test_no_wobble(self):
+        n, px = self.n, 120
+        total = n.hops(640, 200, px) * n.HOP_SECONDS
+        prev, frames = None, set()
+        for k in range(int(total * 240)):               # 240 samples a second: the motion itself is smooth
+            y, frame, done = n.hop_at(640, 200, px, k / 240)
+            frames.add(frame)
+            v = self.visual(y, frame, px)
+            if prev is not None:
+                self.assertLess(abs(v - prev), 0.06 * px, k)      # no jumps (a frame swap doesn't move it)
+            prev = v
+            self.assertLessEqual(v, 640 + 1e-6)                    # never below where it started
+            self.assertGreaterEqual(v, 200 - n.HOP_ARC * px - 1e-6)  # nor far over the tab
+        self.assertEqual(frames, {"hop", "hop-low"})
+        # the time decides, not the ticks: the same moment gives the same place
+        self.assertEqual(n.hop_at(640, 200, px, 0.5), n.hop_at(640, 200, px, 0.5))
+
+    def test_lift_matches_the_drawing(self):
+        spec = importlib.util.spec_from_file_location("mk", os.path.join(HERE, "..", "scripts", "make-cat.py"))
+        mk = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mk)
+        for frame, lift in self.n.LIFT.items():
+            self.assertAlmostEqual(lift, mk.HOP_UP * mk.FRAMES[frame]["hop"] / mk.UNITS, msg=frame)
+
+
+class CatSize(unittest.TestCase):
+    def test_the_setting(self):
+        n = load()
+        with tempfile.TemporaryDirectory() as conf:
+            self.assertEqual((n.cat_size(conf), n.cat_px(conf)), ("large", 128))
+            for name, px in (("medium", 104), ("small", 80), ("huge", 128), ("", 128)):
+                with open(os.path.join(conf, "cat-size"), "w") as f:
+                    f.write(name + "\n")
+                self.assertEqual(n.cat_px(conf), px, name)
+        self.assertEqual(sorted(n.CAT_SIZES, key=n.CAT_SIZES.get), ["small", "medium", "large"])
+
+
 class Talking(unittest.TestCase):
     def setUp(self):
         self.n = load()

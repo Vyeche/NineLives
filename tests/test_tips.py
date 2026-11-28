@@ -149,6 +149,17 @@ class Switches(TipsCase):
         for f in ("cat-off", "quests-off", "tips-off", "buttons-off"):
             self.assertFalse(self.exists(f), f)
 
+    def test_cat_size(self):
+        self.assertIn("now: large", self.sh("kitty-cat"))
+        self.sh("kitty-cat size small")
+        with open(os.path.join(self.conf, "cat-size")) as f:
+            self.assertEqual(f.read().strip(), "small")                 # what tab_bar.py and cat-float.py read
+        self.assertRegex(self.sh("ninelives"), r"cat\s+shown, small")
+        self.sh("kitty-cat size large")
+        self.assertFalse(self.exists("cat-size"))                          # large: no file
+        self.assertIn("usage", self.sh("kitty-cat size huge"))
+        self.assertFalse(self.exists("cat-size"))
+
     def test_full_commands(self):
         # off by default: the file turns whole command lines on (the other switches turn things off)
         self.assertIn("program and subcommand", self.sh("kitty-commands"))

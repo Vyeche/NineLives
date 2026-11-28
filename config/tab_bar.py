@@ -2101,7 +2101,7 @@ def _cat_react() -> None:
             return
         _cat["roll"] = _frame + CAT_ROLL
         mood = _cat_base(time.monotonic())[0]
-        if mood not in CAT_MOVES["blink"][0] or os.path.exists(CAT_OFF) or not _text_cat_shown():
+        if mood not in CAT_MOVES["blink"][0] or _cat_hidden() or not _text_cat_shown():
             return                                # (alert, startled, asleep, the drawn cat out: no dice)
         r = _cat_rng.random()
         if r < CAT_BLINK:
@@ -2182,8 +2182,8 @@ def _cat_mood() -> tuple:
 
 def _cat_face() -> str:
     """The cat's current frame in its mood's colour, e.g. "\x1b[34m=^.^= ~\x1b[39m" ("" when
-    kitty-cat off hides it)."""
-    if os.path.exists(CAT_OFF):
+    kitty-cat off hides it, or the floating cat is out)."""
+    if _cat_hidden():
         return ""
     mood, face = _cat_mood()
     col = CAT_COLOUR.get(mood, "")
@@ -2690,10 +2690,13 @@ SPRITE_BASE = 4200           # image ids in the sidebar's own graphics manager (
 BUB_BODY, BUB_TEXT, BUB_TAIL_DOWN, BUB_TAIL_UP = SPRITE_BASE + 100, SPRITE_BASE + 101, SPRITE_BASE + 102, SPRITE_BASE + 103
 KEEP_P, BODY_P, MOUTH_P = 1, 7, 8
 BUB_P, LINES_P, PART_P, TAIL_P = 20, 21, 22, 23
-FLOOR_ROWS, SMALL_ROWS = 4, 2
+FLOOR_ROWS, SMALL_ROWS = 4, 2   # (FLOOR_ROWS: the fewest rows a cat on the floor takes)
+CAT_SIZE = os.path.join(CONFIG_DIR, "cat-size")               # small, medium; missing: large
+CAT_FLOAT_LOCK = "cat-float.lock"           # in the state folder: the floating cat's launcher's pid while it runs
+_cat_prefs = {"at": -1e9, "size": "large", "away": False}     # looked at once a second (_cat_prefs_check)
 PAD_ID = -20                 # made-up sidebar entries that keep the floor free (_lay_out)
 DRAWN = ("floor", "small")
-WALK_FPS, TALK_FPS = 15.0, 30.0
+WALK_FPS, TALK_FPS = 30.0, 30.0
 WALK_SPEED, CLIMB_SPEED = 45.0, 180.0       # px a second
 CHARS_PER_SECOND = 50.0
 WANDER_EVERY = (40.0, 110.0)                # seconds between little walks
@@ -2852,6 +2855,67 @@ def _cat_rows(cell_h: int, want: int = FLOOR_ROWS) -> int:
     return max(1, min(want, 384 // max(1, cell_h)))
 
 
+def _cat_rows_wanted(ch: int) -> list:
+    """The rows a cat on the floor may take, biggest first: the cat-size setting's (as near its px as
+    whole rows get), then the smaller sizes' (so a busy sidebar shrinks it before it gives up the
+    floor), never fewer than FLOOR_ROWS."""
+    if _cat_prefs["at"] < -1e8:                       # (the first layout: once, not a second late)
+        _cat_prefs_check(time.monotonic())
+    nine = _nine()
+    sizes = getattr(nine, "CAT_SIZES", None) or {"large": FLOOR_ROWS * ch}
+    want = sizes.get(_cat_prefs["size"], max(sizes.values()))
+    out = []
+    for px in sorted((v for v in sizes.values() if v <= want), reverse=True):
+        rows = max(min(FLOOR_ROWS, _cat_rows(ch)), _cat_rows(ch, int(px / max(1, ch) + 0.5)))
+        if rows not in out:
+            out.append(rows)
+    return out or [_cat_rows(ch)]
+
+
+def _float_running(state: str = "") -> bool:
+    """The floating cat (cat-float.py) runs: its launcher wrote its pid in its lock file, and a
+    process with that pid runs cat-float.py. Only reads (taking the lock, even for a moment, could
+    make a launcher starting just then think one runs already)."""
+    try:
+        with open(os.path.join(state or QUEST_DIR, CAT_FLOAT_LOCK), encoding="utf-8") as f:
+            pid = int(f.read(32).strip() or 0)
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"cat-float" in f.read()
+    except OSError:
+        return True                                   # (no /proc: the pid will do)
+
+
+def _cat_prefs_check(now: float) -> bool:
+    """Once a second (from the cat's timer, never in a redraw): the cat-size setting, and whether
+    the floating cat runs (then the sidebar's steps aside: only one Nine at a time). True if either
+    changed (lay the sidebars out again)."""
+    if now - _cat_prefs["at"] < 1.0:
+        return False
+    _cat_prefs["at"] = now
+    nine = _nine()
+    size = nine.cat_size(CONFIG_DIR) if nine is not None and hasattr(nine, "cat_size") else "large"
+    away = _float_running()
+    changed = (size, away) != (_cat_prefs["size"], _cat_prefs["away"])
+    _cat_prefs["size"], _cat_prefs["away"] = size, away
+    return changed
+
+
+def _cat_hidden() -> bool:
+    """No cat in the sidebar, not even the text one: kitty-cat off, or the floating cat is out."""
+    return _cat_prefs["away"] or os.path.exists(CAT_OFF)
+
+
 def _cat_size(px: int) -> int:
     """The frames to show for a cat px tall: the smallest at least that big (kitty scales it down)."""
     return next((s for s in (96, 192, 384) if s >= px), 384)
@@ -2881,7 +2945,8 @@ def _cat_state(bar) -> dict:
                  ("phase", 0.0), ("queue", []), ("shown", None), ("loaded", None), ("spot", "floor"),
                  ("visit", None), ("until", 0.0), ("next_wander", now + 20.0), ("seen", None),
                  ("bubble", None), ("geom", None), ("roll", 0), ("failed", False), ("errors", 0),
-                 ("noted", None), ("frozen", False), ("home_x", None), ("carried", False)):
+                 ("noted", None), ("frozen", False), ("home_x", None), ("carried", False),
+                 ("climb", None), ("rows", None)):
         st.setdefault(k, v)
     return st
 
@@ -2911,7 +2976,7 @@ def _cat_choose(bar, st, hidden: int) -> tuple:
     "floor" when the tabs leave it FLOOR_ROWS rows at the bottom (kitty's blank lines between the
     tabs go first if that's what it takes: then the second number says how many rows to keep),
     "small" at the end of "+ New tab", "text" (the cat face) or "off"."""
-    if os.path.exists(CAT_OFF):
+    if _cat_hidden():
         return "off", 0
     if st.get("failed") or not _cat_possible():
         return "text", 0
@@ -2919,14 +2984,18 @@ def _cat_choose(bar, st, hidden: int) -> tuple:
     lines, cols = s.lines, s.columns
     cw, ch = _cell(bar)
     real = sorted((e for e in bar.tab_extents if e.tab_id > PAD_ID), key=lambda e: e.y.start)
-    rows = _cat_rows(ch)
-    if (not hidden and real and rows * ch * 1.5 <= cols * cw and rows >= 2
-            and getattr(bar, "tab_bar_align", "start") == "start" and real[0].y.start == 0):
+    if (not hidden and real and getattr(bar, "tab_bar_align", "start") == "start"
+            and real[0].y.start == 0):
         h = sum(e.y.end - e.y.start + 1 for e in real)
-        if h + len(real) - 1 + rows <= lines:
-            return "floor", 0
-        if h + rows <= lines:
-            return "floor", rows
+        for rows in _cat_rows_wanted(ch):             # its size, smaller if that's what fits
+            if rows * ch * 1.5 > cols * cw or rows < 2:
+                continue
+            if h + len(real) - 1 + rows <= lines:
+                st["rows"] = rows
+                return "floor", 0
+            if h + rows <= lines:
+                st["rows"] = rows
+                return "floor", rows
     new = next((e for e in real if e.tab_id == -1), None)
     small = _cat_rows(ch, SMALL_ROWS)
     if new is not None and new.y.end - new.y.start + 1 >= small and small >= 2 and cols >= 18:
@@ -2988,7 +3057,7 @@ def _cat_settle(bar, st) -> None:
     lines, cols = s.lines, s.columns
     width = cols * cw
     if mode == "floor":
-        rows = _cat_rows(ch)
+        rows = st.get("rows") or _cat_rows(ch)        # (_cat_choose's)
         size = rows * ch
         floor_y = (lines - rows) * ch
         st["geom"] = {"rows": rows, "px": size, "size": _cat_size(size), "floor_y": floor_y, "width": width,
@@ -3069,6 +3138,9 @@ def _cat_frame(st, now: float) -> str:
     b = st.get("bubble")
     pointing = b is not None and _bubble_item(b).get("action") == ("focus", st.get("visit"))
     asleep = b is None and _cat_base(now)[0] == "asleep"
+    c = st.get("climb")
+    if c is not None and st["path"] and c["to"] == tuple(st["path"][0]):
+        return c["frame"]                              # hopping up (or down) to a tab
     return _nine().pick_frame(st["path"][0] if st["path"] else None, (st["x"], st["y"]), st["phase"],
                               st["facing"], st["queue"], st["spot"], pointing, asleep, st.get("carried"))
 
@@ -3098,7 +3170,9 @@ def _cat_place(bar, st, force: bool = False) -> bool:
         frame = "idle"
     lips = _cat_lips(st, frame, now)
     cw, ch = g["cw"], g["ch"]
-    want = (id(s), frame, lips, int(round(st["x"])), int(round(st["y"])), g["rows"])
+    c = st.get("climb")
+    y = st["y"] + (c.get("dy", 0.0) if c is not None and st["path"] else 0.0)   # (mid-hop)
+    want = (id(s), frame, lips, int(round(st["x"])), int(round(y)), g["rows"])
     sent = False
     if want != st["shown"] or force:
         old = st["shown"]
@@ -3110,7 +3184,7 @@ def _cat_place(bar, st, force: bool = False) -> bool:
                 cmds.append(_gfx(f"a=d,d=i,i={_cat_iid(old[1])},p={BODY_P}"))
             if old[2] and old[2] != lips:
                 cmds.append(_gfx(f"a=d,d=i,i={_cat_iid(old[2])},p={MOUTH_P}"))
-        _at(s, st["x"], st["y"], cw, ch, b"".join(cmds[:2]))
+        _at(s, st["x"], y, cw, ch, b"".join(cmds[:2]))
         if len(cmds) > 2:
             _cat_feed(s, b"".join(cmds[2:]))
         st["shown"] = want
@@ -3201,7 +3275,7 @@ def _cat_ready(tm, bar, st) -> bool:
 
 # -- the clocks ------------------------------------------------------------------------------------
 def _timer_on(which: str) -> None:
-    """The walking timer (15 a second) or the talking one (30): only while a cat walks or talks."""
+    """The walking timer or the talking one (30 a second each): only while a cat walks or talks."""
     import kitty.tab_bar as kt
     attr = f"_vye_cat_{which}_timer"
     if getattr(kt, attr, None) is None:
@@ -3233,7 +3307,8 @@ def _cat_bars():
 
 
 def _cat_walk_tick(timer_id=None) -> None:
-    """15 times a second, only while a cat walks: a step, the walk cycle's next frame."""
+    """30 times a second, only while a cat walks: a step, the walk cycle's next frame; up or down the
+    sidebar, the next bit of a hop (nine.py's hop_at: from the time the climb began, so it can't wobble)."""
     now = time.monotonic()
     dt = min(0.2, now - getattr(_cat_walk_tick, "last", now))
     _cat_walk_tick.last = now
@@ -3245,6 +3320,31 @@ def _cat_walk_tick(timer_id=None) -> None:
         try:
             tx, ty = st["path"][0]
             vertical = abs(ty - st["y"]) > abs(tx - st["x"])
+            c = st.get("climb")
+            if vertical or (c is not None and c["to"] == (tx, ty)):
+                if c is None or c["to"] != (tx, ty):        # a new climb (or the tab moved: from here)
+                    c = st["climb"] = {"to": (tx, ty), "y0": st["y"], "x0": st["x"], "start": now,
+                                       "frame": "hop-low"}
+                g = st["geom"]
+                el = now - c["start"]
+                y, c["frame"], arrived = _nine().hop_at(c["y0"], ty, g["px"], el)
+                n = _nine().hops(c["y0"], ty, g["px"])
+                k = min(1.0, el / (n * _nine().HOP_SECONDS))
+                # where it is (what its bubble follows: steadily, no hops) and how far off that its
+                # picture is drawn for the hop (_cat_place), never out of the sidebar
+                st["x"] = c["x0"] + (tx - c["x0"]) * k
+                st["y"] = c["y0"] + (ty - c["y0"]) * k
+                c["dy"] = 0.0 if arrived else min(max(0.0, y), g["floor_y"]) - st["y"]
+                if arrived:
+                    st["x"], st["y"] = tx, ty
+                    st["climb"] = None
+                    st["path"].pop(0)
+                    if not st["path"]:
+                        _cat_note(bar, st)
+                if _cat_place(bar, st):
+                    _wake()
+                continue
+            st["climb"] = None
             if abs(tx - st["x"]) > 1:
                 st["facing"] = 1 if tx > st["x"] else -1
             speed = CLIMB_SPEED if vertical else WALK_SPEED * (2.5 if st["spot"] == "visit" else 1.0)
@@ -3259,7 +3359,7 @@ def _cat_walk_tick(timer_id=None) -> None:
             if _cat_place(bar, st):
                 _wake()
         except Exception:
-            st["path"] = []
+            st["path"], st["climb"] = [], None
     if not moving:
         _timer_off("walk")
 
@@ -3293,6 +3393,9 @@ def _cat_talk_tick(timer_id=None) -> None:
 def _cat_tick(now: float) -> None:
     """From the sidebar's timer (8 times a second): each kitty window's cat."""
     _typing_sample(now)
+    if _cat_prefs_check(now):                         # a new size, the floating cat in or out
+        for tm, bar, st in list(_cat_bars()):
+            tm.mark_tab_bar_dirty()
     for tm, bar, st in list(_cat_bars()):
         try:
             _cat_tick_one(tm, bar, st, now)
@@ -3312,12 +3415,12 @@ def _cat_seen() -> tuple:
 
 def _cat_tick_one(tm, bar, st, now: float) -> None:
     mode = st.get("mode")
-    off = os.path.exists(CAT_OFF)
+    off = _cat_hidden()
     if off or mode == "off":
         if st.get("shown"):
             _cat_unplace(bar, st)
             _wake()
-        if off != (mode == "off"):                   # kitty-cat off / on: lay the sidebar out again
+        if off != (mode == "off"):                   # kitty-cat off / on, the floating cat in or out: lay out again
             tm.mark_tab_bar_dirty()
         _cat_note(bar, st)
         return
@@ -3325,6 +3428,8 @@ def _cat_tick_one(tm, bar, st, now: float) -> None:
     st["seen"] = seen
     if mode in DRAWN and not _cat_ready(tm, bar, st):
         return
+    if st.get("path"):                               # a walk paused while the cat was hidden: go on
+        _timer_on("walk")
     _bubble_refit(tm, bar, st, now)
     asleep = _cat_base(now)[0] == "asleep"
     events = []

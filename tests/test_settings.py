@@ -73,7 +73,7 @@ class Reading(SettingsCase):
     def test_defaults_with_no_files(self):
         got = {k: self.s.value(k, self.conf, self.state, compact=True) for k in self.s.ROWS if k and k != "edit"}
         self.assertEqual(got, {"sounds": "on", "volume": "100%", "soundset": "NineLives", "cat": "shown",
-                               "cattalk": "on", "catsounds": "on", "quests": "on", "buttons": "shown", "commands": "off", "tips": "on"})
+                               "catsize": "large", "cattalk": "on", "catsounds": "on", "quests": "on", "buttons": "shown", "commands": "off", "tips": "on"})
 
     def test_switch_files_read_back(self):
         for key, (_label, name, (on, off), _d) in self.s.TOGGLES.items():
@@ -132,12 +132,36 @@ class Reading(SettingsCase):
         self.s.change("cattalk", conf, 1)
         self.assertFalse(os.path.exists(os.path.join(conf, "cat-talk")))   # on: no file
 
+    def test_the_cat_size(self):
+        conf = self.conf
+        self.assertEqual(self.s.value("catsize", conf, self.state), "large")       # no file: large
+        seen = []
+        for _ in range(3):
+            self.assertTrue(self.s.change("catsize", conf, 1))
+            seen.append(self.s.value("catsize", conf, self.state))
+        self.assertEqual(seen, ["medium", "small", "large"])
+        self.s.change("catsize", conf, -1)
+        with open(os.path.join(conf, "cat-size"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "small")           # what tab_bar.py, cat-float.py and kitty-cat size read
+        self.s.change("catsize", conf, 1)
+        self.assertFalse(os.path.exists(os.path.join(conf, "cat-size")))   # large: no file
+        self.touch("cat-size")
+        with open(os.path.join(conf, "cat-size"), "w") as f:
+            f.write("huge\n")
+        self.assertEqual(self.s.value("catsize", conf, self.state), "large")       # nonsense: large
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("nl_nine_sz", os.path.join(os.path.dirname(self.s.__file__), "nine.py"))
+        nine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nine)
+        self.assertEqual(set(self.s.SIZE_VALUES), set(nine.CAT_SIZES))               # the same three sizes
+        self.assertEqual(self.s.SIZE_VALUES[0], nine.DEFAULT_SIZE)
+
     def test_list(self):
         self.touch("cat-off")
         self.s.set_volume(self.conf, 35)
         self.assertEqual(self.s.listing(self.conf, self.state).splitlines(),
                          ["Sounds: on", "Volume: 35%", "Sound set: NineLives", "The cat: hidden",
-                          "The cat talks: on", "Cat sounds: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Full commands in tab names: off",
+                          "Cat size: large", "The cat talks: on", "Cat sounds: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Full commands in tab names: off",
                           "Prompt tips: on"])
 
     def test_full_commands_is_off_until_its_file_is_there(self):

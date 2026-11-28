@@ -304,6 +304,80 @@ class Pictures(HelperCase):
         self.assertEqual(h.items[h.sel]["kind"], "word")      # an error: a flinch, the bubble stays
 
 
+def alpha_rows(path):
+    """The alpha of every pixel of one of make-cat.py's frames (8-bit palette PNGs, filter 0 on every
+    row, transparency in tRNS), as rows of ints."""
+    import zlib
+    with open(path, "rb") as f:
+        d = f.read()
+    i, idat, trns, w, h = 8, b"", b"", 0, 0
+    while i < len(d):
+        n, = struct.unpack(">I", d[i:i + 4])
+        kind, body = d[i + 4:i + 8], d[i + 8:i + 8 + n]
+        i += 12 + n
+        if kind == b"IHDR":
+            w, h = struct.unpack(">II", body[:8])
+            assert body[8:10] == b"\x08\x03", path
+        elif kind == b"tRNS":
+            trns = body
+        elif kind == b"IDAT":
+            idat += body
+    raw = zlib.decompress(idat)
+    rows = []
+    for y in range(h):
+        line = raw[y * (w + 1):(y + 1) * (w + 1)]
+        assert line[0] == 0, path
+        rows.append([trns[p] if p < len(trns) else 255 for p in line[1:]])
+    return rows
+
+
+class WholeCat(unittest.TestCase):
+    """The pictures themselves: nothing cut off at the frame's edges (the tail's outline went past
+    the bottom), the walking head on its body, and the mouth only over the frames it was drawn for."""
+    def setUp(self):
+        self.h = load(HELPER, "nl_cat_helper_whole")
+        self.mk = load(MAKE_CAT, "nl_make_cat_whole")
+
+    def frame(self, size, name):
+        return alpha_rows(os.path.join(CONFIG, "cat", str(size), name + ".png"))
+
+    def test_nothing_cut_off(self):
+        for size in self.h.SIZES:
+            spare = max(1, size // 64)                  # a few px under the outline, at every size
+            for name in self.h.FRAMES:
+                a = self.frame(size, name)
+                used = [y for y, row in enumerate(a) if any(row)]
+                self.assertLessEqual(used[-1], size - 1 - spare, f"{size}/{name}: its bottom is cut off")
+                self.assertGreaterEqual(used[0], 1, f"{size}/{name}: its top is cut off")
+                cols = [x for row in a for x, v in enumerate(row) if v]
+                self.assertGreaterEqual(min(cols), 1, f"{size}/{name}")
+                self.assertLessEqual(max(cols), size - 2, f"{size}/{name}")
+
+    def test_the_walking_head_sits_on_its_body(self):
+        # down the middle of the head (make-cat.py's walking(): the head at x 57, drawn at x + 7;
+        # walking left is the mirror image), from the ears to the paws: no see-through gap
+        for size in self.h.SIZES:
+            for way in ("right", "left"):
+                for i in range(1, self.mk.WALK_STEPS + 1):
+                    a = self.frame(size, f"walk-{way}-{i}")
+                    u = 57 + 7 if way == "right" else self.mk.UNITS - (57 + 7)
+                    x = round(u * size / self.mk.UNITS)
+                    col = [a[y][x] for y in range(size)]
+                    used = [y for y, v in enumerate(col) if v]
+                    gap = [y for y in range(used[0], used[-1]) if not col[y]]
+                    self.assertEqual(gap, [], f"{size}/walk-{way}-{i}: the head floats over the body")
+
+    def test_a_mouth_only_over_its_own_frames(self):
+        self.assertEqual(set(self.h.MOUTH), {n for n, p in self.mk.FRAMES.items()
+                                             if p.get("mouth") is None and not p.get("hop") and not p.get("sleep")})
+        self.assertFalse(any(n.startswith("walk-") for n in self.h.MOUTH))       # walking: drawn in
+        for size in self.h.SIZES:
+            for name, m in self.h.MOUTH.items():
+                body, mouth = self.frame(size, name), self.frame(size, f"mouth-{m}")
+                off = sum(1 for y in range(size) for x in range(size) if mouth[y][x] > 128 and body[y][x] < 128)
+                self.assertEqual(off, 0, f"{size}/{name}: mouth-{m} lands off its face")
+
+
 class Keys(HelperCase):
     def test_keys(self):
         c = self.h.command
