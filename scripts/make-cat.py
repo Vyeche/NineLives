@@ -17,6 +17,10 @@ mouth-small, mouth-open, mouth-o), placed over the body, so the cat can talk (li
 sitting poses without a frame per pose and mouth. Frames whose head moves (hops, the nod, walking,
 asleep) have their mouth drawn in. cat-helper.py's FRAMES and MOUTH (which mouth each pose wears) list
 them for the programs that show them.
+
+The eyes follow the mouse the same way: eyes-<way> (left, right, up, down and the four in between)
+is both eyes with the pupils moved over, placed on the sitting poses whose eyes are open and look
+ahead (EYES_ON); looking straight ahead is the pose itself. nine.py's EYES lists them.
 """
 import collections
 import math
@@ -61,6 +65,11 @@ FRAMES = {
 }
 WALK_STEPS = 4                           # walk-right-1 … 4, walk-left-1 … 4 (the graphics can't mirror)
 MOUTHS = ("w", "smile", "small", "open", "o")
+# where the pupils go (head units) for each way it can look (eyes-<way>, as nine.py's EYES), and the
+# sitting poses that take that patch: eyes open and looking ahead, the head in its usual place
+EYE_LOOK = {"left": (-2.2, 0.0), "right": (2.2, 0.0), "up": (0.0, -2.2), "down": (0.0, 1.6),
+            "up-left": (-1.7, -1.7), "up-right": (1.7, -1.7), "down-left": (-1.7, 1.2), "down-right": (1.7, 1.2)}
+EYES_ON = ("idle", "ear", "tail-left", "tail-right", "wave")
 
 
 def pose(**kw):
@@ -98,6 +107,26 @@ def mouth(cr, kind, x=50.0, y=50.5):
     elif kind == "o":                                 # surprised, or an "oo"
         _ellipse(cr, x, y + 2, 2.3, 2.9); cr.set_source_rgb(*MOUTH_IN); cr.fill_preserve()
         cr.set_source_rgb(*LINE); cr.set_line_width(1.5); cr.stroke()
+
+
+def _pupil(cr, x, y, r, blink=0.0):
+    """A big round pupil (a small one when startled) centred on (x, y), and its two highlights."""
+    _ellipse(cr, x, y, r, r * (1 - blink)); cr.set_source_rgb(*PUPIL); cr.fill()
+    _ellipse(cr, x + 2.0, y - 2.8, 1.9, 1.9); cr.set_source_rgb(1, 1, 1); cr.fill()
+    _ellipse(cr, x - 1.6, y + 2.3, 0.9, 0.9); cr.fill()
+
+
+def eyes(cr, way):
+    """Both open eyes looking `way` (EYE_LOOK), as a patch over a sitting pose's own eyes (head
+    units): the iris painted over the pupils looking ahead (not out to its outline, so the outline
+    and the iris next to it stay the pose's own), then the pupils moved over, kept inside the iris."""
+    dx, dy = EYE_LOOK[way]
+    for x in (39, 61):
+        _ellipse(cr, x, 36, 6.8 - 1.3, 7.0 - 1.3); cr.set_source_rgb(*IRIS); cr.fill()
+        cr.save()
+        _ellipse(cr, x, 36, 6.8, 7.0); cr.clip()
+        _pupil(cr, x + dx, 36.6 + dy, 4.4)
+        cr.restore()
 
 
 def head(cr, p):
@@ -141,10 +170,7 @@ def head(cr, p):
             _ellipse(cr, x, 36, 6.8 * big, 7.0 * big * (1 - blink)); cr.set_source_rgb(*IRIS); cr.fill_preserve()
             cr.set_source_rgb(*LINE); cr.set_line_width(1.5); cr.stroke()
             if blink < 0.6:
-                r = 2.6 if wide else 4.4              # big round pupils (small ones when startled)
-                _ellipse(cr, x + look, 36.6, r, r * (1 - blink)); cr.set_source_rgb(*PUPIL); cr.fill()
-                _ellipse(cr, x + look + 2.0, 33.8, 1.9, 1.9); cr.set_source_rgb(1, 1, 1); cr.fill()   # two highlights
-                _ellipse(cr, x + look - 1.6, 38.9, 0.9, 0.9); cr.fill()
+                _pupil(cr, x + look, 36.6, 2.6 if wide else 4.4, blink)
     if p["blush"]:
         for x in (32, 68):
             _ellipse(cr, x, 47, 4, 2.2); cr.set_source_rgba(*BLUSH, 0.65); cr.fill()
@@ -262,6 +288,9 @@ def draw(cr, size, name):
     elif name.startswith("mouth-"):
         cr.translate(7, SIT_Y)                        # where the sitting head's mouth is (only those wear it)
         mouth(cr, name[6:])
+    elif name.startswith("eyes-"):
+        cr.translate(7, SIT_Y)                        # where the sitting head's eyes are (EYES_ON only)
+        eyes(cr, name[5:])
     else:
         p = pose(**FRAMES[name])
         cr.translate(7, SIT_Y - p["hop"] * HOP_UP)
@@ -275,7 +304,7 @@ def draw(cr, size, name):
 
 def names() -> list:
     return list(FRAMES) + [f"walk-{w}-{i}" for w in ("right", "left") for i in range(1, WALK_STEPS + 1)] \
-        + [f"mouth-{m}" for m in MOUTHS]
+        + [f"mouth-{m}" for m in MOUTHS] + [f"eyes-{w}" for w in EYE_LOOK]
 
 
 def render(cairo, name: str, size: int):
@@ -331,9 +360,10 @@ MOUTH_OF = {"idle": "w", "blink": "w", "wink": "smile", "ear": "w", "tail-left":
 
 def sheet(cairo, path: str, size: int = 192) -> None:
     """Every frame (the sitting ones with their mouth on), on the dark theme's sidebar and on the
-    light one's, a row of mouths at the end."""
+    light one's, then the mouths and the eyes (each over a pose)."""
     pad, label = 10, 18
-    shown = [n for n in names() if not n.startswith("mouth-")] + [f"mouth-{m}" for m in MOUTHS]
+    shown = [n for n in names() if not n.startswith(("mouth-", "eyes-"))] + [f"mouth-{m}" for m in MOUTHS] \
+        + [f"eyes-{w}" for w in EYE_LOOK]
     cols = 8
     rows_per = -(-len(shown) // cols)
     w = cols * (size + pad) + pad
@@ -351,9 +381,12 @@ def sheet(cairo, path: str, size: int = 192) -> None:
             if name in MOUTH_OF:
                 m = cairo.ImageSurface.create_from_png(os.path.join(OUT_DIR, str(size), f"mouth-{MOUTH_OF[name]}.png"))
                 cr.set_source_surface(m, x, y); cr.paint()
-            elif name.startswith("mouth-"):
-                body = cairo.ImageSurface.create_from_png(os.path.join(OUT_DIR, str(size), "blink.png"))
+            elif name.startswith(("mouth-", "eyes-")):
+                body = cairo.ImageSurface.create_from_png(os.path.join(OUT_DIR, str(size), "blink.png" if name[0] == "m" else "idle.png"))
                 cr.set_source_surface(body, x, y); cr.paint()
+                if name[0] == "e":                    # (the eyes over idle with its mouth on)
+                    m = cairo.ImageSurface.create_from_png(os.path.join(OUT_DIR, str(size), "mouth-w.png"))
+                    cr.set_source_surface(m, x, y); cr.paint()
                 cr.set_source_surface(frame, x, y); cr.paint()
             cr.set_source_rgb(*(c / 255 for c in fg)); cr.select_font_face("DejaVu Sans Mono", 0, 0)
             cr.set_font_size(13); cr.move_to(x + 4, y + size + 13); cr.show_text(name)

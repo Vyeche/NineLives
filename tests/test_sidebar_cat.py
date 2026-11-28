@@ -542,6 +542,162 @@ class OverlaysFollowTheFrame(PicturesStay):
         self.assertIn(f"a=d,d=i,i={tb._cat_iid('mouth-w')},p={tb.MOUTH_P}".encode(), sent)   # its mouth off
 
 
+class EyesFollowTheMouse(PicturesStay):
+    """The eyes: a patch over the sitting poses whose eyes are open and look ahead, at the body's
+    place and size, the way the pointer is; sent only when that way changes; the old patch off.
+    Where the pointer is: the terminal window whose last pointer cell changed, or a drag over the
+    sidebar; ahead once it rests, while the cat sleeps, or with kitty-cat eyes off."""
+    def test_every_patch_is_kept_alive(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        sent = b"".join(b.screen.fed)
+        self.assertEqual(len(tb._eye_names()), 8)
+        for name in tb._eye_names():
+            iid = tb._cat_iid(name)
+            self.assertIn(f"a=t,f=100,i={iid},q=2".encode(), sent)
+            self.assertIn(f"a=p,U=1,i={iid},p={tb.KEEP_P},c=1,r=1,q=2".encode(), sent)
+        ids = [tb._cat_iid(n) for n in tb._ch().FRAMES + tuple(f"mouth-{m}" for m in tb._ch().MOUTHS) + tb._eye_names()]
+        self.assertEqual(len(set(ids)), len(ids))                   # no image id twice
+        self.assertLess(max(ids), tb.BUB_BODY)
+
+    def test_a_reload_that_brings_the_eyes_sends_them(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        b.screen.grman.ids -= {tb._cat_iid(n) for n in tb._eye_names()}   # (loaded before there were eyes)
+        b.screen.fed.clear()
+        self.assertTrue(tb._cat_ready(tm, b, st))
+        self.assertIn(f"a=t,f=100,i={tb._cat_iid('eyes-right')},q=2".encode(), b"".join(b.screen.fed))
+        b.screen.fed.clear()
+        self.assertTrue(tb._cat_ready(tm, b, st))
+        self.assertEqual(b.screen.fed, [])                          # then not again
+
+    def test_eyes_only_on_their_frames(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        ch, nine = tb._ch(), tb._nine()
+        st["eyes"] = "right"
+        put = f"a=p,i={tb._cat_iid('eyes-right')},p={tb.EYES_P}".encode()
+        for frame in ch.FRAMES:
+            b.screen.fed.clear()
+            st["queue"] = [[frame, 1]]
+            tb._cat_place(b, st, force=True)
+            sent = b"".join(b.screen.fed)
+            if frame in nine.EYES_ON:
+                self.assertIn(put, sent, frame)
+                body = sent[sent.index(f"a=p,i={tb._cat_iid(frame)},".encode()):]
+                eyes = sent[sent.index(put):]
+                keys = lambda c: [kv for kv in c.split(b"\x1b")[0].split(b",") if kv[:2] in (b"r=", b"X=", b"Y=")]  # noqa: E731
+                self.assertEqual(keys(body), keys(eyes), frame)     # the same place and size
+            else:
+                self.assertNotIn(put, sent, frame)
+        for frame in ("blink", "wink", "surprised", "happy", "sleepy", "look-left", "point-left", "hop", "nod"):
+            self.assertNotIn(frame, nine.EYES_ON)                   # shut, wide, or looking (or moving) already
+
+    def test_sent_only_when_the_way_changes(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        st["eyes"] = "right"
+        tb._cat_place(b, st, force=True)
+        b.screen.fed.clear()
+        self.assertFalse(tb._cat_place(b, st))                      # nothing changed: nothing sent
+        self.assertEqual(b.screen.fed, [])
+        st["eyes"] = "up-right"
+        self.assertTrue(tb._cat_place(b, st))
+        sent = b"".join(b.screen.fed)
+        self.assertIn(f"a=p,i={tb._cat_iid('eyes-up-right')},p={tb.EYES_P}".encode(), sent)
+        self.assertIn(f"a=d,d=i,i={tb._cat_iid('eyes-right')},p={tb.EYES_P}".encode(), sent)   # the old one off
+        self.assertNotIn(f"a=d,d=i,i={tb._cat_iid('idle')}".encode(), sent)                    # the body stays
+        b.screen.fed.clear()
+        st["eyes"] = ""                                             # ahead: the pose's own eyes
+        self.assertTrue(tb._cat_place(b, st))
+        sent = b"".join(b.screen.fed)
+        self.assertIn(f"a=d,d=i,i={tb._cat_iid('eyes-up-right')},p={tb.EYES_P}".encode(), sent)
+        self.assertNotIn(f"p={tb.EYES_P},r=".encode(), sent)
+        st["eyes"] = "left"
+        tb._cat_place(b, st)
+        b.screen.fed.clear()
+        tb._cat_unplace(b, st)
+        self.assertIn(f"a=d,d=i,i={tb._cat_iid('eyes-left')},p={tb.EYES_P}".encode(), b"".join(b.screen.fed))
+
+    def pointer(self, tm, left=310):
+        """The tab's window: right of the sidebar, its pointer cell settable."""
+        w = tm.tabs[0].windows[0]
+        w.geometry = R(left=left, top=0, right=left + 790, bottom=760)
+        w.cell = (0, 0)
+        w.current_mouse_position = lambda: {"cell_x": w.cell[0], "cell_y": w.cell[1], "in_left_half_of_cell": True}
+        return w
+
+    def test_the_window_whose_cell_moved_has_the_pointer(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        w = self.pointer(tm)
+        nine = tb._nine()
+        t = 1000.0
+        tb._cat["quiet_since"] = t                                   # (awake)
+        tb._gaze_sample(t)
+        self.assertEqual(st["eyes"], "")                             # first look: old news, ahead
+        w.cell = (60, st["y"] // 20)                                 # far right, the cat's height
+        tb._gaze_sample(t + 0.25)
+        self.assertEqual(st["eyes"], "right")
+        w.cell = (60, 0)                                             # up there
+        tb._gaze_sample(t + 0.5)
+        self.assertEqual(st["eyes"], "up-right")
+        tb._gaze_sample(t + 0.5 + nine.EYES_STILL - 0.1)
+        self.assertEqual(st["eyes"], "up-right")                     # resting, not for long yet
+        tb._gaze_sample(t + 0.5 + nine.EYES_STILL + 0.1)
+        self.assertEqual(st["eyes"], "")                             # rested: back to looking at you
+        w.cell = (61, 0)
+        with mock.patch.object(tb, "_cat_base", return_value=("asleep", "", "")):
+            tb._gaze_sample(t + 20)
+        self.assertEqual(st["eyes"], "")                             # asleep: nothing changes
+        w.cell = (62, 0)
+        tb._gaze_sample(t + 21)
+        self.assertEqual(st["eyes"], "up-right")
+        open(self.kitty_path("cat-eyes-off"), "w").close()           # kitty-cat eyes off
+        tb._cat_prefs["at"] = -1e9
+        tb._cat_prefs_check(t + 22)
+        w.cell = (63, 0)
+        tb._gaze_sample(t + 22)
+        self.assertEqual(st["eyes"], "")
+        os.remove(self.kitty_path("cat-eyes-off"))
+        tb._cat_prefs["at"] = -1e9
+        tb._cat_prefs_check(t + 23)
+        w.cell = (64, 0)
+        tb._gaze_sample(t + 23)
+        self.assertEqual(st["eyes"], "up-right")
+
+    def test_a_drag_over_the_sidebar_counts(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        self.pointer(tm)
+        t = 1000.0
+        clock = mock.patch.object(tb.time, "monotonic", lambda: t + 0.05)   # one clock: _gaze_seen reads it
+        clock.start()
+        self.addCleanup(clock.stop)
+        tb._cat["quiet_since"] = t
+        tb._gaze_sample(t)
+        tb._gaze_seen(tm, 5, 10)                                     # a tab dragged at the top left
+        tb._gaze_sample(t + 0.1)
+        self.assertIn(st["eyes"], ("up", "up-left"))
+        g = st["geom"]
+        tb._gaze_seen(tm, st["x"] + g["px"] / 2, st["y"] + g["px"] * 0.6)   # on the cat itself (carried)
+        tb._gaze_sample(t + 0.2)
+        self.assertEqual(st["eyes"], "")                             # right in front of it: at you
+        self.fdt.GLFW_MOUSE_BUTTON_LEFT, self.fdt.GLFW_PRESS, self.fdt.GLFW_RELEASE = 0, 1, 2
+        self.assertFalse(tb._sidebar_click(tm, 7, 11, -1, 0))        # kitty's motion over the sidebar (not ours)
+        self.assertEqual(st["gaze"]["at"], (7, 11))
+
+    def test_a_broken_window_never_breaks_the_cat(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        w = self.pointer(tm)
+        st["eyes"] = "right"
+        w.current_mouse_position = lambda: 1 / 0
+        tb._gaze_sample(1000.0)
+        self.assertEqual(st["eyes"], "")
+        self.assertEqual(st["errors"], 0)
+
+
 class Climbing(PicturesStay):
     """Up to a tab and back down in even hops: steady, inside the sidebar, the frames hop and
     hop-low, the place set by the time since the climb began (an uneven timer can't make it wobble)."""

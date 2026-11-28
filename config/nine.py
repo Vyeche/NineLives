@@ -6,6 +6,7 @@ its own, tests) can import them as they are:
     moves and poses   MOVES, FIDGETS, pick_frame(), lip()   what it does, which picture shows
     walking           route(), step()                        where it goes, a step at a time
     climbing          hop_at()                               up (or down) the sidebar in even hops
+    the eyes          look_way(), gaze_*()                   they follow the mouse, then look ahead
     talking           Reveal                                 the words coming out, the mouth in step
     the bubble        Bubble (render())                      a speech bubble as an RGBA picture; the
                                                              text is drawn by a function you hand it
@@ -110,6 +111,57 @@ def step(pos, target, dt, speed) -> tuple:
         return target[0], target[1], True
     k = speed * dt / dist
     return pos[0] + dx * k, pos[1] + dy * k, False
+
+
+# ---- the eyes: they follow the mouse -------------------------------------------------------------------
+# kitty tells Python nothing about the pointer over the sidebar (only while something is dragged), but
+# each terminal window keeps the cell the pointer was last in: the window whose cell changed since the
+# last look holds the pointer. The eyes look that way (eyes-<way>, a patch over the sitting poses in
+# EYES_ON), and back ahead once the pointer has rested EYES_STILL seconds, or when it's near.
+EYES = ("left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right")   # (make-cat.py's EYE_LOOK)
+EYES_ON = ("idle", "ear", "tail-left", "tail-right", "wave")   # eyes open, looking ahead, head in place
+EYE_AT = (57 / 114, 40 / 114)  # where its eyes are, as a part of its frame's width and height
+EYES_STILL = 8.0               # seconds the pointer may rest before the eyes drift back
+EYES_NEAR = 0.6                # this close (of its height) to its eyes: looking at you
+_WAYS = ("right", "up-right", "up", "up-left", "left", "down-left", "down", "down-right")   # anticlockwise
+
+
+def look_way(eye, pointer, near: float = 0.0) -> str:
+    """Which way the eyes at eye (x, y) look at pointer (x, y), screen pixels (y down): one of EYES,
+    in eight 45° slices; "" (ahead, at you) when the pointer is unknown or within near of them."""
+    if pointer is None or eye is None:
+        return ""
+    import math
+    dx, dy = pointer[0] - eye[0], pointer[1] - eye[1]
+    if dx * dx + dy * dy <= near * near:
+        return ""
+    a = math.degrees(math.atan2(-dy, dx)) % 360.0
+    return _WAYS[int((a + 22.5) // 45.0) % 8]
+
+
+def gaze_cells(gaze: dict, cells: dict, now: float) -> None:
+    """A look at where the pointer was last seen in each terminal window shown: cells maps a
+    window id to (its cell, that cell's middle in screen pixels). A window whose cell changed since
+    the last look holds the pointer now; one seen for the first time (just shown: its cell is old
+    news) only notes it. gaze is a plain dict, kept by the caller."""
+    old = gaze.get("cells") or {}
+    for wid, (cell, at) in cells.items():
+        if wid in old and old[wid] != cell:
+            gaze["at"], gaze["moved"] = at, now
+    gaze["cells"] = {wid: cell for wid, (cell, _at) in cells.items()}
+
+
+def gaze_point(gaze: dict, at, now: float) -> None:
+    """The pointer seen right there (screen pixels): a drag over the sidebar."""
+    gaze["at"], gaze["moved"] = at, now
+
+
+def gaze_target(gaze: dict, now: float):
+    """Where to look: where the pointer was seen, while it moved in the last EYES_STILL seconds;
+    else None (ahead)."""
+    if gaze.get("at") is None or now - gaze.get("moved", -1e9) >= EYES_STILL:
+        return None
+    return gaze["at"]
 
 
 # ---- climbing: up to a tab (and back down) in even little hops, not a slide ------------------------------

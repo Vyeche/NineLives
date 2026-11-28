@@ -111,6 +111,54 @@ class Climbing(unittest.TestCase):
             self.assertAlmostEqual(lift, mk.HOP_UP * mk.FRAMES[frame]["hop"] / mk.UNITS, msg=frame)
 
 
+class Eyes(unittest.TestCase):
+    """Where the eyes look: eight ways in 45° slices (screen y goes down), ahead when the pointer is
+    unknown, near, or has rested; the window whose pointer cell changed holds the pointer."""
+    def setUp(self):
+        self.n = load()
+
+    def test_eight_ways(self):
+        lw = self.n.look_way
+        eye = (100, 500)
+        for (dx, dy), want in (((300, 0), "right"), ((300, -300), "up-right"), ((0, -300), "up"),
+                               ((-300, -300), "up-left"), ((-300, 0), "left"), ((-300, 300), "down-left"),
+                               ((0, 300), "down"), ((300, 300), "down-right")):
+            self.assertEqual(lw(eye, (eye[0] + dx, eye[1] + dy)), want, (dx, dy))
+        self.assertEqual(lw(eye, (400, 500 - 120)), "right")        # 21.8°: still right
+        self.assertEqual(lw(eye, (400, 500 - 130)), "up-right")     # 23.4°: up-right
+        self.assertEqual(lw(eye, (400, 500 + 130)), "down-right")
+        self.assertEqual(set(self.n.EYES), {lw(eye, (eye[0] + 300 * dx, eye[1] + 300 * dy))
+                                            for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy})
+
+    def test_ahead_when_unknown_or_near(self):
+        lw = self.n.look_way
+        self.assertEqual(lw((100, 500), None), "")
+        self.assertEqual(lw(None, (1, 1)), "")
+        self.assertEqual(lw((100, 500), (130, 520), 50), "")         # 36 px away, near is 50
+        self.assertEqual(lw((100, 500), (160, 500), 50), "right")
+        self.assertEqual(lw((100, 500), (100, 500)), "")             # right on it
+
+    def test_the_window_whose_cell_changed(self):
+        n, gz = self.n, {}
+        n.gaze_cells(gz, {1: ((5, 5), (55, 110)), 2: ((0, 0), (900, 10))}, 10.0)
+        self.assertIsNone(n.gaze_target(gz, 10.0))                   # first look: old news
+        n.gaze_cells(gz, {1: ((5, 5), (55, 110)), 2: ((3, 0), (930, 10))}, 10.25)
+        self.assertEqual(n.gaze_target(gz, 10.25), (930, 10))        # window 2's cell moved
+        n.gaze_cells(gz, {1: ((5, 5), (60, 110)), 2: ((3, 0), (930, 10))}, 10.5)
+        self.assertEqual(n.gaze_target(gz, 10.5), (930, 10))         # the same cell elsewhere (a resize): no move
+        n.gaze_cells(gz, {3: ((7, 7), (400, 400))}, 11.0)            # another tab: its window is new
+        self.assertEqual(n.gaze_target(gz, 11.0), (930, 10))
+        n.gaze_cells(gz, {2: ((4, 0), (940, 10))}, 11.25)            # back: window 2 seen afresh
+        self.assertEqual(n.gaze_target(gz, 11.25), (930, 10))
+
+    def test_rested_eyes_look_ahead(self):
+        n, gz = self.n, {}
+        self.assertIsNone(n.gaze_target(gz, 0.0))
+        n.gaze_point(gz, (10, 20), 100.0)
+        self.assertEqual(n.gaze_target(gz, 100.0 + n.EYES_STILL - 0.01), (10, 20))
+        self.assertIsNone(n.gaze_target(gz, 100.0 + n.EYES_STILL))
+
+
 class CatSize(unittest.TestCase):
     def test_the_setting(self):
         n = load()

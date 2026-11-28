@@ -6,6 +6,9 @@ Nine, a drawn silver tabby (green eyes, a white bib and socks, a teal collar wit
 on the sidebar's floor under your tabs, all the time. It:
 
 - blinks, and now and then winks, twitches an ear, flicks its tail or glances about;
+- follows your mouse pointer with its eyes while you move it over your terminals (its pupils look
+  that way: left, right, up, down or in between), and looks back at you a few seconds after it
+  stops; asleep, it doesn't look;
 - walks a few steps along the floor every minute or so (never constantly);
 - walks up to a tab that starts waiting for you (or just finished) and points at it with its paw:
   along the floor to the sidebar's right edge, then up in a few quick, even hops (and back down the
@@ -39,12 +42,21 @@ just does cat things.
 ```bash
 kitty-cat talk on | events | off   # how much it says by itself (events: only about your tabs; off: only when clicked)
 kitty-cat sounds on | off          # its meows (on by default)
+kitty-cat eyes on | off            # its eyes follow the mouse (on by default)
 kitty-cat size large | medium | small   # how big it is (large: as big as the floating cat)
 kitty-cat off | on                 # hide the cat, or bring it back (at once, no restart)
 ```
 
-The settings list (**Ctrl+Shift+F2**) has the same four rows: **The cat**, **Cat size**, **The cat
-talks**, **Cat sounds**.
+The settings list (**Ctrl+Shift+F2**) has the same five rows: **The cat**, **Cat size**, **The cat
+talks**, **Cat sounds**, **Eyes follow the mouse**.
+
+How the eyes know where the pointer is: kitty tells the sidebar nothing about the pointer over it
+(except while you drag a tab or the cat), but every terminal window remembers the cell the pointer
+was last over. A few times a second the cat looks at those cells in the current tab; the window
+whose cell changed has the pointer. Its pupils are a small picture laid over the face (like its
+mouth), changed only when the way it looks changes, so an idle kitty does no more work than before.
+They show on the poses with open eyes looking ahead (sitting, an ear twitch, a tail flick, a wave);
+a blink, a wink, a glance, a hop or a nap has eyes of its own.
 
 ## The cat face
 
@@ -139,7 +151,7 @@ dozes when nothing needs you. It makes no sound (the tabs' own sounds already te
 appears when you ask: it never pops up by itself.
 
 The drawing is shown with kitty's graphics protocol, from small pictures that come with NineLives
-(`cat/`, 16 poses, a walk both ways and five mouths laid over the face, in three sizes, 96, 192 and 384 px, built by `scripts/make-cat.py`), so nothing extra
+(`cat/`, 16 poses, a walk both ways, five mouths and eight ways of looking laid over the face, in three sizes, 96, 192 and 384 px, built by `scripts/make-cat.py`), so nothing extra
 needs installing. The helper shows the smallest that is at least as big as the cat on screen, so kitty
 only ever scales it down and it stays sharp with big text or on a 2× screen. The bubble's tail points
 at the cat: from its left side when the cat sits beside it; in a narrow window the cat sits above its

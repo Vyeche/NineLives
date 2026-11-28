@@ -2,14 +2,16 @@
 """xclick.py — click at X,Y on a hidden X display (the test kitty's Xvfb) with XTest. Never the
 real desktop: refuses to run without an explicit DISPLAY argument.
     python3 scripts/xclick.py :97 X Y [button]
-    python3 scripts/xclick.py :97 X Y drag X2 Y2     press at X,Y, move to X2,Y2 in small steps, release"""
+    python3 scripts/xclick.py :97 X Y drag X2 Y2     press at X,Y, move to X2,Y2 in small steps, release
+    python3 scripts/xclick.py :97 X Y move           only move the pointer to X,Y (no click)"""
 import ctypes
 import sys
 import time
 
 disp, x, y = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 drag = sys.argv[5:7] if len(sys.argv) > 6 and sys.argv[4] == "drag" else None
-button = 1 if drag else int(sys.argv[4]) if len(sys.argv) > 4 else 1
+move = sys.argv[4:5] == ["move"]
+button = 1 if drag or move else int(sys.argv[4]) if len(sys.argv) > 4 else 1
 x11 = ctypes.CDLL("libX11.so.6")
 xtst = ctypes.CDLL("libXtst.so.6")
 x11.XOpenDisplay.restype = ctypes.c_void_p
@@ -19,6 +21,9 @@ if not d:
 d = ctypes.c_void_p(d)
 xtst.XTestFakeMotionEvent(d, -1, x, y, 0)
 x11.XFlush(d)
+if move:
+    x11.XCloseDisplay(d)
+    sys.exit(0)
 time.sleep(0.15)
 xtst.XTestFakeButtonEvent(d, button, True, 0)
 x11.XFlush(d)
