@@ -846,6 +846,7 @@ class Helper:
         self.queue = []              # frames still to show: [(frame, ticks left)]
         self.shown = None            # (frame, size) on screen
         self.sent = set()            # image ids kitty has
+        self.who = None              # the cat-gender the sent frames were drawn for
         self.cat = None              # (col, row, rows, cols)
         self.regions = []
         self.notice = ""
@@ -972,6 +973,9 @@ class Helper:
             return
         col, row, rows, _cols = self.cat
         size = self.lay["size"]
+        who = gender(self.conf)
+        if who != self.who:                           # she/he changed: her frames aren't his
+            self.who, self.sent, self.shown = who, set(), None
         frame = self.frame()
         lips = f"mouth-{MOUTH[frame]}" if frame in MOUTH else ""
         want = (frame, size, lips)

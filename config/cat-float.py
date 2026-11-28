@@ -1430,6 +1430,15 @@ def panel_argv(sock: str, inner: list, output: str = "", at=None, cells=(15, 8))
     return argv + inner
 
 
+def _who(conf: str) -> str:
+    """she or he (the cat-gender file), so a change restarts the panel with the right frames."""
+    try:
+        with open(os.path.join(conf, "cat-gender"), encoding="utf-8") as f:
+            return "he" if f.read().strip().lower() in ("he", "male") else "she"
+    except OSError:
+        return "she"
+
+
 def lock(path: str):
     """A single-instance lock (flock), or None when another holds it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1471,6 +1480,7 @@ def supervise(args) -> int:
     except OSError:
         pass
     size = size_px(conf)
+    who = _who(conf)
     sock = os.path.join(runtime_dir(), f"ninelives-catfloat-{os.getpid()}.sock")
     proc, restarts = None, []
     stop = {"now": False}
@@ -1499,8 +1509,9 @@ def supervise(args) -> int:
                 break
             show = not os.path.exists(os.path.join(conf, "cat-off"))
             planned = False
-            if size_px(conf) != size:                # a new cat size: the panel again, at the new size
-                size = size_px(conf)
+            look = (size_px(conf), _who(conf))
+            if look != (size, who):                  # a new size or she/he: the panel again, drawn anew
+                size, who = look
                 planned = proc is not None and proc.poll() is None
                 end_panel()
             if show and (proc is None or proc.poll() is not None):

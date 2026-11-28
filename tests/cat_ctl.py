@@ -5,7 +5,8 @@ run in kitty's own process over the TEST kitty's socket only:
 
 Commands (tab_bar.py's _cat_ctl): walk X (px from the sidebar's left edge), visit (the tab waiting
 for you), home, freeze / thaw (no dice, no wandering), day (no night nap), say (speak up about the
-waiting tab now), curious [S] (its eyes follow the pointer S seconds), pace N (walk to and fro N
+waiting tab now), curious [S] (its eyes follow the pointer for up to S seconds; the spell ends early if Nine starts
+walking or talking, falls asleep or can't look), pace N (walk to and fro N
 times), state. Prints the cat's state.
 """
 

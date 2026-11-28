@@ -226,6 +226,7 @@ print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - 168) < 12 and abs(d[i
     waitcat 'bubble said' '^all$'
     read -r qx qy <<< "$(catval 'bubble quit')"; click "$qx" "$qy"; sleep 1; b3="$(catval bubble)"
     catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
+    waitcat frame '^(idle|blink|ear|tail-left|tail-right|look-left|look-right|wave|nod|happy)$'   # done walking home
     read -r cx cy <<< "$(catval click)"; click "$cx" "$cy"; waitcat bubble '^open'
     row2="$(sed -n 's/^tabs: .*\b10:\([0-9]*\).*/\1/p' "$NL_TEST_DIR/state/sidebar.txt")"
     read -r _ _ _ cw ch _ <<< "$(grep '^cells: ' "$NL_TEST_DIR/state/sidebar.txt")"

@@ -3914,7 +3914,7 @@ def _bubble_render(bar, st) -> bool:
     # all its words (never a sentence cut short), unless that's taller than the sidebar can hold:
     # then as many lines as fit, the last ending in …
     spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, 40)
-    room = g["height"] * 0.8
+    room = g["height"] - 2 * 8                      # the sidebar less the bubble's 8 px margins
     if spec["h"] > room:
         most = max(2, len(spec["lines"]) - -(-int(spec["h"] - room) // max(1, spec["lh"])))
         spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, most)
