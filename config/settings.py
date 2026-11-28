@@ -6,7 +6,7 @@
     settings.py list      print every setting and its value
 
 Each change is made at once, in the same files the kitty-* shell commands use (in kitty's config
-folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-talk, cat-sounds-off, quests-off,
+folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-talk, cat-sounds-off, cat-eyes-off, quests-off,
 buttons-off, full-commands, tips-off), so the sidebar, the shell commands and this list always agree.
 """
 import hashlib
@@ -40,6 +40,9 @@ TOGGLES = {
     "catsounds": ("Cat sounds", "cat-sounds-off", ("on", "off"),
                   "A soft meow or mrrp when the cat says something (with the other sounds, at their "
                   "volume). (kitty-cat sounds)"),
+    "cateyes": ("Eyes follow the mouse", "cat-eyes-off", ("on", "off"),
+                "The cat's eyes follow the mouse pointer over your terminals, and look back at you "
+                "once it rests. Off: they look ahead. (kitty-cat eyes)"),
     "quests": ("Quests", "quests-off", ("on", "off"),
                "Shortcut quests and badges; the next one shows under + New tab. Badges are kept. (kitty-quests)"),
     "buttons": ("Sidebar buttons", "buttons-off", ("shown", "hidden"),
@@ -65,11 +68,11 @@ DESCRIPTIONS.update(
             "(kitty-cat talk)",
     edit="Opens kitty.conf in your editor; Ctrl+Shift+F5 reloads it after you save.")
 # the rows in order; None is a blank line
-ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "cattalk", "catsounds", "quests", "buttons", "commands", "tips",
+ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "cattalk", "catsounds", "cateyes", "quests", "buttons", "commands", "tips",
         None, "edit")
 OFF_VALUES = {"off", "hidden"}
 SHORT_LABELS = {"edit": "Edit kitty.conf…", "buttons": "Buttons", "commands": "Full commands",
-                "cattalk": "Cat talks"}   # for a narrow window
+                "cattalk": "Cat talks", "cateyes": "Eyes follow"}   # for a narrow window
 FOOTERS = ("↑↓ move · ←→ Enter change · Esc close", "↑↓ · Enter change · Esc close", "Enter change · Esc close")
 ROW_MAX = 64                 # rows are at most this wide, so a label and its value stay close
 

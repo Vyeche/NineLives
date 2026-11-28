@@ -18,6 +18,7 @@ NineLives' settings as a list over the current tab, one row per setting with its
    Cat size                        large
    The cat talks                      on
    Cat sounds                         on
+   Eyes follow the mouse              on
    Quests                     on · ★3/16
    Sidebar buttons                 shown
    Full commands in tab names        off
@@ -53,6 +54,7 @@ running an older `tab_bar.py` than the installed one, which means a restart is d
 | `kitty-cat size large` / `medium` / `small` | how big the cat is: as big as the floating cat (128 px), 104 px, 80 px; the floating cat follows it too | `cat-size` (medium, small; missing: large) |
 | `kitty-cat talk on` / `events` / `off` | how much the cat says by itself: all (news and tips), only news about your tabs, nothing (only when clicked) | `cat-talk` |
 | `kitty-cat sounds on` / `off` | the cat's meows (on by default; the sounds' mute and volume apply too) | `cat-sounds-off` |
+| `kitty-cat eyes on` / `off` | the cat's eyes follow the mouse pointer (on by default) | `cat-eyes-off` |
 | `kitty-commands` / `full` / `short` | explain / whole command lines / program and subcommand only, in tab names (see [The sidebar](The-Sidebar#commands-in-tab-names)) | `full-commands` (there: whole lines) |
 | `kitty-quests` / `off` / `on` | list / hide / show quests | `quests-off` |
 | `kitty-tips` / `all` / `off` / `on` | one tip / every tip / prompt tips off / on | `tips-off` |

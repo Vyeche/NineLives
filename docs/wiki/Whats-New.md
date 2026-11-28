@@ -4,6 +4,7 @@ Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
 ## 2026-11-28
+- **The cat's eyes follow your mouse:** move the pointer over your terminals and Nine's pupils look that way (eight ways: left, right, up, down and in between); a few seconds after the pointer stops, it looks back at you. Asleep, it doesn't look. It costs nothing while idle: the cat checks a few times a second and redraws only when the way it looks changes. **Eyes follow the mouse** in the settings list, or `kitty-cat eyes off`, turns it off.
 - **Fix: a light line under the sidebar.** kitty leaves the pixels under the sidebar's last whole row (less than a row's height) and paints them the window's background, a white strip under the cat in the light theme (and a slightly lighter one in the dark). The themes now set `tab_bar_margin_color` to the sidebar's colour, so the strip is the sidebar's grey.
 - **Fix: the cat's head came off when it walked.** The walking frames drew the head and collar floating over a low body; Nine now has a chest that carries its head, walking both ways at every size.
 - **Fix: the bottom of the cat was cut off.** Its tail's outline (and its paws' at the small size) ran past the bottom of the picture, in the sidebar and on the desktop. Every pose now fits with a few pixels to spare, its paws on the floor.

@@ -120,19 +120,23 @@ kitty-cat() {
     "talk off")    echo off > "$_nl_conf"/cat-talk && echo "the cat only talks when you click it";;
     "sounds off")  touch "$_nl_conf"/cat-sounds-off && echo "the cat is quiet (no meows; the tab sounds stay)";;
     "sounds on")   rm -f "$_nl_conf"/cat-sounds-off && echo "the cat meows again (soft, with the other sounds)";;
+    "eyes off")    touch "$_nl_conf"/cat-eyes-off && echo "the cat's eyes look ahead (not at the mouse)";;
+    "eyes on")     rm -f "$_nl_conf"/cat-eyes-off && echo "the cat's eyes follow the mouse again";;
     "size large")  rm -f "$_nl_conf"/cat-size && echo "the cat is large (as big as the floating cat)";;
     "size medium"|"size small") echo "$2" > "$_nl_conf"/cat-size && echo "the cat is $2 now";;
-    "talk "*|"sounds "*|"size "*) echo "usage: kitty-cat talk on|events|off   kitty-cat sounds on|off   kitty-cat size large|medium|small";;
+    "talk "*|"sounds "*|"size "*|"eyes "*) echo "usage: kitty-cat talk on|events|off   kitty-cat sounds on|off   kitty-cat eyes on|off   kitty-cat size large|medium|small";;
     *)   printf '%s\n' "Nine, the cat in the sidebar, sits under your tabs and watches them for you:" \
            "  it walks up to a tab that needs you (or just finished) and points at it" \
            "  it hops when a tab finishes, looks startled when one starts waiting, naps at night" \
            "  click it: what needs you, today's quest, a tip, a joke (Go / Next / ×); drag it about" \
            "  now and then it says something by itself, briefly, with a soft meow" \
+           "  its eyes follow your mouse pointer, and look back at you when it rests" \
            "With no room for it (a full sidebar), it sits small at the end of \"+ New tab\", or its face:" \
            "  =O.O= !  a tab needs you   =^ω^= ♪  finished   =>.<=  failed   =-.-= zZ  napping" \
            "kitty-cat off | on                 hide it, or bring it back (Ctrl+Alt+C still calls it)" \
            "kitty-cat talk on | events | off   how much it says by itself (now: $(cat "$_nl_conf"/cat-talk 2>/dev/null || echo on))" \
            "kitty-cat sounds on | off          its meows (now: $([ -e "$_nl_conf"/cat-sounds-off ] && echo off || echo on))" \
+           "kitty-cat eyes on | off            its eyes follow the mouse (now: $([ -e "$_nl_conf"/cat-eyes-off ] && echo off || echo on))" \
            "kitty-cat size large | medium | small   how big it is (now: $(cat "$_nl_conf"/cat-size 2>/dev/null || echo large))";;
   esac
 }
@@ -211,7 +215,7 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
   printf '%sNineLives%s  %skitty %s · config %s%s\n' "$B" "$R" "$D" \
     "$(kitty --version 2>/dev/null | cut -d' ' -f2)" "$shown" "$R"
   _nl_row sounds "$snd" "kitty-sounds [volume N|off|on|classic]"
-  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), talks: $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds: $([ -e "$c/cat-sounds-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|talk …|sounds …]"
+  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), talks: $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds: $([ -e "$c/cat-sounds-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|talk …|sounds …|eyes …]"
   if [ -e "$c/quests-off" ]; then _nl_row quests "hidden (badges kept: $n/16)" "kitty-quests on"
   else local m=0
        [ -r "$_nl_state/uses" ] && m=$(awk -F'\t' '$2 >= 10' "$_nl_state/uses" | grep -c .)

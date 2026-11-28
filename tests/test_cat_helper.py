@@ -205,7 +205,7 @@ class Pictures(HelperCase):
 
     def test_every_frame_is_shipped_small(self):
         mk = load(MAKE_CAT, "nl_make_cat")                 # (no cairo needed to read its lists)
-        self.assertEqual(tuple(n for n in mk.names() if not n.startswith("mouth-")), self.h.FRAMES)
+        self.assertEqual(tuple(n for n in mk.names() if not n.startswith(("mouth-", "eyes-"))), self.h.FRAMES)
         self.assertEqual(tuple(mk.MOUTHS), self.h.MOUTHS)
         self.assertEqual(mk.MOUTH_OF, self.h.MOUTH)              # which mouth each sitting pose wears
         self.assertEqual(tuple(mk.SIZES), self.h.SIZES)
@@ -217,6 +217,10 @@ class Pictures(HelperCase):
                 self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n", path)
                 self.assertEqual(struct.unpack(">II", head[16:24]), (size, size), path)
                 self.assertLess(os.path.getsize(path), 8000 if size <= 192 else 16000, path)
+        for size in self.h.SIZES:                          # the eye patches (the sidebar's: nine.py's EYES)
+            for way in mk.EYE_LOOK:
+                path = os.path.join(CONFIG, "cat", str(size), f"eyes-{way}.png")
+                self.assertLess(os.path.getsize(path), 8000, path)
         every = self.h.FRAMES + tuple(f"mouth-{m}" for m in self.h.MOUTHS)
         ids = {self.h.image_id(f, s) for f in every for s in self.h.SIZES}
         self.assertEqual(len(ids), len(every) * len(self.h.SIZES))
@@ -376,6 +380,50 @@ class WholeCat(unittest.TestCase):
                 body, mouth = self.frame(size, name), self.frame(size, f"mouth-{m}")
                 off = sum(1 for y in range(size) for x in range(size) if mouth[y][x] > 128 and body[y][x] < 128)
                 self.assertEqual(off, 0, f"{size}/{name}: mouth-{m} lands off its face")
+
+
+    def test_eyes_only_over_their_own_frames(self):
+        nine = load(os.path.join(CONFIG, "nine.py"), "nl_nine_eyes")
+        self.assertEqual(tuple(self.mk.EYE_LOOK), nine.EYES)
+        self.assertEqual(tuple(self.mk.EYES_ON), nine.EYES_ON)
+        p = self.mk.pose
+        self.assertEqual(set(nine.EYES_ON), {n for n, kw in self.mk.FRAMES.items()       # open, looking ahead,
+                                             if (lambda q: q["eyes"] == "open" and not q["blink_l"] and not q["blink_r"]
+                                                 and not q["look"] and not q["hop"] and not q["sleep"]
+                                                 and not q["point"])(p(**kw))})              # the head in place
+        for size in self.h.SIZES:
+            box = (round((7 + 39 - 7) * size / self.mk.UNITS) - 1, round((self.mk.SIT_Y + 36 - 7) * size / self.mk.UNITS) - 1,
+                   round((7 + 61 + 7) * size / self.mk.UNITS) + 1, round((self.mk.SIT_Y + 36 + 7) * size / self.mk.UNITS) + 1)
+            for way in nine.EYES:
+                patch = self.frame(size, f"eyes-{way}")
+                drawn = [(x, y) for y in range(size) for x in range(size) if patch[y][x]]
+                self.assertTrue(drawn, way)
+                self.assertTrue(all(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in drawn),
+                                f"{size}/eyes-{way}: paints outside the eyes")
+                for name in nine.EYES_ON:
+                    body = self.frame(size, name)
+                    off = sum(1 for x, y in drawn if patch[y][x] > 128 and body[y][x] < 200)
+                    self.assertEqual(off, 0, f"{size}/{name}: eyes-{way} lands off its eyes")
+
+    def test_eyes_looking_ahead_are_the_pose_itself(self):
+        try:
+            import cairo
+        except ImportError:
+            self.skipTest("needs pycairo")
+        self.mk.EYE_LOOK["ahead"] = (0.0, 0.0)
+        try:
+            for size in (96, 192):
+                body = self.mk.render(cairo, "idle", size)
+                over = self.mk.render(cairo, "idle", size)
+                cr = cairo.Context(over)
+                cr.set_source_surface(self.mk.render(cairo, "eyes-ahead", size), 0, 0)
+                cr.paint()
+                a, b = bytes(body.get_data()), bytes(over.get_data())
+                worst = max(abs(x - y) for x, y in zip(a, b))
+                self.assertLessEqual(worst, 16, size)                 # (only a few antialiased edges differ)
+                self.assertLess(sum(1 for x, y in zip(a, b) if abs(x - y) > 8), size // 2, size)
+        finally:
+            del self.mk.EYE_LOOK["ahead"]
 
 
 class Keys(HelperCase):

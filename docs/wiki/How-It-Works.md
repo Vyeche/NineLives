@@ -78,7 +78,7 @@ written atomically to `~/.local/state/ninelives/`.
 | `scripts/kitty-relaunch.sh` | restart kitty and reopen every tab (finds kitty by its remote-control socket: the one it runs in, else the only one) |
 | `scripts/kitty-tabs.py` | reads `kitty @ ls` for the relaunch: how to bring each tab back, which tabs are busy; and which kitty sockets there are |
 | `scripts/make-sounds.py` | builds the sounds from scratch |
-| `scripts/make-cat.py` | draws the cat's poses, its walk and its mouths (`config/cat/<size>/<pose>.png`) with pycairo, as small palette PNGs; `--sheet FILE` makes a contact sheet |
+| `scripts/make-cat.py` | draws the cat's poses, its walk, its mouths and its eye patches (`config/cat/<size>/<pose>.png`) with pycairo, as small palette PNGs; `--sheet FILE` makes a contact sheet |
 | `tests/` | unit tests, no kitty needed (see [Testing](Testing)) |
 | `scripts/check.sh` | every check in one command, see [Testing](Testing) |
 | `scripts/check-macos.sh`, `tests/live_agent_lookup.py` | the macOS checks (the Gauntlet's macOS lane), and the agent lookup against real processes with kitty's own Python |

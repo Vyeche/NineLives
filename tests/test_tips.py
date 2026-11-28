@@ -160,6 +160,15 @@ class Switches(TipsCase):
         self.assertIn("usage", self.sh("kitty-cat size huge"))
         self.assertFalse(self.exists("cat-size"))
 
+    def test_cat_eyes(self):
+        self.assertIn("eyes follow the mouse (now: on)", self.sh("kitty-cat"))
+        self.sh("kitty-cat eyes off")
+        self.assertTrue(self.exists("cat-eyes-off"))                       # what tab_bar.py reads
+        self.assertIn("eyes follow the mouse (now: off)", self.sh("kitty-cat"))
+        self.sh("kitty-cat eyes on")
+        self.assertFalse(self.exists("cat-eyes-off"))
+        self.assertIn("usage", self.sh("kitty-cat eyes maybe"))
+
     def test_full_commands(self):
         # off by default: the file turns whole command lines on (the other switches turn things off)
         self.assertIn("program and subcommand", self.sh("kitty-commands"))
