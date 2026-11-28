@@ -215,7 +215,7 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
   printf '%sNineLives%s  %skitty %s · config %s%s\n' "$B" "$R" "$D" \
     "$(kitty --version 2>/dev/null | cut -d' ' -f2)" "$shown" "$R"
   _nl_row sounds "$snd" "kitty-sounds [volume N|off|on|classic]"
-  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), talks: $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds: $([ -e "$c/cat-sounds-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|talk …|sounds …|eyes …]"
+  _nl_row cat "$([ -e "$c/cat-off" ] && echo hidden || echo "shown, $(cat "$c/cat-size" 2>/dev/null || echo large), talk $(cat "$c/cat-talk" 2>/dev/null || echo on), sounds $([ -e "$c/cat-sounds-off" ] && echo off || echo on), eyes $([ -e "$c/cat-eyes-off" ] && echo off || echo on)")" "kitty-cat [off|on|size …|talk …|sounds …|eyes …]"
   if [ -e "$c/quests-off" ]; then _nl_row quests "hidden (badges kept: $n/16)" "kitty-quests on"
   else local m=0
        [ -r "$_nl_state/uses" ] && m=$(awk -F'\t' '$2 >= 10' "$_nl_state/uses" | grep -c .)

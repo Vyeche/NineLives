@@ -3450,12 +3450,13 @@ def _gaze_sample(now: float) -> None:
     nine = _nine()
     if nine is None or not hasattr(nine, "look_way"):
         return
-    asleep = None
+    night = None
     for tm, bar, st in list(_cat_bars()):
         try:
             g = st.get("geom")
-            if asleep is None:
-                asleep = _cat_base(now)[0] == "asleep"
+            if night is None:
+                night = _cat_base(now)[0] == "asleep"
+            asleep = night and st.get("bubble") is None      # as _cat_frame: an open bubble keeps it awake
             if st.get("mode") not in DRAWN or g is None or asleep or not _cat_prefs.get("eyes", True):
                 st["eyes"] = ""
                 continue

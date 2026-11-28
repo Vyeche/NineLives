@@ -671,6 +671,9 @@ class EyesFollowTheMouse(PicturesStay):
         tm, b, st = self.ready()
         self.pointer(tm)
         t = 1000.0
+        clock = mock.patch.object(tb.time, "monotonic", lambda: t + 0.05)   # one clock: _gaze_seen reads it
+        clock.start()
+        self.addCleanup(clock.stop)
         tb._cat["quiet_since"] = t
         tb._gaze_sample(t)
         tb._gaze_seen(tm, 5, 10)                                     # a tab dragged at the top left
