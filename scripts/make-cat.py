@@ -464,7 +464,7 @@ def main() -> int:
             for name in want:
                 with open(os.path.join(d, name + ".png"), "wb") as f:
                     f.write(png(render(cairo, name, size, who)))
-        print(f"{len(want)} frames × {len(SIZES)} sizes in {os.path.dirname(frame_dir(OUT_DIR, SIZES[0], who))}")
+        print(f"{len(want)} frames × {len(SIZES)} sizes in {OUT_DIR}")
     if args[:1] == ["--sheet"] and len(args) > 1:
         sheet(cairo, args[1])
         print(args[1])
