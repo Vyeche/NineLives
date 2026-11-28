@@ -358,17 +358,20 @@ class WholeCat(unittest.TestCase):
                 self.assertLessEqual(max(cols), size - 2, f"{size}/{name}")
 
     def test_the_walking_head_sits_on_its_body(self):
-        # down the middle of the head (make-cat.py's walking(): the head at x 57, drawn at x + 7;
-        # walking left is the mirror image), from the ears to the paws: no see-through gap
+        # down the middle of the head (make-cat.py's walking(): the head at x 65, drawn at x + 7;
+        # walking left is the mirror image), from the ears down into its body (84 units down the
+        # drawing, above where its legs show): no see-through gap, no neck
         for size in self.h.SIZES:
             for way in ("right", "left"):
                 for i in range(1, self.mk.WALK_STEPS + 1):
                     a = self.frame(size, f"walk-{way}-{i}")
-                    u = 57 + 7 if way == "right" else self.mk.UNITS - (57 + 7)
+                    u = 65 + 7 if way == "right" else self.mk.UNITS - (65 + 7)
                     x = round(u * size / self.mk.UNITS)
                     col = [a[y][x] for y in range(size)]
                     used = [y for y, v in enumerate(col) if v]
-                    gap = [y for y in range(used[0], used[-1]) if not col[y]]
+                    body = round((84 + self.mk.SIT_Y) * size / self.mk.UNITS)
+                    self.assertTrue(col[body], f"{size}/walk-{way}-{i}: no body under the head")
+                    gap = [y for y in range(used[0], body) if not col[y]]
                     self.assertEqual(gap, [], f"{size}/walk-{way}-{i}: the head floats over the body")
 
     def test_a_mouth_only_over_its_own_frames(self):

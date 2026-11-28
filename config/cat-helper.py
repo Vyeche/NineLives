@@ -496,8 +496,21 @@ def graphics(control: str, data: bytes = b"") -> str:
     return "".join(out)
 
 
-def transmit(frame: str, size: int, cat_dir: str = CAT_DIR) -> str:
-    with open(os.path.join(cat_dir, str(size), frame + ".png"), "rb") as f:
+def gender(conf: str) -> str:
+    """she or he: the cat-gender file (as nine.py's cat_gender; she unless it says he or male)."""
+    try:
+        with open(os.path.join(conf, "cat-gender"), encoding="utf-8") as f:
+            return "he" if f.read(32).strip().lower() in ("he", "male") else "she"
+    except OSError:
+        return "she"
+
+
+def transmit(frame: str, size: int, cat_dir: str = CAT_DIR, who: str = "she") -> str:
+    path = os.path.join(cat_dir, str(size), frame + ".png")
+    if who != "she" and not frame.startswith(("mouth-", "eyes-")):   # his plain collar (make-cat.py's frame_dir)
+        his = os.path.join(cat_dir, who, str(size), frame + ".png")
+        path = his if os.path.isfile(his) else path
+    with open(path, "rb") as f:
         return graphics(f"a=t,f=100,i={image_id(frame, size)}", f.read())
 
 
@@ -968,7 +981,7 @@ class Helper:
         for f in (frame, lips):
             if f and image_id(f, size) not in self.sent:
                 try:
-                    s += transmit(f, size, cat_dir=self.cat_dir)
+                    s += transmit(f, size, cat_dir=self.cat_dir, who=gender(self.conf))
                 except OSError:
                     if f == frame:
                         return                        # a frame missing: the one on screen stays

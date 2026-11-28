@@ -159,6 +159,141 @@ class Eyes(unittest.TestCase):
         self.assertIsNone(n.gaze_target(gz, 100.0 + n.EYES_STILL))
 
 
+class Dice:
+    """The cat's dice, pinned: random() gives roll, uniform() the low or the high end."""
+    def __init__(self, roll=0.0, high=True):
+        self.roll, self.high, self.rolls = roll, high, 0
+
+    def random(self):
+        self.rolls += 1
+        return self.roll
+
+    def uniform(self, a, b):
+        self.rolls += 1
+        return b if self.high else a
+
+
+class EyesNowAndThen(unittest.TestCase):
+    """The eyes follow the pointer only in a spell of interest: caught when the pointer starts
+    moving after a rest (one roll per start), held EYES_SPELL seconds, then a cooldown; a rare
+    glance at a pointer at rest; nothing while asleep, walking, talking or with the eyes off."""
+    def setUp(self):
+        self.n = load()
+
+    def moving(self, gz, t0, t1, at=(500, 50)):
+        """The pointer moving from t0 to t1 (seen 4 times a second)."""
+        t = t0
+        while t <= t1 + 1e-9:
+            self.n.gaze_point(gz, at, t)
+            t += 0.25
+
+    def test_catches_interest_follows_and_gives_up(self):
+        n, gz, dice = self.n, {}, Dice(0.0, high=True)
+        self.assertIsNone(n.gaze_mind(gz, 0.0, dice))                    # never seen: ahead
+        n.gaze_point(gz, (500, 50), 10.0)                                 # it starts moving
+        self.assertEqual(n.gaze_mind(gz, 10.0, dice), (500, 50))           # caught
+        spell = n.EYES_SPELL[1]
+        n.gaze_point(gz, (510, 60), 10.25)
+        self.assertEqual(n.gaze_mind(gz, 10.25, dice), (510, 60))          # follows
+        n.gaze_point(gz, (520, 60), 10.0 + spell - 0.1)
+        self.assertEqual(n.gaze_mind(gz, 10.0 + spell - 0.1, dice), (520, 60))
+        n.gaze_point(gz, (530, 60), 10.0 + spell)
+        self.assertIsNone(n.gaze_mind(gz, 10.0 + spell, dice))             # lost interest, still moving
+        self.assertEqual(gz["calm"], 10.0 + spell + n.EYES_COOL[1])
+
+    def test_one_roll_per_start(self):
+        n, gz = self.n, {}
+        miss = Dice(0.9)
+        n.gaze_point(gz, (500, 50), 10.0)
+        self.assertIsNone(n.gaze_mind(gz, 10.0, miss))                     # not this time
+        hit = Dice(0.0)
+        for i in range(1, 8):                                             # it keeps moving: no new roll
+            n.gaze_point(gz, (500 + i, 50), 10.0 + i * 0.25)
+            self.assertIsNone(n.gaze_mind(gz, 10.0 + i * 0.25, hit))
+        self.assertEqual(hit.rolls, 0)                                     # (the glance was scheduled already)
+        t = 11.75 + n.EYES_REST                                           # it rested, then moves again
+        n.gaze_point(gz, (600, 50), t)
+        self.assertEqual(n.gaze_mind(gz, t, hit), (600, 50))
+
+    def test_the_chance(self):
+        n = self.n
+        self.assertEqual(n.EYES_CATCH, 0.5)
+        for roll, caught in ((0.49, True), (0.5, False)):
+            gz = {}
+            n.gaze_point(gz, (1, 2), 5.0)
+            self.assertEqual(n.gaze_mind(gz, 5.0, Dice(roll)) is not None, caught, roll)
+
+    def test_cooldown(self):
+        n, gz, dice = self.n, {}, Dice(0.0, high=False)                   # the shortest spell and cooldown
+        n.gaze_point(gz, (500, 50), 0.0)
+        self.assertIsNotNone(n.gaze_mind(gz, 0.0, dice))
+        end = n.EYES_SPELL[0]
+        self.assertIsNone(n.gaze_mind(gz, end, dice))                      # over
+        t = end + n.EYES_REST + 1                                         # a new start, too soon
+        n.gaze_point(gz, (600, 50), t)
+        self.assertIsNone(n.gaze_mind(gz, t, dice))
+        t = end + n.EYES_COOL[0] + 1                                      # after the cooldown: caught again
+        n.gaze_point(gz, (700, 50), t)
+        self.assertEqual(n.gaze_mind(gz, t, dice), (700, 50))
+
+    def test_glances_at_a_still_pointer_now_and_then(self):
+        n, gz, dice = self.n, {}, Dice(0.9, high=False)                   # never caught moving
+        n.gaze_point(gz, (500, 50), 0.0)
+        self.assertIsNone(n.gaze_mind(gz, 0.0, dice))
+        due = gz["glance_at"]
+        self.assertEqual(due, n.EYES_GLANCE[0])
+        self.assertIsNone(n.gaze_mind(gz, due - 1, dice))
+        self.assertEqual(n.gaze_mind(gz, due, dice), (500, 50))            # a glance, long after it rested
+        self.assertEqual(n.gaze_mind(gz, due + n.EYES_GLANCE_SPELL[0] - 0.1, dice), (500, 50))
+        self.assertIsNone(n.gaze_mind(gz, due + n.EYES_GLANCE_SPELL[0], dice))
+
+    def test_stays_put_while_asleep_or_busy(self):
+        n, gz, dice = self.n, {}, Dice(0.0)
+        n.gaze_point(gz, (500, 50), 10.0)
+        self.assertIsNone(n.gaze_mind(gz, 10.0, dice, able=False))         # asleep (or off): no roll
+        self.assertEqual(dice.rolls, 0)
+        self.assertIsNone(n.gaze_mind(gz, 10.5, dice))                     # awake: that start is spent
+        n.gaze_point(gz, (500, 50), 20.0)
+        self.assertIsNotNone(n.gaze_mind(gz, 20.0, dice))                  # caught
+        self.assertIsNone(n.gaze_mind(gz, 20.25, dice, able=False))        # it walks off: the spell ends
+        self.assertIsNone(gz["until"])
+        n.gaze_point(gz, (500, 50), 120.0)
+        self.assertIsNone(n.gaze_mind(gz, 120.0, dice, able=False))        # glances wait too
+        self.assertIsNone(n.gaze_mind(gz, 1e6, dice, able=False))
+
+    def test_curious_on_cue(self):
+        n, gz = self.n, {}
+        n.gaze_curious(gz, 0.0, 30.0)
+        n.gaze_point(gz, (500, 50), 1.0)
+        self.assertEqual(n.gaze_mind(gz, 1.0, Dice(0.9)), (500, 50))
+        n.gaze_point(gz, (100, 50), 29.0)
+        self.assertEqual(n.gaze_mind(gz, 29.0, Dice(0.9)), (100, 50))
+
+
+class CatGender(unittest.TestCase):
+    """She (the default) wears a bow (config/cat/<size>/), he a plain collar (config/cat/he/<size>/,
+    the frames with a collar; the mouths and eyes are shared)."""
+    def test_the_setting_and_the_pictures(self):
+        n = load()
+        cat = os.path.join(HERE, "..", "config", "cat")
+        with tempfile.TemporaryDirectory() as conf:
+            self.assertEqual(n.cat_gender(conf), "she")
+            with open(os.path.join(conf, "cat-gender"), "w") as f:
+                f.write("male\n")
+            self.assertEqual(n.cat_gender(conf), "he")
+        self.assertEqual(n.frame_path(cat, 192, "idle"), os.path.join(cat, "192", "idle.png"))
+        self.assertEqual(n.frame_path(cat, 192, "idle", "he"), os.path.join(cat, "he", "192", "idle.png"))
+        self.assertEqual(n.frame_path(cat, 192, "mouth-w", "he"), os.path.join(cat, "192", "mouth-w.png"))
+        self.assertEqual(n.frame_path("/nowhere", 96, "walk-left-1", "he"), os.path.join("/nowhere", "96", "walk-left-1.png"))
+        for size in (96, 192, 384):
+            for name in os.listdir(os.path.join(cat, str(size))):
+                if not name.startswith(("mouth-", "eyes-")):
+                    she, he = os.path.join(cat, str(size), name), os.path.join(cat, "he", str(size), name)
+                    self.assertTrue(os.path.isfile(he), he)
+                    with open(she, "rb") as a, open(he, "rb") as b:
+                        self.assertNotEqual(a.read(), b.read(), f"{size}/{name}: no bow")
+
+
 class CatSize(unittest.TestCase):
     def test_the_setting(self):
         n = load()
@@ -273,6 +408,14 @@ class BubblePicture(unittest.TestCase):
         x, y, tx, ty, down = place(20, 0, 80, 300, 120, 310, 760, 11)
         self.assertFalse(down)                                             # at the top: below it
         self.assertGreater(y, 80 * 0.9)
+
+    def test_the_bubble_keeps_a_margin(self):
+        place = self.n.place_bubble
+        for cx in range(0, 231, 23):
+            for cy in range(0, 681, 40):
+                x, y, tx, ty, down = place(cx, cy, 80, 290, 120, 310, 760, 11, margin=8)
+                self.assertTrue(8 <= x and x + 290 <= 302, (cx, cy, x))
+                self.assertTrue(8 <= y and y + 120 <= 752, (cx, cy, y))
 
 
 class Memory(unittest.TestCase):

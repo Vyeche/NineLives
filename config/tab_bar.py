@@ -2690,12 +2690,13 @@ CAT_SOUNDS_OFF = os.path.join(CONFIG_DIR, "cat-sounds-off")
 CAT_EYES_OFF = os.path.join(CONFIG_DIR, "cat-eyes-off")      # the eyes look ahead, not at the mouse
 SPRITE_BASE = 4200           # image ids in the sidebar's own graphics manager (nothing else draws there)
 BUB_BODY, BUB_TEXT, BUB_TAIL_DOWN, BUB_TAIL_UP = SPRITE_BASE + 100, SPRITE_BASE + 101, SPRITE_BASE + 102, SPRITE_BASE + 103
+BUB_MARGIN = 8                                 # px (at 20 px rows) the bubble keeps clear of the sidebar's edges
 KEEP_P, BODY_P, MOUTH_P, EYES_P = 1, 7, 8, 9
 BUB_P, LINES_P, PART_P, TAIL_P = 20, 21, 22, 23
 FLOOR_ROWS, SMALL_ROWS = 4, 2   # (FLOOR_ROWS: the fewest rows a cat on the floor takes)
 CAT_SIZE = os.path.join(CONFIG_DIR, "cat-size")               # small, medium; missing: large
 CAT_FLOAT_LOCK = "cat-float.lock"           # in the state folder: the floating cat's launcher's pid while it runs
-_cat_prefs = {"at": -1e9, "size": "large", "away": False, "eyes": True}   # looked at once a second (_cat_prefs_check)
+_cat_prefs = {"at": -1e9, "size": "large", "away": False, "eyes": True, "gender": "she"}   # looked at once a second (_cat_prefs_check)
 PAD_ID = -20                 # made-up sidebar entries that keep the floor free (_lay_out)
 DRAWN = ("floor", "small")
 WALK_FPS, TALK_FPS = 30.0, 30.0
@@ -2834,14 +2835,23 @@ _png_cache: dict = {}
 
 
 def _cat_png(size: int, name: str):
-    key = (size, name)
+    gender = _cat_prefs.get("gender", "she")
+    key = (size, name, gender)
     if key not in _png_cache:
+        nine = _nine()
+        path = (nine.frame_path(_cat_dir(), size, name, gender) if hasattr(nine, "frame_path")
+                else os.path.join(_cat_dir(), str(size), name + ".png"))
         try:
-            with open(os.path.join(_cat_dir(), str(size), name + ".png"), "rb") as f:
+            with open(path, "rb") as f:
                 _png_cache[key] = f.read()
         except OSError:
             _png_cache[key] = None
     return _png_cache[key]
+
+
+def _cat_loaded(s, g) -> tuple:
+    """What the frames in a Screen were sent for: that Screen, the size, she or he."""
+    return (id(s), g["size"], _cat_prefs.get("gender", "she"))
 
 
 def _cat_iid(name: str) -> int:
@@ -2906,18 +2916,19 @@ def _float_running(state: str = "") -> bool:
 
 
 def _cat_prefs_check(now: float) -> bool:
-    """Once a second (from the cat's timer, never in a redraw): the cat-size setting, and whether
-    the floating cat runs (then the sidebar's steps aside: only one Nine at a time). True if either
-    changed (lay the sidebars out again)."""
+    """Once a second (from the cat's timer, never in a redraw): the cat-size and cat-gender
+    settings, and whether the floating cat runs (then the sidebar's steps aside: only one Nine at a
+    time). True if any changed (lay the sidebars out again; new frames for a new gender)."""
     if now - _cat_prefs["at"] < 1.0:
         return False
     _cat_prefs["at"] = now
     nine = _nine()
     size = nine.cat_size(CONFIG_DIR) if nine is not None and hasattr(nine, "cat_size") else "large"
+    gender = nine.cat_gender(CONFIG_DIR) if nine is not None and hasattr(nine, "cat_gender") else "she"
     away = _float_running()
     _cat_prefs["eyes"] = not os.path.exists(CAT_EYES_OFF)      # (kitty-cat eyes: no new layout needed)
-    changed = (size, away) != (_cat_prefs["size"], _cat_prefs["away"])
-    _cat_prefs["size"], _cat_prefs["away"] = size, away
+    changed = (size, away, gender) != (_cat_prefs["size"], _cat_prefs["away"], _cat_prefs["gender"])
+    _cat_prefs["size"], _cat_prefs["away"], _cat_prefs["gender"] = size, away, gender
     return changed
 
 
@@ -3181,7 +3192,7 @@ def _cat_place(bar, st, force: bool = False) -> bool:
     the same write. False when nothing was sent (not ready, or nothing changed)."""
     g = st.get("geom")
     s = bar.screen
-    if g is None or st["loaded"] != (id(s), g["size"]):
+    if g is None or st["loaded"] != _cat_loaded(s, g):
         return False
     now = time.monotonic()
     frame = _cat_frame(st, now)
@@ -3275,7 +3286,7 @@ def _cat_ready(tm, bar, st) -> bool:
         return False
     s = bar.screen
     eyes = _eye_names()
-    if (st["loaded"] == (id(s), g["size"]) and s.grman.image_for_client_id(SPRITE_BASE) is not None
+    if (st["loaded"] == _cat_loaded(s, g) and s.grman.image_for_client_id(SPRITE_BASE) is not None
             and (not eyes or _cat_png(g["size"], eyes[0]) is None
                  or s.grman.image_for_client_id(_cat_iid(eyes[0])) is not None)):
         return True                                   # (after a config reload that brought the eyes: sent again)
@@ -3296,7 +3307,7 @@ def _cat_ready(tm, bar, st) -> bool:
         st["failed"] = True                           # kitty took none of it: the text cat
         tm.mark_tab_bar_dirty()
         return False
-    st["loaded"], st["shown"] = (id(s), g["size"]), None
+    st["loaded"], st["shown"] = _cat_loaded(s, g), None
     b = st.get("bubble")
     if b is not None and b.get("image"):
         b["sent"] = None                              # (its pictures again, for this Screen: _bubble_refit)
@@ -3445,10 +3456,12 @@ def _gaze_sample(now: float) -> None:
     kitty keeps, for each terminal window, the cell the pointer was last in
     (Window.current_mouse_position()); the window of the current tab whose cell changed since the
     last look holds the pointer (nine.py's gaze_cells), and a drag over the sidebar tells it too
-    (_gaze_seen). Ahead while asleep, with kitty-cat eyes off, or once the pointer rests. Only
-    sets st["eyes"]; the cat's tick puts the patch on, and only when the way changed."""
+    (_gaze_seen). It follows only now and then, a short spell at a time (nine.py's gaze_mind, with
+    the cat's dice); never while asleep, walking or talking, or with kitty-cat eyes off; ahead once
+    the pointer rests. Only sets st["eyes"]; the cat's tick puts the patch on, and only when the
+    way changed."""
     nine = _nine()
-    if nine is None or not hasattr(nine, "look_way"):
+    if nine is None or not hasattr(nine, "look_way") or not hasattr(nine, "gaze_mind"):
         return
     night = None
     for tm, bar, st in list(_cat_bars()):
@@ -3457,12 +3470,17 @@ def _gaze_sample(now: float) -> None:
             if night is None:
                 night = _cat_base(now)[0] == "asleep"
             asleep = night and st.get("bubble") is None      # as _cat_frame: an open bubble keeps it awake
-            if st.get("mode") not in DRAWN or g is None or asleep or not _cat_prefs.get("eyes", True):
-                st["eyes"] = ""
-                continue
             gz = st.get("gaze")
             if not isinstance(gz, dict):
                 gz = st["gaze"] = {}
+            if st.get("mode") not in DRAWN or g is None or asleep or not _cat_prefs.get("eyes", True):
+                st["eyes"] = ""
+                gz.pop("cells", None)                     # (on waking, where the pointer went is old news)
+                nine.gaze_mind(gz, now, _cat_rng, able=False)
+                continue
+            b = st.get("bubble")
+            r = b.get("reveal") if b is not None else None
+            busy = bool(st.get("path")) or (r is not None and not r.done(now))   # walking, or talking
             cells = {}
             tab = tm.active_tab
             for w in (tab if tab is not None else ()):
@@ -3474,7 +3492,7 @@ def _gaze_sample(now: float) -> None:
             nine.gaze_cells(gz, cells, now)
             bg = bar.window_geometry
             eye = (bg.left + st["x"] + g["px"] * nine.EYE_AT[0], bg.top + st["y"] + g["px"] * nine.EYE_AT[1])
-            st["eyes"] = nine.look_way(eye, nine.gaze_target(gz, now), g["px"] * nine.EYES_NEAR)
+            st["eyes"] = nine.look_way(eye, nine.gaze_mind(gz, now, _cat_rng, able=not busy), g["px"] * nine.EYES_NEAR)
         except Exception:
             st["eyes"] = ""
 
@@ -3889,12 +3907,17 @@ def _bubble_render(bar, st) -> bool:
     kind_rgb = _palette(ch_mod.KIND_COLOUR.get(item.get("kind"), 4))
     if _contrast(kind_rgb, colours["bg"]) < 4.5:
         kind_rgb = colours["fg"]
-    width = int(min(g["width"] - 4, 360 * scale))
+    m = _bubble_margin(g)
+    width = int(min(g["width"] - 2 * m, 360 * scale))
     count = f"{b['sel'] + 1}/{len(b['items'])}" if b.get("prompted") and len(b["items"]) > 1 else ""
     text = "".join(c for c in item.get("text", "") if c.isprintable())
-    spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours)
-    if spec["h"] > g["height"] * 0.8:
-        spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, 2)
+    # all its words (never a sentence cut short), unless that's taller than the sidebar can hold:
+    # then as many lines as fit, the last ending in …
+    spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, 40)
+    room = g["height"] * 0.8
+    if spec["h"] > room:
+        most = max(2, len(spec["lines"]) - -(-int(spec["h"] - room) // max(1, spec["lh"])))
+        spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, most)
     tails = (tool.tail(colours, True), tool.tail(colours, False))
     import zlib
     out = []
@@ -3915,7 +3938,7 @@ def _bubble_fit(bar, st):
     """What a bubble picture was made for: the sidebar's Screen, the cat's size, the sidebar's width
     and height. None while the cat isn't drawn (its frames not in this Screen at its size)."""
     g = st.get("geom")
-    if st.get("mode") not in DRAWN or g is None or st.get("loaded") != (id(bar.screen), g["size"]):
+    if st.get("mode") not in DRAWN or g is None or st.get("loaded") != _cat_loaded(bar.screen, g):
         return None
     return (id(bar.screen), g["size"], g["width"], g["height"])
 
@@ -3954,12 +3977,19 @@ def _bubble_refit(tm, bar, st, now: float) -> None:
     _cat_note(bar, st)
 
 
+def _bubble_margin(g) -> int:
+    """How far the bubble keeps from the sidebar's edges (px): BUB_MARGIN at 20 px rows, as the text."""
+    return max(4, round(BUB_MARGIN * g["ch"] / 20.0))
+
+
 def _bubble_where(st) -> tuple:
-    """(x, y, tail x, tail y, tail down) in the sidebar's pixels, for the cat where it is now."""
+    """(x, y, tail x, tail y, tail down) in the sidebar's pixels, for the cat where it is now: clear of
+    the sidebar's edges by _bubble_margin."""
     b, g = st["bubble"], st["geom"]
     spec = b["spec"]
     th = b["tails"][0][1]
-    return _nine().place_bubble(st["x"], st["y"], g["px"], spec["w"], spec["h"], g["width"], g["height"], th)
+    return _nine().place_bubble(st["x"], st["y"], g["px"], spec["w"], spec["h"], g["width"], g["height"], th,
+                                margin=_bubble_margin(g))
 
 
 def _bubble_place(bar, st, force: bool = False) -> bool:
@@ -4345,7 +4375,8 @@ def _cat_note(bar, st) -> None:
 def _cat_ctl(boss, args) -> str:
     """walk X (px from the sidebar's left), visit (the tab waiting for you), home (bubble closed),
     freeze / thaw (no dice, no wandering), day (no night nap), say (speak up about the waiting tab
-    now), pace N (to and fro, for measuring), timing (how steady the talking clock was), state."""
+    now), curious [S] (its eyes follow the pointer for S seconds, 30 by default), pace N (to and
+    fro, for measuring), timing (how steady the talking clock was), state."""
     global _night
     tm = boss.active_tab_manager
     bar = tm.tab_bar
@@ -4361,6 +4392,11 @@ def _cat_ctl(boss, args) -> str:
     elif cmd == "home":
         _bubble_close(tm, st)
         _cat_go_home(st)
+    elif cmd == "curious" and hasattr(_nine(), "gaze_curious"):   # its eyes follow the pointer now, S s
+        gz = st.get("gaze")
+        if not isinstance(gz, dict):
+            gz = st["gaze"] = {}
+        _nine().gaze_curious(gz, time.monotonic(), float(args[1]) if len(args) > 1 else 30.0)
     elif cmd in ("freeze", "thaw"):
         st["frozen"] = cmd == "freeze"
     elif cmd == "day":

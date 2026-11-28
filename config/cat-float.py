@@ -69,18 +69,33 @@ def _conf() -> str:
 _nine_mod = {}
 
 
+def _nine():
+    """nine.py, loaded once (raises if it can't be)."""
+    if "m" not in _nine_mod:
+        spec = importlib.util.spec_from_file_location("ninelives_nine_size", os.path.join(HERE, "nine.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _nine_mod["m"] = mod
+    return _nine_mod["m"]
+
+
 def size_px(conf: str = "") -> int:
     """How tall the cat is (px): the cat-size setting, as the sidebar's (nine.py's CAT_SIZES; the
     settings list's "Cat size", kitty-cat size); 128 (large) if nine.py can't be read."""
     try:
-        if "m" not in _nine_mod:                     # (loaded once)
-            spec = importlib.util.spec_from_file_location("ninelives_nine_size", os.path.join(HERE, "nine.py"))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            _nine_mod["m"] = mod
-        return int(_nine_mod["m"].cat_px(conf or _conf()))
+        return int(_nine().cat_px(conf or _conf()))
     except Exception:
         return 128
+
+
+def frame_file(name: str, size: int = 192, conf: str = "") -> str:
+    """A frame's picture for the cat-gender setting, as the sidebar's (nine.py's frame_path: her bow,
+    or his plain collar; the settings list's "Cat is", kitty-cat gender)."""
+    try:
+        n = _nine()
+        return n.frame_path(CAT_DIR, size, name, n.cat_gender(conf or _conf()))
+    except Exception:
+        return os.path.join(CAT_DIR, str(size), name + ".png")
 
 
 def _size_from_argv() -> int:
@@ -110,6 +125,8 @@ POLL = 2.0                   # seconds between looks at the main kitty's tabs
 DRAG_SLOP = 4                # px a press may move and still be a click
 SETTLE = 0.020               # after a move, motion this soon is still relative to the old place
 BUBBLE_TEXT_W = 300          # px of words on a line at most
+BUBBLE_LINES = 12            # lines at most (all its words, unless a line is longer than that: then …)
+BUBBLE_MARGIN = 8            # px the bubble keeps clear of the screen's edges, the top bar and the dock
 FONT = "DejaVu Sans"
 # how long before the same thing may be said again (seconds), by kind; tabs: per tab and state
 COOLDOWN = {"waiting": 600.0, "error": 600.0, "done": 600.0, "hello": 7200.0, "badge": 86400.0,
@@ -206,9 +223,10 @@ def layout(cat_xy, bubble_wh, cell_wh, out_wh, cat: int = CAT_PX, side=None, top
     bx = cx + tuck - bw if side == "left" else cx + cat - tuck
     mouth_y = cy + int(cat * 0.34)                # (just over its mouth: make-cat.py draws it at 0.48 of the frame)
     by = mouth_y + 14 - bh                       # the bubble's bottom just below the cat's mouth
-    by = max(top, by)                            # no room above: it slides down beside the cat
-    bx = min(max(0, bx), max(0, out_w - bw))
-    by = min(by, max(top, out_h - bh))
+    m = BUBBLE_MARGIN                            # clear of the screen's edges
+    by = max(top + m, by)                        # no room above: it slides down beside the cat
+    bx = min(max(m, bx), max(m, out_w - m - bw))
+    by = min(by, max(top + m, out_h - m - bh))
     left, up = min(cx, bx), min(cy, by)
     right, down = max(cx + cat, bx + bw), max(cy + cat, by + bh)
     mouth = (cx + cat // 2 - bx, mouth_y - by)
@@ -415,7 +433,12 @@ def render_bubble(item, n: int, theme: str, side: str, mouth, prompted: bool, me
     def width(text, size=14, bold=False):
         setfont(probe, size, bold)
         return probe.text_extents(text).x_advance
-    lines = wrap_px(item["text"].split(), BUBBLE_TEXT_W, width)[:6]
+    lines = wrap_px(item["text"].split(), BUBBLE_TEXT_W, width)
+    if len(lines) > BUBBLE_LINES:                 # (never cut short without a …)
+        last = " ".join(lines[BUBBLE_LINES - 1:])
+        while last and width(last + "…") > BUBBLE_TEXT_W:
+            last = last[:-1]
+        lines = lines[:BUBBLE_LINES - 1] + [last.rstrip() + "…"]
     btns = buttons_for(item, n) if prompted else []
     btn_ws = [width(w, 13, True) + 20 for w, _ in btns]
     title = item.get("title", "")
@@ -758,7 +781,7 @@ class FloatCat:
         src = os.path.join(CAT_DIR, "192")
         n = 1
         for f in frames:
-            p = os.path.join(src, f + ".png")
+            p = frame_file(f)
             if os.path.isfile(p):
                 FRAME_IDS[f] = n
                 self.w(gfx(f"a=t,f=100,i={n}", scaled_png(p, CAT_PX) if self.cairo else open(p, "rb").read()))

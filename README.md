@@ -1,5 +1,7 @@
 # NineLives
 
+[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Vyeche/NineLives?utm_source=oss&utm_medium=github&utm_campaign=Vyeche%2FNineLives&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+
 A [kitty](https://sw.kovidgoyal.net/kitty/) terminal setup for watching many AI coding sessions at
 once. Every session is a tab in a left sidebar with a live status icon; a quiet sound and a small cat
 tell you when a tab finishes or needs you; tabs drag to reorder; and one script restarts kitty and
@@ -72,7 +74,7 @@ backup `install.sh` made of your own config. Then restart kitty and, if you like
 | --- | --- |
 | **Status** | ◐ working (blue) · `· ✧ ✦ ✶` → ✓ finished (green) · **amber block ⚠ needs you** · ✗ error (red) · • new output (small and quiet). The folder line shows how long (`3m`). [More](docs/wiki/The-Sidebar.md) |
 | **Sounds** | quiet and short: two notes up = done, a rising "mrrp?" = needs you, two low notes down = error, plus badge and rank sounds. Silent for the tab you're watching. **Ctrl+Alt+M** mutes, `kitty-sounds volume 40` turns down. [More](docs/wiki/Sounds.md) |
-| **The cat** | Nine, a drawn silver tabby, lives on the sidebar's floor: it blinks, walks a few steps, hops when a tab finishes, walks up to the tab that needs you and points at it, naps at night, follows your mouse pointer with its eyes, and can be dragged. Click it and its speech bubble floats above it: which tab needs you (**Go there ↵**), what finished, today's quest, a tip, a joke. Now and then it speaks up by itself, briefly, with a soft meow (`kitty-cat talk events\|off`, `kitty-cat sounds off`). `kitty-cat size medium\|small` makes it smaller. With a full sidebar it sits small by **+ New tab**, or shows its face (`=O.O= !` needs you). **Ctrl+Alt+C** shows it big over the current tab. [More](docs/wiki/The-Cat.md) |
+| **The cat** | Nine, a drawn silver tabby, lives on the sidebar's floor: it blinks, walks a few steps, hops when a tab finishes, walks up to the tab that needs you and points at it, naps at night, now and then follows your mouse with its eyes, and can be dragged. Click it and its speech bubble floats above it: which tab needs you (**Go there ↵**), what finished, today's quest, a tip, a joke. Now and then it speaks up by itself, briefly, with a soft meow (`kitty-cat talk events\|off`, `kitty-cat sounds off`). `kitty-cat size medium\|small` makes it smaller. She wears a little bow on her collar; `kitty-cat gender he` makes Nine a he, with a plain collar. With a full sidebar it sits small by **+ New tab**, or shows its face (`=O.O= !` needs you). **Ctrl+Alt+C** shows it big over the current tab. [More](docs/wiki/The-Cat.md) |
 | **Quests** | 16 shortcuts worth knowing; use one once to earn its badge, from Kitten to Nine Lives. `kitty-quests` lists them. [More](docs/wiki/Quests-and-Badges.md) |
 | **Tabs** | click, **Alt+1…9**, drag to reorder, middle-click closes, **Ctrl+Shift+T** new tab here, **Ctrl+Shift+Space** search tabs, **Ctrl+Alt+U** the tab waiting for you; a git branch other than main shows after the folder |
 | **Splits** | **Ctrl+Alt+→/↓** split, **Ctrl+Alt+arrows** move, **Ctrl+Alt+Z** zoom |

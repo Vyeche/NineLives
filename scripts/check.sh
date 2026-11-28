@@ -244,12 +244,14 @@ print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - 168) < 12 and abs(d[i
       ok "it speaks up by itself, letter by letter with a soft meow ($t1)"
     else fail "cat speaking: '$b5', said $w1 then $w2, sounds: $(tr '\n' ' ' < "$NL_TEST_DIR/stub.log")"; fi
     catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
-    # its eyes follow the pointer over the terminals (moved with XTest on the hidden display only)
+    # its eyes follow the pointer over the terminals (moved with XTest on the hidden display only); it
+    # does so now and then, on the dice: curious makes it follow now
     move() { python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "$(( $1 - 15 ))" "$2" move >/dev/null 2>&1; sleep 0.3
              python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "$1" "$2" move >/dev/null 2>&1; }
+    catctl curious 60 >/dev/null
     move 1080 690; waitcat eyes '^right$'; e1="$(catval eyes)"
     move 340 20; waitcat eyes '^up$'; e2="$(catval eyes)"
-    if [ "$e1" = right ] && [ "$e2" = up ]; then ok "its eyes follow the mouse (far right: $e1, top left: $e2)"
+    if [ "$e1" = right ] && [ "$e2" = up ]; then ok "curious, its eyes follow the mouse (far right: $e1, top left: $e2)"
     else fail "cat eyes: pointer far right → '$e1' (want right), top left → '$e2' (want up)"; fi
     touch "$NL_TEST_DIR/home/.config/kitty/cat-off"; sleep 1.5; waitcat mode '^off$'; m1="$(catval mode)"; n1="$(sidefur nine-off)"
     rm -f "$NL_TEST_DIR/home/.config/kitty/cat-off"; sleep 1.5; waitcat mode '^floor$'; m2="$(catval mode)"

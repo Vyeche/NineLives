@@ -6,12 +6,13 @@ its own, tests) can import them as they are:
     moves and poses   MOVES, FIDGETS, pick_frame(), lip()   what it does, which picture shows
     walking           route(), step()                        where it goes, a step at a time
     climbing          hop_at()                               up (or down) the sidebar in even hops
-    the eyes          look_way(), gaze_*()                   they follow the mouse, then look ahead
+    the eyes          look_way(), gaze_*()                   now and then they follow the mouse a while
     talking           Reveal                                 the words coming out, the mouth in step
     the bubble        Bubble (render())                      a speech bubble as an RGBA picture; the
                                                              text is drawn by a function you hand it
     memory            Memory                                 what it said lately, so it doesn't repeat
     how big           CAT_SIZES, cat_size(), cat_px()        the cat-size switch (small, medium, large)
+    she or he         cat_gender(), frame_path()             the cat-gender switch: her bow, or a plain collar
 
 The pictures themselves are config/cat/ (scripts/make-cat.py); the lines it says come from
 cat-helper.py's suggestions().
@@ -88,6 +89,32 @@ def cat_px(conf: str) -> int:
     return CAT_SIZES[cat_size(conf)]
 
 
+# ---- she or he: the cat-gender file (the settings list's "Cat is", kitty-cat gender) ----------------------
+# Only the drawing changes: she wears a little bow on her collar (config/cat/<size>/, the default), he a
+# plain collar (config/cat/he/<size>/, the frames with a collar; the mouths and eyes are the same).
+CAT_GENDERS = ("she", "he")
+GENDER_WORDS = {"she": "she", "female": "she", "he": "he", "male": "he"}   # what the file may say
+
+
+def cat_gender(conf: str) -> str:
+    """she or he (the file missing or saying anything else: she)."""
+    try:
+        with open(os.path.join(conf, "cat-gender"), encoding="utf-8") as f:
+            v = f.read(32).strip().lower()
+    except OSError:
+        return CAT_GENDERS[0]
+    return GENDER_WORDS.get(v, CAT_GENDERS[0])
+
+
+def frame_path(cat_dir: str, size: int, name: str, gender: str = "she") -> str:
+    """The picture of a frame (make-cat.py's frame_dir): his own where he has one, else the default."""
+    if gender != CAT_GENDERS[0] and not name.startswith(("mouth-", "eyes-")):
+        p = os.path.join(cat_dir, gender, str(size), name + ".png")
+        if os.path.isfile(p):
+            return p
+    return os.path.join(cat_dir, str(size), name + ".png")
+
+
 # ---- walking ---------------------------------------------------------------------------------------------
 def route(pos, target, floor_y) -> list:
     """The way there, like a cat: down to the floor first (from up the sidebar), along the floor,
@@ -113,16 +140,24 @@ def step(pos, target, dt, speed) -> tuple:
     return pos[0] + dx * k, pos[1] + dy * k, False
 
 
-# ---- the eyes: they follow the mouse -------------------------------------------------------------------
+# ---- the eyes: now and then they follow the mouse ----------------------------------------------------
 # kitty tells Python nothing about the pointer over the sidebar (only while something is dragged), but
 # each terminal window keeps the cell the pointer was last in: the window whose cell changed since the
 # last look holds the pointer. The eyes look that way (eyes-<way>, a patch over the sitting poses in
-# EYES_ON), and back ahead once the pointer has rested EYES_STILL seconds, or when it's near.
+# EYES_ON), and back ahead once the pointer has rested EYES_STILL seconds, or when it's near. Not
+# always: like a cat it notices the pointer now and then (gaze_mind), follows it a short spell, and
+# loses interest.
 EYES = ("left", "right", "up", "down", "up-left", "up-right", "down-left", "down-right")   # (make-cat.py's EYE_LOOK)
 EYES_ON = ("idle", "ear", "tail-left", "tail-right", "wave")   # eyes open, looking ahead, head in place
 EYE_AT = (57 / 114, 40 / 114)  # where its eyes are, as a part of its frame's width and height
 EYES_STILL = 8.0               # seconds the pointer may rest before the eyes drift back
 EYES_NEAR = 0.6                # this close (of its height) to its eyes: looking at you
+EYES_REST = 2.0                # the pointer still this long, then moving: Nine may notice it
+EYES_CATCH = 0.5               # the chance it does
+EYES_SPELL = (2.0, 5.0)        # seconds it follows the pointer, then loses interest
+EYES_COOL = (20.0, 60.0)       # seconds after a spell before its interest can be caught again
+EYES_GLANCE = (90.0, 300.0)    # now and then (seconds apart) a glance at a pointer at rest
+EYES_GLANCE_SPELL = (1.0, 2.5) # seconds a glance lasts
 _WAYS = ("right", "up-right", "up", "up-left", "left", "down-left", "down", "down-right")   # anticlockwise
 
 
@@ -162,6 +197,43 @@ def gaze_target(gaze: dict, now: float):
     if gaze.get("at") is None or now - gaze.get("moved", -1e9) >= EYES_STILL:
         return None
     return gaze["at"]
+
+
+def gaze_mind(gaze: dict, now: float, rng, able: bool = True):
+    """Whether Nine minds the pointer: the point to look at (screen pixels), or None (ahead). It
+    follows the pointer only in a spell of interest: when the pointer starts moving after resting
+    EYES_REST seconds, it notices with a chance of EYES_CATCH (one roll per start, never per look),
+    follows EYES_SPELL seconds, then loses interest for EYES_COOL seconds. Now and then (EYES_GLANCE
+    apart) it glances at a pointer at rest. able False (asleep, walking, talking, eyes off): no
+    rolls, any spell ends, and a start seen meanwhile is spent. rng: the cat's dice (random(),
+    uniform()); gaze: the dict gaze_cells and gaze_point fill. Rolls the dice only on those events."""
+    moved, seen = gaze.get("moved"), gaze.get("seen")
+    start = moved is not None and moved != seen and (seen is None or moved - seen >= EYES_REST)
+    gaze["seen"] = moved
+    until = gaze.get("until")
+    if until is not None and (not able or now >= until):              # the spell is over
+        gaze["until"], gaze["glance"] = None, False
+        gaze["calm"] = now + rng.uniform(*EYES_COOL)
+        until = None
+    calm = not able or now < gaze.get("calm", -1e9)
+    if until is None and not calm and start and rng.random() < EYES_CATCH:
+        until = gaze["until"] = now + rng.uniform(*EYES_SPELL)
+    if able and until is None and gaze.get("at") is not None:
+        if gaze.get("glance_at") is None:
+            gaze["glance_at"] = now + rng.uniform(*EYES_GLANCE)
+        elif now >= gaze["glance_at"]:
+            gaze["glance_at"] = now + rng.uniform(*EYES_GLANCE)
+            if not calm and moved is not None and now - moved >= EYES_REST:
+                until = gaze["until"] = now + rng.uniform(*EYES_GLANCE_SPELL)
+                gaze["glance"] = True
+    if until is None or gaze.get("at") is None:
+        return None
+    return gaze["at"] if gaze.get("glance") else gaze_target(gaze, now)
+
+
+def gaze_curious(gaze: dict, now: float, seconds: float) -> None:
+    """A spell of interest right now, seconds long (check.sh: the eyes, without waiting on dice)."""
+    gaze["until"], gaze["glance"], gaze["calm"] = now + seconds, False, -1e9
 
 
 # ---- climbing: up to a tab (and back down) in even little hops, not a slide ------------------------------
@@ -439,19 +511,20 @@ class Bubble:
         return w, h + bw, bytes(c.px)
 
 
-def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h) -> tuple:
+def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h, margin: float = 0.0) -> tuple:
     """Where a bubble bw × bh goes for a cat at (cat_x, cat_y), cat_px tall, in an area_w × area_h
-    box it must stay inside: above the cat, its tail pointing down at its head; below it when
-    there's no room above. (x, y, tail x, tail y, tail points down)."""
+    box it must stay inside, margin px clear of its edges: above the cat, its tail pointing down at
+    its head; below it when there's no room above. (x, y, tail x, tail y, tail points down)."""
+    m = margin
     mid = cat_x + cat_px * 0.5
-    x = min(max(0.0, mid - bw / 2), max(0.0, area_w - bw))
+    x = min(max(m, mid - bw / 2), max(m, area_w - m - bw))
     head = cat_y + cat_px * 0.06                   # (its ears: the frames' top 6 % is empty)
     y = head - tail_h - bh + 2
     down = True
-    if y < 0:
+    if y < m:
         y, down = cat_y + cat_px * 0.98 + tail_h - 2, False
-        if y + bh > area_h:                            # no room either way: over the cat's top
-            y, down = max(0.0, min(area_h - bh, head - bh)), True
+        if y + bh > area_h - m:                        # no room either way: over the cat's top
+            y, down = max(m, min(area_h - m - bh, head - bh)), True
     tx = min(max(x + 12, mid - 8), x + bw - 28)
     ty = y + bh - 2 if down else y - tail_h + 2
     return x, y, tx, ty, down
