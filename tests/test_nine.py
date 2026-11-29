@@ -466,6 +466,18 @@ class BubbleByATab(unittest.TestCase):
         return n.place_bubble(cx, cy, 100, 294, bh, 310, 460, 12, 8, self.bands(target),
                               rest or (y, 100), 60), (x, y)
 
+    def test_a_clamp_at_the_edge_loses_only_if_it_reaches_the_cat(self):
+        # (CodeRabbit's case) six tabs in a 560 px sidebar, pointing at tab 6: below, clamped from
+        # 408 to 401 by the bottom margin, still clears the cat and covers no tab; above covers three
+        n = self.n
+        bands = [(0, 20, "tab")] + [(50 + k * 50, 90 + k * 50, "target" if k == 5 else "tab") for k in range(6)]
+        y, above = n.bubble_spot(300, 100, 151, 560, 8, 8, bands, 0)
+        self.assertEqual((y, above), (401, False))
+        self.assertEqual(n.bubble_cover(y, y + 151, bands)[:2], (0, 0))
+        # pushed onto the cat by the edge, it loses to a side that covers tabs but not the cat
+        y, above = n.bubble_spot(300, 100, 200, 560, 8, 8, bands, 0)
+        self.assertTrue(above, y)
+
     def test_tab_three_of_four_covers_no_tab(self):
         n = self.n
         (x, y, tx, ty, down), cat = self.place(3)

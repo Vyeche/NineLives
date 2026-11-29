@@ -580,8 +580,10 @@ def bubble_spot(rest_y, rest_px, bh, area_h, tail_h, margin: float = 0.0, bands=
     for down, y, gap in tries:
         pushed = y < m or y + bh > area_h - m
         y = min(max(m, y), area_h - m - bh)
+        # a clamp at the sidebar's edge only matters when it pushes the bubble onto the cat
+        over_cat = pushed and min(y + bh, rest_y + rest_px) - max(y, rest_y) > 1
         target, tabs, tab_px, low = bubble_cover(y, y + bh, bands)
-        key = (target > 0, pushed, tabs, gap > 0, not down, tab_px, low, gap)
+        key = (target > 0, over_cat, tabs, pushed, gap > 0, not down, tab_px, low, gap)
         if best is None or key < best[0]:
             best = (key, y, down)
     assert best is not None                            # (both sides are always tried)
