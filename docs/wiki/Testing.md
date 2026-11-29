@@ -17,6 +17,8 @@ It checks:
 
 The test kitty also checks the drawn cat (driven by `tests/cat_ctl.py`, a kitten run over the test kitty's socket only): its fur is on the sidebar's floor, it walks, a click opens its bubble (a picture) and it goes to point at the waiting tab, Go there goes there, × closes it, a click on a tab still works, it speaks up by itself letter by letter with a meow (and how steady its talking clock is), and `kitty-cat off` takes it away.
 
+**Upgrade in place:** last, it starts the test kitty on the release before this commit (the newest `v*` tag before HEAD, unpacked with `git archive` into the temp folder), runs this version's `install.sh` into it while that kitty keeps running its old `tab_bar.py`, and walks the cat, sends it to the waiting tab and back, then switches it to **he** and **medium** (frames the old code hasn't read yet), reloads the config (Ctrl+Shift+F5, which `install.sh` suggests: the new `tab_bar.py` then runs under the old patches, which reach it through the `kitty.tab_bar` hooks) and sends the cat out again, and checks the log has no errors and the cat is still drawn. That's what you do between `install.sh` and the restart: the running sidebar loads `nine.py`, `cat-helper.py` and the frames lazily, so it must keep working with the new files. Then it restarts that kitty with `kitty-relaunch.sh` and checks the new kitty runs the installed `tab_bar.py` (its fingerprint in `tab_bar.running`). Skipped without a release tag (a shallow clone).
+
 It also saves a sidebar screenshot to `/tmp/ninelives-check.png`. Run it before every commit.
 
 ## Unit tests (no kitty needed)

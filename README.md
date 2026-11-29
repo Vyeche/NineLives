@@ -1,6 +1,7 @@
 # NineLives
 
 [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Vyeche/NineLives?utm_source=oss&utm_medium=github&utm_campaign=Vyeche%2FNineLives&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+[![security scan: gitleaks · semgrep · trivy](docs/badges/security-scan.svg)](SECURITY.md#how-the-code-is-checked)
 
 A [kitty](https://sw.kovidgoyal.net/kitty/) terminal setup for watching many AI coding sessions at
 once. Every session is a tab in a left sidebar with a live status icon; a quiet sound and a small cat
