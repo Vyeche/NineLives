@@ -238,7 +238,7 @@ take_take2() {
   focus $(full_box)
   local cx cy; read -r cx cy <<< "$(catval click)"
   glide "$cx" "$cy" 0.5; sleep 0.3
-  ev drag "$cx $cy 170 150"; python3 "$REPO/scripts/xclick.py" "$DISP" "$cx" "$cy" drag 170 150 >/dev/null
+  ev drag "$cx $cy 170 150"; ev pointer "$cx $cy 170 150 0.65 linear"; python3 "$REPO/scripts/xclick.py" "$DISP" "$cx" "$cy" drag 170 150 >/dev/null
   PX=170; PY=150; sleep 1.0
   glide 700 300 0.5; sleep 0.6
   beat "It sits a while,|then walks home."

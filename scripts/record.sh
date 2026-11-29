@@ -84,6 +84,9 @@ rec() {  # rec NAME W H SECONDS [mouse]: start recording the top-left W×H of th
 }
 finish() {  # finish SCALE: wait for the recording, then make the GIF (SCALE 2 = sidebar, pixels doubled)
   wait "$REC_PID" || true                  # (ffmpeg stopped early exits non-zero)
+  local p                                  # the walkthrough's stills: a failed one fails the scene
+  for p in "${SNAP_PIDS[@]}"; do wait "$p" || { echo "a still wasn't written (see $STEPS)" >&2; return 1; }; done
+  SNAP_PIDS=()
   local vf="fps=$FPS"; [ "${1:-1}" = 1 ] || vf="$vf,scale=iw*$1:ih*$1:flags=neighbor"
   mkdir -p "$OUT"
   ffmpeg -loglevel error -y -i "$RAW/$REC_NAME.mkv" -vf "$vf,palettegen=max_colors=256:stats_mode=full" "$RAW/$REC_NAME.png"
@@ -97,7 +100,9 @@ snap() {  # snap NAME: now, a 2x PNG of the area being recorded, for the walkthr
   mkdir -p "$STEPS"
   ffmpeg -loglevel error -y -f x11grab -video_size "$REC_SIZE" -i "$DISP+0,0" -frames:v 1 \
     -vf "scale=iw*2:ih*2:flags=neighbor" "$STEPS/$1.png" &
+  SNAP_PIDS+=("$!")
 }
+SNAP_PIDS=()
 
 # A fresh tab list with Nine on the floor: three tabs start working, one finishes (sparkle, ✓, Nine
 # hops and waves), another needs you (amber pulse, ⚠1 in the search row; Nine climbs up to it, points

@@ -152,9 +152,11 @@ def timeline(segs: list) -> dict:
                 caps.append({"t": t, "text": ev["text"], "keys": ev.get("keys", "")})
             elif ev["kind"] == "key":
                 keys.append({"t": t, "key": ev["args"]})
-            elif ev["kind"] == "pointer":               # capture.sh's glide: x0 y0 x1 y1 seconds
-                x0, y0, x1, y1, dur = (float(v) for v in ev["args"].split())
-                pointer.append({"t": t, "from": (x0, y0), "to": (x1, y1), "dur": dur, "seg": s})
+            elif ev["kind"] == "pointer":               # glide: x0 y0 x1 y1 seconds [linear] (a drag)
+                a = ev["args"].split()
+                x0, y0, x1, y1, dur = (float(v) for v in a[:5])
+                pointer.append({"t": t, "from": (x0, y0), "to": (x1, y1), "dur": dur, "seg": s,
+                                "linear": a[5:6] == ["linear"]})
             elif ev["kind"] == "focus":
                 old = m.get("crop", [400, 300])         # (the first Short's takes: a width at most)
                 box = (ev["x"], ev["y"], ev.get("w", old[0]), ev.get("h", old[1]), ev.get("zoom", ZOOM))
@@ -176,7 +178,8 @@ def pointer_at(tl: dict, t: float, seg):
     if not gl:
         return None
     g = gl[-1]
-    k = ease((t - g["t"]) / max(0.01, g["dur"]))
+    k = (t - g["t"]) / max(0.01, g["dur"])
+    k = min(1.0, max(0.0, k)) if g.get("linear") else ease(k)
     x = g["from"][0] + (g["to"][0] - g["from"][0]) * k
     y = g["from"][1] + (g["to"][1] - g["from"][1]) * k
     since = t - g["t"] - g["dur"]

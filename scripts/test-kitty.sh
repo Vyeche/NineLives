@@ -141,7 +141,7 @@ PY
     k ls >/dev/null 2>&1 && break
     if [ "$try" = 1 ]; then
       echo "the test kitty is slow to start; trying once more" >&2
-      kill "$(cat "$T/kitty.pid")" 2>/dev/null; sleep 1
+      kill "$(cat "$T/kitty.pid")" 2>/dev/null || true; sleep 1
     fi
   done
   k ls >/dev/null 2>&1 || { echo "kitty did not start:" >&2; tail -5 "$T/kitty.log" >&2; exit 1; }

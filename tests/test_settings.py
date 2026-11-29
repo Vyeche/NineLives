@@ -445,6 +445,17 @@ class Drawing(SettingsCase):
         y = s.TOP + tips - first
         self.assertEqual(s.handle(("mouse", 0, 9, y, True), edit, 10), (tips, ("change", 1, True)))
         self.assertEqual(s.row_at(s.TOP - 1, edit, 10), -1)       # the "more" line
+        self.assertEqual(s.row_at(9, 0, 10), -1)                    # "↓ 9 more" under the rows
+        self.assertEqual(s.row_at(10, 0, 10), -1)                   # the keys line
+        # two clicks in one read: both land on the rows that were drawn
+        sel, _ = s.handle(("mouse", 0, 9, 8, True), 0, 10, 0)
+        self.assertEqual(sel, 4)
+        self.assertEqual(s.handle(("mouse", 0, 9, s.TOP, True), sel, 10, 0)[0], 0)
+
+    def test_a_notice_keeps_the_count_above(self):
+        s = self.s
+        out = plain(s.render(self.conf, self.state, s.ROWS.index("edit"), 60, 10, "", "restart kitty"))
+        self.assertIn("restart kitty · ↑", out.split("\r\n")[s.TOP - 2])
 
 
 class EditAndToggle(SettingsCase):

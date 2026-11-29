@@ -536,8 +536,11 @@ def render(conf: str, state: str, sel: int, cols: int, lines: int, header: str =
     last = min(len(ROWS), first + (rows_room(lines) if first or len(ROWS) > rows_room(lines) else len(ROWS)))
     width = max(4, cols - 2)
     out = ["\x1b[H\x1b[2J", top]
+    above = f"↑ {sum(map(bool, ROWS[:first]))} more" if first else ""
     if notice:
-        out.append(f" {AMBER}!{R} {cut(notice, max(4, cols - 4))}")
+        # the notice and, in a scrolled list, how many rows are above, on the same line (TOP stays)
+        tail = f" · {above}" if above and cols - 4 > cells(above) + 8 else ""
+        out.append(f" {AMBER}!{R} {cut(notice, max(4, cols - 4 - cells(tail)))}{MUTED}{tail}{R}")
     else:
         out.append(f"   {MUTED}{cut(f'↑ {sum(map(bool, ROWS[:first]))} more', width - 2)}{R}" if first else "")
     for i in range(first, last):
@@ -560,8 +563,15 @@ def render(conf: str, state: str, sel: int, cols: int, lines: int, header: str =
 def row_at(y: int, sel: int = 0, lines: int = 0) -> int:
     """The row on terminal line y (1-based), or -1. `sel` and `lines` give the scrolled window (the
     same ones render drew with); without them, every row is taken to fit."""
-    i = y - TOP + (first_row(sel, lines) if lines else 0)
-    return i if selectable(i) and y >= TOP else -1
+    if not lines:
+        i = y - TOP
+        return i if selectable(i) and y >= TOP else -1
+    first = first_row(sel, lines)
+    shown = len(ROWS) if not first and len(ROWS) <= rows_room(lines) else rows_room(lines)
+    if not 0 <= y - TOP < min(shown, len(ROWS) - first):
+        return -1                                     # the "more" lines, the description, the keys
+    i = y - TOP + first
+    return i if selectable(i) else -1
 
 
 # ---- keys -----------------------------------------------------------------------------------------
@@ -614,9 +624,10 @@ def keys(chunk: str):
         i += len(k)
 
 
-def handle(key, sel: int, lines: int = 0):
+def handle(key, sel: int, lines: int = 0, drawn=None):
     """(new selection, command) for a key: None, "quit", or ("change", step, wrap) for the row.
-    `lines` is the window's height, for a click in a scrolled list."""
+    `lines` is the window's height and `drawn` the selection the screen was drawn with, so a click
+    in a scrolled list lands on the row under the pointer (several keys can come in one read)."""
     if isinstance(key, tuple):
         _, button, _x, y, pressed = key
         if button == 64:
@@ -624,7 +635,7 @@ def handle(key, sel: int, lines: int = 0):
         if button == 65:
             return move(sel, 1), None
         if button == 0 and pressed:
-            i = row_at(y, sel, lines)
+            i = row_at(y, sel if drawn is None else drawn, lines)
             if i >= 0:
                 return i, ("change", 1, True)
         return sel, None
@@ -688,8 +699,9 @@ def panel(conf: str, state: str) -> int:
             size = os.get_terminal_size()
             out.write(render(conf, state, sel, size.columns, size.lines, header, stale_notice(conf, state)))
             out.flush()
+            drawn = sel
             for key in keys(read_keys(fd)):
-                sel, cmd = handle(key, sel, size.lines)
+                sel, cmd = handle(key, sel, size.lines, drawn)
                 if cmd == "quit":
                     return 0
                 if cmd:

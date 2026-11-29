@@ -3743,7 +3743,7 @@ def _bubble_tick(tm, bar, st, now: float) -> None:
     action = _bubble_item(b).get("action")
     if isinstance(action, tuple) and len(action) == 2 and action[0] == "focus":
         at = getattr(tm, "active_tab", None)
-        here = at is not None and getattr(at, "id", None) == action[1]
+        here = (at is not None and getattr(at, "id", None) == action[1]) or _watching(action[1])
         if b.setdefault("was_here", {}).setdefault(action[1], here) is False and here:
             _bubble_close(tm, st)
 
