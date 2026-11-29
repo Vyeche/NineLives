@@ -227,15 +227,26 @@ print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - 168) < 12 and abs(d[i
     read -r qx qy <<< "$(catval 'bubble quit')"; click "$qx" "$qy"; sleep 1; b3="$(catval bubble)"
     catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
     waitcat frame '^(idle|blink|ear|tail-left|tail-right|look-left|look-right|wave|nod|happy)$'   # done walking home
-    read -r cx cy <<< "$(catval click)"; click "$cx" "$cy"; waitcat bubble '^open'
-    row2="$(sed -n 's/^tabs: .*\b10:\([0-9]*\).*/\1/p' "$NL_TEST_DIR/state/sidebar.txt")"
-    read -r _ _ _ cw ch _ <<< "$(grep '^cells: ' "$NL_TEST_DIR/state/sidebar.txt")"
+    read -r cx cy <<< "$(catval click)"; click "$cx" "$cy"; waitcat bubble '^open'; waitcat spot 'visit'; sleep 1
+    read -r _ _ y0 cw ch _ <<< "$(grep '^cells: ' "$NL_TEST_DIR/state/sidebar.txt")"
+    # a tab the bubble doesn't cover (pointing at a tab, it keeps off that tab and as many others as
+    # it can, but it may cover some): tab 10 if it can, else the nearest one clear of it
+    read -r tn row2 <<< "$(python3 - "$NL_TEST_DIR/state/sidebar.txt" "$(catval 'bubble box')" "${ch:-20}" "${y0:-0}" <<'PY'
+import re, sys
+tabs = dict(re.findall(r"\b(\d+):(\d+)", next((l for l in open(sys.argv[1]) if l.startswith("tabs: ")), "")))
+box = [int(v) for v in sys.argv[2].split()] or [0, 0, 0, 0]
+ch, top = int(sys.argv[3]), int(sys.argv[4])
+clear = [int(n) for n, r in tabs.items() if int(n) not in (1, 7) and not box[1] - ch < top + int(r) * ch < box[3]]
+n = min(clear, key=lambda n: abs(n - 10)) if clear else 10
+print(n, tabs.get(str(n), 0))
+PY
+)"
     click $(( ${cw:-10} * 6 )) $(( ${row2:-0} * ${ch:-20} + ${ch:-20} / 2 )); sleep 1
     b4="$(catval bubble)"
     act="$(bash scripts/test-kitty.sh k ls 2>/dev/null | python3 -c 'import json,sys; print([i+1 for i,t in enumerate(json.load(sys.stdin)[0]["tabs"]) if t["is_active"]])')"
-    if [ "$b3" = closed ] && [ "$b4" = closed ] && [ "$act" = "[10]" ]; then
-      ok "× closes the bubble; a click on a tab while it's open goes to the tab (and closes it)"
-    else fail "cat bubble: after × '$b3'; click on tab 10 (row ${row2:-?}): bubble '$b4', active tab $act"; fi
+    if [ "$b3" = closed ] && [ "$b4" = closed ] && [ "$act" = "[${tn:-10}]" ]; then
+      ok "× closes the bubble; a click on a tab while it's open goes to the tab (tab ${tn:-10}, and closes it)"
+    else fail "cat bubble: after × '$b3'; click on tab ${tn:-?} (row ${row2:-?}): bubble '$b4', active tab $act"; fi
     bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1; catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
     : > "$NL_TEST_DIR/stub.log"
     catctl say >/dev/null; sleep 0.4; w1="$(catctl state | sed -n 's/.* said=\([a-z-]*\).*/\1/p')"; waitcat 'bubble said' '^all$'

@@ -418,6 +418,118 @@ class BubblePicture(unittest.TestCase):
                 self.assertTrue(8 <= y and y + 120 <= 752, (cx, cy, y))
 
 
+class PointingAtATab(unittest.TestCase):
+    """By a tab it points at, it sits flush against the sidebar's right edge (its frames' empty strip
+    past it), the frame's top on a whole row (kitty draws a part-row offset that much shorter), its
+    paw at the tab's middle as near as whole rows allow."""
+    def setUp(self):
+        self.n = load()
+
+    def test_flush_on_a_whole_row_paw_at_the_middle(self):
+        n = self.n
+        for px, ch in ((80, 20), (100, 20), (120, 20), (200, 40), (95, 19)):
+            for t in range(4, 20):                                       # (room above: not pushed down)
+                y0, y1 = t * ch, (t + 2) * ch                          # a tab of two lines
+                x, y = n.point_spot(y0, y1, px, ch, 310, 2000)
+                self.assertAlmostEqual(x + px * n.RIGHT_EDGE, 310)      # what's drawn of it: flush
+                self.assertEqual(y % ch, 0, (px, t, y))                  # a whole row
+                paw = y + px * n.PAW_AT
+                self.assertLessEqual(abs(paw - (y0 + y1) / 2), ch / 2 + 1e-9, (px, t))
+        x, y = n.point_spot(100, 140, 100, 20, 310, 660)
+        self.assertEqual(y + 100 * n.PAW_AT, 121.0)                     # (100 px: just between the lines)
+        self.assertEqual(n.point_spot(700, 740, 100, 20, 310, 660)[1], 660)   # never under the floor
+        self.assertEqual(n.point_spot(0, 40, 100, 20, 310, 660)[1], 0)        # nor over the top
+
+
+class BubbleByATab(unittest.TestCase):
+    """Pointing at a tab, the bubble never covers it, covers as few other tabs as it can (slid a little
+    off the cat, its tail reaching across, when that clears one), and prefers above."""
+    def setUp(self):
+        self.n = load()
+
+    # the owner's layout (20 px rows, 23 of them): search row, tabs 1-4 two lines each with a blank
+    # line between, New tab and the hint, then the floor
+    ROWS = {"search": (0, 1), 1: (2, 4), 2: (5, 7), 3: (8, 10), 4: (11, 13), "new": (14, 16)}
+
+    def bands(self, target):
+        out = []
+        for k, (a, b) in self.ROWS.items():
+            kind = "target" if k == target else "low" if k == "new" else "tab"
+            out.append((a * 20, b * 20, kind))
+        return out
+
+    def place(self, target, bh=113, rest=None, cat=None):
+        n = self.n
+        a, b = self.ROWS[target]
+        x, y = n.point_spot(a * 20, b * 20, 100, 20, 310, 460 - 100)
+        cx, cy = cat if cat else (x, y)
+        return n.place_bubble(cx, cy, 100, 294, bh, 310, 460, 12, 8, self.bands(target),
+                              rest or (y, 100), 60), (x, y)
+
+    def test_a_clamp_at_the_edge_loses_only_if_it_reaches_the_cat(self):
+        # (CodeRabbit's case) six tabs in a 560 px sidebar, pointing at tab 6: below, clamped from
+        # 408 to 401 by the bottom margin, still clears the cat and covers no tab; above covers three
+        n = self.n
+        bands = [(0, 20, "tab")] + [(50 + k * 50, 90 + k * 50, "target" if k == 5 else "tab") for k in range(6)]
+        y, above = n.bubble_spot(300, 100, 151, 560, 8, 8, bands, 0)
+        self.assertEqual((y, above), (401, False))
+        self.assertEqual(n.bubble_cover(y, y + 151, bands)[:2], (0, 0))
+        # pushed onto the cat by the edge, it loses to a side that covers tabs but not the cat
+        y, above = n.bubble_spot(300, 100, 200, 560, 8, 8, bands, 0)
+        self.assertTrue(above, y)
+
+    def test_tab_three_of_four_covers_no_tab(self):
+        n = self.n
+        (x, y, tx, ty, down), cat = self.place(3)
+        cover = n.bubble_cover(y, y + 113, self.bands(3))
+        self.assertEqual(cover[:3], (0, 0, 0), (y, cover))               # not tab 3, nor tab 4, nor 1-2
+        self.assertFalse(down)                                           # below, past tab 4
+        self.assertGreaterEqual(y, 13 * 20)
+        self.assertLessEqual(y + 113, 460 - 8)
+
+    def test_never_over_the_tab_it_points_at(self):
+        n = self.n
+        for target in (1, 2, 3, 4):
+            for bh in (60, 113, 160, 200):
+                (x, y, tx, ty, down), cat = self.place(target, bh)
+                self.assertEqual(n.bubble_cover(y, y + bh, self.bands(target))[0], 0, (target, bh, y))
+                self.assertTrue(8 <= y and y + bh <= 452, (target, bh, y))
+
+    def test_above_when_it_is_as_good(self):
+        n = self.n
+        bands = [(0, 20, "tab"), (300, 340, "target")]                   # a tall empty sidebar
+        y, above = n.bubble_spot(260, 100, 120, 760, 12, 8, bands, 60)
+        self.assertTrue(above)
+        self.assertLess(y + 120, 260)
+
+    def test_kept_as_far_off_while_it_climbs(self):
+        n = self.n
+        (x, y, tx, ty, down), (sx, sy) = self.place(3)
+        off = y - (sy + 100)                                             # below its feet, this far
+        for cy in range(int(sy), 300, 10):                               # on its way up (fits below)
+            (x2, y2, _, _, d2), _ = self.place(3, cat=(sx, cy))
+            if cy + 100 + off + 113 <= 452:
+                self.assertFalse(d2)
+                self.assertAlmostEqual(y2 - (cy + 100), off)
+        (x3, y3, _, _, d3), _ = self.place(3, cat=(sx, 360))             # on the floor: no room below yet
+        self.assertTrue(d3)                                              # (above, for now)
+
+    def test_no_tab_no_change(self):
+        n = self.n
+        for cy in range(0, 681, 40):
+            self.assertEqual(n.place_bubble(100, cy, 80, 300, 120, 310, 760, 11, 8),
+                             n.place_bubble(100, cy, 80, 300, 120, 310, 760, 11, 8, (), None, 60))
+
+    def test_a_longer_tail(self):
+        b = self.n.Bubble(fake_text)
+        colours = {"bg": (20, 20, 30), "border": (90, 90, 100)}
+        w, h, px = b.tail(colours, False)
+        w2, h2, px2 = b.tail(colours, False, 50)
+        self.assertEqual((w2, h2), (w, 50))
+        alpha = [px2[(y * w2 + w2 // 2) * 4 + 3] for y in range(h2)]
+        self.assertTrue(all(a > 0 for a in alpha[3:-3]), alpha)         # solid all the way
+
+
 class Memory(unittest.TestCase):
     """It says each thing once: a tab's news not again for 30 minutes (a new event is a new key), a
     tip or joke not again the same day, none of its last 20 lines again."""

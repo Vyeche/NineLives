@@ -2678,7 +2678,10 @@ def _patch_quest_actions() -> None:
 #     are put back at the end of every redraw (_cat_settle, from _fit_vertical).
 #   - it moves a pixel at a time (a cell plus a pixel offset); a 15-a-second timer runs only while it
 #     walks, a 30-a-second one only while it talks; neither redraws the sidebar's text.
-#   - pictures can't leave the sidebar (kitty clips them at its edge): the cat and its bubble stay in it.
+#   - pictures can't leave the sidebar (kitty clips them at its edge): the cat and its bubble stay in it
+#     (by a tab it points at, only the empty strip right of its frames goes past the edge: nine.py's
+#     RIGHT_EDGE). A picture placed with a part-row offset is drawn that much shorter (graphics.c puts
+#     its bottom on a row's edge), so where the cat rests its frame's top is on a whole row.
 # The bubble is a picture (nine.py's Bubble, its words drawn with kitty's own text renderer); the
 # words are a picture of their own, shown a little more at a time by cropping it. Where kitty can't
 # draw text that way, the bubble is drawn in the sidebar's cells instead (_bubble_draw_cells).
@@ -2942,6 +2945,51 @@ def _cat_size(px: int) -> int:
     return next((s for s in (96, 192, 384) if s >= px), 384)
 
 
+def _visit_rows(ch: int, rows: int) -> int:
+    """How many rows tall it is by a tab it points at: the next smaller cat size's (nine.py's
+    CAT_SIZES), so it covers less of the tab's words; the smallest stays as it is."""
+    sizes = getattr(_nine(), "CAT_SIZES", None) or {}
+    least = min(FLOOR_ROWS, _cat_rows(ch))
+    smaller = [r for r in {max(least, _cat_rows(ch, int(px / max(1, ch) + 0.5))) for px in sizes.values()} if r < rows]
+    return max(smaller) if smaller else rows
+
+
+def _cat_px(st) -> int:
+    """How tall the cat is drawn now (px): its visit size while it is small (_cat_resize)."""
+    g = st["geom"]
+    return g.get("vpx", g["px"]) if st.get("small") else g["px"]
+
+
+def _cat_rows_now(st) -> int:
+    g = st["geom"]
+    return g.get("vrows", g["rows"]) if st.get("small") else g["rows"]
+
+
+def _cat_floor(st) -> float:
+    """Its y with its feet on the sidebar's bottom, at the size it is drawn now."""
+    return st["geom"]["height"] - _cat_px(st)
+
+
+def _right_edge() -> float:
+    """The part of a frame's width the cat is drawn in (nine.py's RIGHT_EDGE; the rest is empty)."""
+    return getattr(_nine(), "RIGHT_EDGE", 1.0)
+
+
+def _cat_resize(st, small: bool) -> None:
+    """Smaller (on its first hop up to a tab) or its own size again (landing back on the floor): the
+    right edge of what is drawn of it and its feet stay where they were, all of it inside the sidebar."""
+    g = st.get("geom")
+    if g is None or bool(st.get("small")) == small:
+        return
+    old = _cat_px(st)
+    st["small"] = small
+    new = _cat_px(st)
+    re = _right_edge()
+    right = g["width"] - (new * re if small else new)
+    st["x"] = min(max(0.0, st["x"] + re * (old - new)), max(0.0, right))
+    st["y"] = min(max(0.0, st["y"] + old - new), _cat_floor(st))
+
+
 def _cell(bar) -> tuple:
     s = bar.screen
     cw = int(getattr(bar, "cell_width", 0) or 10)
@@ -2967,7 +3015,7 @@ def _cat_state(bar) -> dict:
                  ("visit", None), ("until", 0.0), ("next_wander", now + 20.0), ("seen", None),
                  ("bubble", None), ("geom", None), ("roll", 0), ("failed", False), ("errors", 0),
                  ("noted", None), ("frozen", False), ("home_x", None), ("carried", False),
-                 ("climb", None), ("rows", None), ("eyes", ""), ("gaze", None)):
+                 ("climb", None), ("rows", None), ("eyes", ""), ("gaze", None), ("small", False)):
         st.setdefault(k, v)
     return st
 
@@ -3081,16 +3129,21 @@ def _cat_settle(bar, st) -> None:
         rows = st.get("rows") or _cat_rows(ch)        # (_cat_choose's)
         size = rows * ch
         floor_y = (lines - rows) * ch
+        vrows = _visit_rows(ch, rows)
         st["geom"] = {"rows": rows, "px": size, "size": _cat_size(size), "floor_y": floor_y, "width": width,
-                      "height": lines * ch, "cw": cw, "ch": ch, "lines": lines, "cols": cols}
+                      "height": lines * ch, "cw": cw, "ch": ch, "lines": lines, "cols": cols,
+                      "vrows": vrows, "vpx": vrows * ch}
         if st["x"] is None or st["spot"] == "small":
-            st["x"], st["y"], st["spot"] = width * 0.06, floor_y, "floor"
+            st["x"], st["y"], st["spot"], st["small"] = width * 0.06, floor_y, "floor", False
         if st["home_x"] is None:
             st["home_x"] = st["x"]
-        st["x"] = min(max(0.0, st["x"]), max(0.0, width - size))
-        st["y"] = min(max(0.0, st["y"]), floor_y)
+        if st.get("small") and st["spot"] == "floor" and not st["path"] and not st.get("carried"):
+            _cat_resize(st, False)
+        now_px = _cat_px(st)
+        st["x"] = min(max(0.0, st["x"]), max(0.0, width - (now_px * _right_edge() if st.get("small") else now_px)))
+        st["y"] = min(max(0.0, st["y"]), _cat_floor(st))
         if st["spot"] == "floor" and not st["path"]:
-            st["y"] = floor_y
+            st["y"] = _cat_floor(st)
         if st["spot"] == "visit":
             spot = _visit_spot(bar, st, st.get("visit"))
             if spot is None:
@@ -3106,7 +3159,7 @@ def _cat_settle(bar, st) -> None:
         ncols = -(-size // cw)
         st["geom"] = {"rows": rows, "px": size, "size": _cat_size(size), "floor_y": 0, "width": width,
                       "height": lines * ch, "cw": cw, "ch": ch, "lines": lines, "cols": cols}
-        st["path"], st["spot"] = [], "small"
+        st["path"], st["spot"], st["small"] = [], "small", False
         st["x"] = float(max(0, cols - 1 - ncols) * cw)
         st["y"] = float((new.y.start if new is not None else 0) * ch)
     else:
@@ -3125,15 +3178,18 @@ def _cat_settle(bar, st) -> None:
 
 
 def _visit_spot(bar, st, tab_id):
-    """Where the cat sits to point at a tab: at the sidebar's right edge, all of it inside, its paw
-    at the tab's first line. None if that tab isn't shown."""
+    """Where the cat sits to point at a tab, at its visit size (_visit_rows): flush against the
+    sidebar's right edge, its paw at the tab's middle (nine.py's point_spot). None if that tab
+    isn't shown."""
     g = st.get("geom")
     e = next((e for e in bar.tab_extents if e.tab_id == tab_id), None) if tab_id else None
     if g is None or e is None:
         return None
-    x = max(0.0, g["width"] - g["px"])
-    y = min(max(0.0, e.y.start * g["ch"] + g["ch"] * 0.5 - g["px"] * 0.58), g["floor_y"])
-    return (x, y)
+    px, ch = g.get("vpx", g["px"]), g["ch"]
+    nine = _nine()
+    if hasattr(nine, "point_spot"):
+        return nine.point_spot(e.y.start * ch, (e.y.end + 1) * ch, px, ch, g["width"], g["height"] - px)
+    return (max(0.0, g["width"] - px), min(max(0.0, e.y.start * ch + ch * 0.5 - px * 0.58), g["height"] - px))
 
 
 def _cat_go_home(st) -> None:
@@ -3149,8 +3205,24 @@ def _cat_go_home(st) -> None:
 
 
 def _cat_walk(st, target) -> None:
+    """Off to target: down to the floor, along it, up (nine.py's route). Small (after a visit) and
+    going back to the floor: down to where it grows back as it lands (_cat_resize keeps its right
+    edge, so it drifts there over the hops instead of jumping), then along the floor. Going up to a
+    tab at its own size: along the floor as far right as all of it fits; it shrinks on its first hop."""
     g = st["geom"]
-    st["path"] = _nine().route((st["x"], st["y"]), target, g["floor_y"])
+    re = _right_edge()
+    small, big = g.get("vpx", g["px"]), g["px"]
+    if st.get("small") and st["spot"] != "visit" and target[1] >= g["floor_y"] - 0.5:
+        land = min(max(0.0, st["x"] + re * (small - big)), max(0.0, g["width"] - big))
+        pts = [(land - re * (small - big), _cat_floor(st))]
+        if abs(target[0] - land) > 1:
+            pts.append((target[0], g["floor_y"]))
+    else:
+        pts = _nine().route((st["x"], st["y"]), target, _cat_floor(st))
+        if st["spot"] == "visit" and not st.get("small") and small < big:
+            start = min(target[0] - re * (big - small), max(0.0, g["width"] - big))
+            pts = [(start, y) if (x, y) != tuple(target) and abs(x - target[0]) < 0.5 else (x, y) for x, y in pts]
+    st["path"] = pts
     _timer_on("walk")
 
 
@@ -3192,7 +3264,9 @@ def _cat_place(bar, st, force: bool = False) -> bool:
     the same write. False when nothing was sent (not ready, or nothing changed)."""
     g = st.get("geom")
     s = bar.screen
-    if g is None or st["loaded"] != _cat_loaded(s, g):
+    # the frames in this Screen, even if they were sent for another size or she/he: scaled to the rows
+    # it takes now until _cat_ready sends the right ones (so a new Cat size never leaves it out a moment)
+    if g is None or not st["loaded"] or st["loaded"][0] != id(s):
         return False
     now = time.monotonic()
     frame = _cat_frame(st, now)
@@ -3203,15 +3277,16 @@ def _cat_place(bar, st, force: bool = False) -> bool:
     cw, ch = g["cw"], g["ch"]
     c = st.get("climb")
     y = st["y"] + (c.get("dy", 0.0) if c is not None and st["path"] else 0.0)   # (mid-hop)
-    want = (id(s), frame, lips, int(round(st["x"])), int(round(y)), g["rows"], eyes)
+    rows = _cat_rows_now(st)
+    want = (id(s), frame, lips, int(round(st["x"])), int(round(y)), rows, eyes)
     sent = False
     if want != st["shown"] or force:
         old = st["shown"]
-        put = [_gfx(f"a=p,i={_cat_iid(frame)},p={BODY_P},r={g['rows']},X=?,Y=?,z=1,C=1")]
+        put = [_gfx(f"a=p,i={_cat_iid(frame)},p={BODY_P},r={rows},X=?,Y=?,z=1,C=1")]
         if lips:
-            put.append(_gfx(f"a=p,i={_cat_iid(lips)},p={MOUTH_P},r={g['rows']},X=?,Y=?,z=2,C=1"))
+            put.append(_gfx(f"a=p,i={_cat_iid(lips)},p={MOUTH_P},r={rows},X=?,Y=?,z=2,C=1"))
         if eyes:
-            put.append(_gfx(f"a=p,i={_cat_iid(eyes)},p={EYES_P},r={g['rows']},X=?,Y=?,z=3,C=1"))
+            put.append(_gfx(f"a=p,i={_cat_iid(eyes)},p={EYES_P},r={rows},X=?,Y=?,z=3,C=1"))
         off = []
         if old is not None and old[0] == id(s):
             if old[1] != frame:
@@ -3311,6 +3386,9 @@ def _cat_ready(tm, bar, st) -> bool:
     b = st.get("bubble")
     if b is not None and b.get("image"):
         b["sent"] = None                              # (its pictures again, for this Screen: _bubble_refit)
+    # sending a picture under an id takes the old one's placements off with it (graphics.c): put the
+    # cat back now, before kitty draws the sidebar again, so it isn't missing for a frame
+    _cat_place(bar, st, force=True)
     tm.mark_tab_bar_dirty()                           # drawn again, with the cat on it
     return True
 
@@ -3348,6 +3426,22 @@ def _cat_bars():
         return
 
 
+def _cat_landed(st) -> None:
+    """(A waypoint reached.) Back down on the floor after a visit: its own size again (the rest of
+    the way along the floor, at the floor's height for that size); at the foot of the climb up to a
+    tab (or there without one): the visit size."""
+    g = st["geom"]
+    nxt = st["path"][0] if st["path"] else None
+    if st.get("small") and st["spot"] != "visit" and st["y"] >= _cat_floor(st) - 0.5:
+        _cat_resize(st, False)
+        st["path"] = [(min(x, max(0.0, g["width"] - g["px"])), g["floor_y"]) for x, _ in st["path"]]
+        if st["path"] and abs(st["path"][0][0] - st["x"]) > 1:
+            st["facing"] = 1 if st["path"][0][0] > st["x"] else -1
+    elif (not st.get("small") and st["spot"] == "visit"
+          and (nxt is None or abs(nxt[1] - st["y"]) > abs(nxt[0] - st["x"]))):
+        _cat_resize(st, True)                         # (at the foot of the climb, or there without one)
+
+
 def _cat_walk_tick(timer_id=None) -> None:
     """30 times a second, only while a cat walks: a step, the walk cycle's next frame; up or down the
     sidebar, the next bit of a hop (nine.py's hop_at: from the time the climb began, so it can't wobble)."""
@@ -3365,22 +3459,26 @@ def _cat_walk_tick(timer_id=None) -> None:
             c = st.get("climb")
             if vertical or (c is not None and c["to"] == (tx, ty)):
                 if c is None or c["to"] != (tx, ty):        # a new climb (or the tab moved: from here)
+                    if st["spot"] == "visit" and not st.get("small"):
+                        _cat_resize(st, True)               # up to a tab: a size smaller, from its first hop
                     c = st["climb"] = {"to": (tx, ty), "y0": st["y"], "x0": st["x"], "start": now,
                                        "frame": "hop-low"}
                 g = st["geom"]
                 el = now - c["start"]
-                y, c["frame"], arrived = _nine().hop_at(c["y0"], ty, g["px"], el)
-                n = _nine().hops(c["y0"], ty, g["px"])
+                px = _cat_px(st)
+                y, c["frame"], arrived = _nine().hop_at(c["y0"], ty, px, el)
+                n = _nine().hops(c["y0"], ty, px)
                 k = min(1.0, el / (n * _nine().HOP_SECONDS))
                 # where it is (what its bubble follows: steadily, no hops) and how far off that its
                 # picture is drawn for the hop (_cat_place), never out of the sidebar
                 st["x"] = c["x0"] + (tx - c["x0"]) * k
                 st["y"] = c["y0"] + (ty - c["y0"]) * k
-                c["dy"] = 0.0 if arrived else min(max(0.0, y), g["floor_y"]) - st["y"]
+                c["dy"] = 0.0 if arrived else min(max(0.0, y), _cat_floor(st)) - st["y"]
                 if arrived:
                     st["x"], st["y"] = tx, ty
                     st["climb"] = None
                     st["path"].pop(0)
+                    _cat_landed(st)
                     if not st["path"]:
                         _cat_note(bar, st)
                 if _cat_place(bar, st):
@@ -3394,6 +3492,7 @@ def _cat_walk_tick(timer_id=None) -> None:
             st["phase"] += dt * (6.0 if vertical else 8.0 * (1.6 if st["spot"] == "visit" else 1.0))
             if arrived:
                 st["path"].pop(0)
+                _cat_landed(st)
                 if not st["path"]:
                     _cat_note(bar, st)
                     if st["spot"] == "floor":
@@ -3491,8 +3590,9 @@ def _gaze_sample(now: float) -> None:
                 cells[w.id] = (cell, (wg.left + (cell[0] + 0.5) * g["cw"], wg.top + (cell[1] + 0.5) * g["ch"]))
             nine.gaze_cells(gz, cells, now)
             bg = bar.window_geometry
-            eye = (bg.left + st["x"] + g["px"] * nine.EYE_AT[0], bg.top + st["y"] + g["px"] * nine.EYE_AT[1])
-            st["eyes"] = nine.look_way(eye, nine.gaze_mind(gz, now, _cat_rng, able=not busy), g["px"] * nine.EYES_NEAR)
+            px = _cat_px(st)
+            eye = (bg.left + st["x"] + px * nine.EYE_AT[0], bg.top + st["y"] + px * nine.EYE_AT[1])
+            st["eyes"] = nine.look_way(eye, nine.gaze_mind(gz, now, _cat_rng, able=not busy), px * nine.EYES_NEAR)
         except Exception:
             st["eyes"] = ""
 
@@ -3690,6 +3790,7 @@ def _bubble_show(tm, bar, st, now: float) -> None:
     b["said_all"] = False
     b["close_at"] = max(b["close_at"], now + 4.0)
     b["image"] = False
+    _cat_pointing(tm, bar, st)                        # (first: its bubble goes by where it will sit)
     if st.get("mode") in DRAWN:
         try:
             b["image"] = _bubble_render(bar, st)
@@ -3706,7 +3807,6 @@ def _bubble_show(tm, bar, st, now: float) -> None:
         b["said_all"] = True
         b["close_at"] = max(b["close_at"], now + (ASK_HOLD if b["prompted"] else SAY_HOLD))
         tm.mark_tab_bar_dirty()
-    _cat_pointing(tm, bar, st)
     _cat_note(bar, st)
 
 
@@ -3940,6 +4040,7 @@ def _bubble_render(bar, st) -> bool:
     if s.grman.image_for_client_id(BUB_BODY) is None:
         return False
     b["spec"], b["tails"] = spec, (tails[0][:2], tails[1][:2])
+    b["colours"], b["tail_len"] = colours, {}
     b["sent"], b["placed"] = id(s), None
     b["fit"] = _bubble_fit(bar, st)
     return True
@@ -3993,14 +4094,41 @@ def _bubble_margin(g) -> int:
     return max(4, round(BUB_MARGIN * g["ch"] / 20.0))
 
 
-def _bubble_where(st) -> tuple:
+def _bubble_bands(bar, st) -> tuple:
+    """The sidebar's rows as nine.py's bubble_cover wants them, while the cat points at a tab (goes
+    to it, or sits by it, for the line it says): that tab "target", the other tabs and the search
+    row "tab", New tab and the hint under it "low". () when it doesn't point at one."""
+    b, g = st.get("bubble"), st.get("geom")
+    act = _bubble_item(b).get("action") if b else None
+    if (g is None or st.get("spot") != "visit" or not isinstance(act, tuple) or len(act) != 2
+            or act[0] != "focus" or act[1] != st.get("visit")):
+        return ()
+    ch = g["ch"]
+    out = []
+    for e in getattr(bar, "tab_extents", ()):
+        if e.tab_id <= PAD_ID:
+            continue                                  # (the floor's made-up rows: empty)
+        kind = "target" if e.tab_id == act[1] else "low" if e.tab_id == -1 else "tab"
+        out.append((e.y.start * ch, (e.y.end + 1) * ch, kind))
+    return tuple(out)
+
+
+def _bubble_where(st, bar=None) -> tuple:
     """(x, y, tail x, tail y, tail down) in the sidebar's pixels, for the cat where it is now: clear of
-    the sidebar's edges by _bubble_margin."""
+    the sidebar's edges by _bubble_margin; pointing at a tab, never over it and over as few other
+    tabs as it can, judged where the cat will sit (nine.py's bubble_spot)."""
     b, g = st["bubble"], st["geom"]
     spec = b["spec"]
     th = b["tails"][0][1]
-    return _nine().place_bubble(st["x"], st["y"], g["px"], spec["w"], spec["h"], g["width"], g["height"], th,
-                                margin=_bubble_margin(g))
+    nine = _nine()
+    bands = _bubble_bands(bar, st) if bar is not None else ()
+    if bands and hasattr(nine, "bubble_spot"):
+        rest = st["path"][-1] if st.get("path") else (st["x"], st["y"])
+        return nine.place_bubble(st["x"], st["y"], _cat_px(st), spec["w"], spec["h"], g["width"], g["height"], th,
+                                 margin=_bubble_margin(g), bands=bands, rest=(rest[1], g.get("vpx", g["px"])),
+                                 slide=3 * g["ch"])
+    return nine.place_bubble(st["x"], st["y"], _cat_px(st), spec["w"], spec["h"], g["width"], g["height"], th,
+                             margin=_bubble_margin(g))
 
 
 def _bubble_place(bar, st, force: bool = False) -> bool:
@@ -4012,7 +4140,10 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     g = st["geom"]
     spec = b["spec"]
     now = time.monotonic()
-    x, y, tx, ty, down = _bubble_where(st)
+    x, y, tx, ty, down = _bubble_where(st, bar)
+    gap = _bubble_gap(st, spec, y, down)
+    if not down:
+        ty -= gap                                     # (a longer tail up to its feet)
     n = b["reveal"].count(now) if b.get("reveal") is not None else len(spec["chars"])
     full, part, used = 0, 0, 0
     for chars, w in spec["lines"]:                    # whole lines said, then how far into the next
@@ -4028,6 +4159,7 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     s, cw, ch = bar.screen, g["cw"], g["ch"]
     lh, tw = spec["lh"], spec["text"][0]
     old = b.get("placed")
+    _bubble_tail_sent(bar, st, down, gap)
     _at(s, x, y, cw, ch, _gfx(f"a=p,i={BUB_BODY},p={BUB_P},X=?,Y=?,z=5,C=1"))
     tail = BUB_TAIL_DOWN if down else BUB_TAIL_UP
     if old is not None and old[4] != down:
@@ -4048,6 +4180,36 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     return True
 
 
+def _bubble_gap(st, spec, y, down) -> int:
+    """How far (px) the bubble at y sits off the cat's head (down) or feet (up): slid past a tab
+    (nine.py's bubble_spot), its tail reaches across that."""
+    b, g = st["bubble"], st["geom"]
+    nine = _nine()
+    if not hasattr(nine, "_bubble_sides"):
+        return 0
+    above, below = nine._bubble_sides(st["y"], _cat_px(st), spec["h"], b["tails"][0][1])
+    return max(0, int(round(above - y if down else y - below)))
+
+
+def _bubble_tail_sent(bar, st, down: bool, gap: int) -> None:
+    """The tail picture for that side as long as the gap needs (sent again only when that changes;
+    sending it takes its placement off, and _bubble_place puts it back right after)."""
+    b = st["bubble"]
+    lens = b.setdefault("tail_len", {})
+    if lens.get(down, 0) == gap or "colours" not in b:
+        return
+    tool = st.get("bubble_tool", (None, None))[1]
+    if tool is None:
+        return
+    import zlib
+    th = b["tails"][0][1]
+    w, h, px = tool.tail(b["colours"], down, th + gap if gap else 0)
+    iid = BUB_TAIL_DOWN if down else BUB_TAIL_UP
+    _cat_feed(bar.screen, _gfx(f"a=t,f=32,s={w},v={h},o=z,i={iid}", zlib.compress(px, 6))
+              + _gfx(f"a=p,U=1,i={iid},p={KEEP_P},c=1,r=1"))
+    lens[down] = gap
+
+
 def _bubble_unplace(bar, st) -> None:
     b = st.get("bubble")
     if b is None or not b.get("image") or b.get("sent") != id(bar.screen):
@@ -4063,10 +4225,11 @@ def _cat_anchor(bar, st):
     g = st.get("geom")
     if st.get("mode") in DRAWN and g is not None:
         x, y = st["path"][-1] if st.get("path") else (st["x"], st["y"])
+        px = g.get("vpx", g["px"]) if st.get("spot") == "visit" else _cat_px(st)
         top = int(y // g["ch"])
-        bottom = min(g["lines"] - 1, int((y + g["px"] - 1) // g["ch"]))
+        bottom = min(g["lines"] - 1, int((y + px - 1) // g["ch"]))
         left = max(0.0, x)
-        right = min(g["width"], x + g["px"])
+        right = min(g["width"], x + px * _right_edge())
         return top, bottom, int((left + right) / 2 // g["cw"])
     cat = _cat_cols_for(getattr(bar, "os_window_id", 0))
     new = next((e for e in bar.tab_extents if e.tab_id == -1), None)
@@ -4173,7 +4336,7 @@ def _cat_hit(bar, st, px: float, py: float) -> bool:
     g = st.get("geom")
     if st.get("mode") not in DRAWN or g is None or st.get("shown") is None:
         return False
-    x0, y0, size = st["x"], st["y"], g["px"]
+    x0, y0, size = st["x"], st["y"], _cat_px(st)
     inset = size * 0.12
     return x0 + inset <= px < min(g["width"], x0 + size - inset) and y0 + inset * 0.5 <= py < y0 + size
 
@@ -4306,8 +4469,8 @@ def _cat_drag_motion(tm, x, y) -> None:
         st["carried"], st["path"], st["queue"] = True, [], []
         st["visit"], st["spot"] = None, "perch"
     wg = bar.window_geometry
-    st["x"] = min(max(0.0, x - wg.left - d["dx"]), max(0.0, g["width"] - g["px"]))
-    st["y"] = min(max(0.0, y - wg.top - d["dy"]), g["floor_y"])
+    st["x"] = min(max(0.0, x - wg.left - d["dx"]), max(0.0, g["width"] - _cat_px(st)))
+    st["y"] = min(max(0.0, y - wg.top - d["dy"]), _cat_floor(st))
     if _cat_place(bar, st):
         _wake()
 
@@ -4322,8 +4485,10 @@ def _cat_drop(tm) -> bool:
     g = st.get("geom")
     st["carried"] = False
     st["visit"] = None
-    if g is not None and st["y"] >= g["floor_y"] - g["ch"]:
-        st["y"], st["spot"], st["home_x"] = g["floor_y"], "floor", st["x"]
+    if g is not None and st["y"] >= _cat_floor(st) - g["ch"]:
+        st["y"], st["spot"] = _cat_floor(st), "floor"
+        _cat_resize(st, False)                        # (dropped on the floor while small: its own size)
+        st["home_x"] = st["x"]
     else:
         st["spot"], st["until"] = "perch", time.monotonic() + PERCH_SECONDS
     st["queue"] = _moves("land")
@@ -4351,8 +4516,9 @@ def _cat_note(bar, st) -> None:
         text += f"eyes: {eyes[5:] if eyes else 'ahead'}\n"
         if g is not None and st.get("mode") in DRAWN:
             x0, y0 = wg.left + st["x"], wg.top + st["y"]
-            text += f"cat: {int(x0)} {int(y0)} {g['px']} {g['px']} {g['size']}\n"
-            text += f"click: {int(x0 + g['px'] / 2)} {int(y0 + g['px'] * 0.6)}\n"
+            px = _cat_px(st)
+            text += f"cat: {int(x0)} {int(y0)} {px} {px} {g['size']}\n"
+            text += f"click: {int(x0 + px / 2)} {int(y0 + px * 0.6)}\n"
         b = st.get("bubble")
         if b is not None:
             item = _bubble_item(b)

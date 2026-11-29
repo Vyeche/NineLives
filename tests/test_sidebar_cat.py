@@ -20,6 +20,7 @@ R = types.SimpleNamespace
 class FakeGrman:
     def __init__(self):
         self.ids = set()
+        self.shown = set()                        # (image id, placement id) drawn now (not the U=1 keep-alives)
 
     def image_for_client_id(self, iid):
         return {"id": iid} if iid in self.ids else None
@@ -39,8 +40,21 @@ class FakeScreen:
     def restore_scrollback(self, data):
         import re
         self.fed.append(data)
-        for m in re.finditer(rb"a=t,[^;\x1b]*?i=(\d+)", data):
-            self.grman.ids.add(int(m.group(1)))
+        g = self.grman
+        for m in re.finditer(rb"\x1b_G([^;\x1b]*)", data):     # each command in order, as kitty does:
+            keys = dict(kv.split(b"=", 1) for kv in m.group(1).split(b",") if b"=" in kv)
+            a, iid, pid = keys.get(b"a"), int(keys.get(b"i", 0)), int(keys.get(b"p", 0))
+            if a == b"t":                             # a picture sent under an id takes its placements off
+                g.ids.add(iid)
+                g.shown = {s for s in g.shown if s[0] != iid}
+            elif a == b"p" and keys.get(b"U") != b"1":
+                g.shown.add((iid, pid))
+            elif a == b"d" and keys.get(b"d") == b"i":
+                g.shown.discard((iid, pid))
+
+    def redraw(self):
+        """kitty's sidebar redraw: the screen erased, every picture taken off."""
+        self.grman.shown.clear()
 
     def erase_in_line(self, *a):
         pass
@@ -150,9 +164,9 @@ class WhereItGoes(CatCase):
 class PicturesStay(CatCase):
     """Every frame is sent once with a placement that's never drawn (so a redraw's erase can't free
     it); after each redraw the cat (and its mouth) is put back; it stays inside the sidebar."""
-    def ready(self):
+    def ready(self, b=None):
         tb = self.tb
-        b = sidebar(5)
+        b = b or sidebar(5)
         tm = FakeTabManager([FakeTab()])
         tm.tab_bar = b
         self.boss.all_tab_managers = [tm]
@@ -197,10 +211,11 @@ class PicturesStay(CatCase):
         self.assertEqual(g["floor_y"] + g["px"], b.screen.lines * 20)    # its feet on the sidebar's bottom
         spot = tb._visit_spot(b, st, 3)
         self.assertIsNotNone(spot)
-        self.assertLessEqual(spot[0] + g["px"], g["width"])          # all of it inside (no peeking)
+        drawn = g["vpx"] * tb._nine().RIGHT_EDGE                   # (the frame is empty right of that)
+        self.assertAlmostEqual(spot[0] + drawn, g["width"])          # all of what's drawn inside, flush
         st["x"] = 10 ** 6
         tb._cat_settle(b, st)
-        self.assertLessEqual(st["x"] + g["px"], g["width"])
+        self.assertLessEqual(st["x"] + g["px"], g["width"])          # on the floor: all of the frame
 
     def test_asleep_at_night_awake_to_talk(self):
         tb = self.tb
@@ -257,8 +272,9 @@ class CatSize(CatCase):
         g = st["geom"]
         self.assertEqual((g["rows"], g["px"], g["size"]), (6, 120, 192))   # the 192 px frames, scaled down
         self.assertEqual(g["floor_y"] + g["px"], b.screen.lines * 20)
+        self.assertEqual((g["vrows"], g["vpx"]), (5, 100))         # by a tab: a size smaller (medium)
         spot = tb._visit_spot(b, st, 3)
-        self.assertLessEqual(spot[0] + g["px"], g["width"])
+        self.assertLessEqual(spot[0] + g["vpx"] * tb._nine().RIGHT_EDGE, g["width"])
 
 
 class OneNineAtATime(CatCase):
@@ -869,6 +885,153 @@ class Climbing(PicturesStay):
         self.assertEqual(tb._cat_frame(st, clock[0]), "look-left" if st["spot"] == "visit" else "idle")
         tb._cat_go_home(st)                                          # and the same way down
         self.assertEqual(st["path"][0], (top[0], g["floor_y"]))
+
+
+class NoBlinkOnANewSize(PicturesStay):
+    """A new Cat size (or she/he) never leaves the sidebar without its cat, not even for a frame:
+    kitty's redraw puts back the frames this Screen has, scaled to the new rows, and the new frames
+    are placed again in the same turn they are sent (sending a picture under an id takes the old
+    one's placements off)."""
+    def redraw(self, b, st):
+        tb = self.tb
+        b.screen.redraw()
+        st["mode"], st["pad"] = tb._cat_choose(b, st, 0)
+        tb._cat_settle(b, st)
+
+    def body(self, b):
+        return {i for i, p in b.screen.grman.shown if p == self.tb.BODY_P}
+
+    def test_every_step_shows_it(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        self.redraw(b, st)
+        self.assertTrue(self.body(b))
+        clock = 1000.0
+        for size, rows, frames in (("small", 4, 96), ("large", 6, 192), ("medium", 5, 192), ("small", 4, 96)):
+            with open(self.kitty_path("cat-size"), "w") as f:
+                f.write(size + "\n")
+            clock += 2
+            tb._cat_prefs["at"] = -1e9
+            self.assertTrue(tb._cat_prefs_check(clock))
+            self.redraw(b, st)                                       # the new layout: drawn at once
+            self.assertTrue(self.body(b), size)
+            self.assertIn(f"r={rows},".encode(), b.screen.fed[-1])
+            b.screen.fed.clear()
+            self.assertTrue(tb._cat_ready(tm, b, st))                # the timer: new frames, placed again
+            self.assertTrue(self.body(b), size)
+            self.assertEqual(st["loaded"], tb._cat_loaded(b.screen, st["geom"]))
+            self.assertEqual(st["geom"]["size"], frames)
+            self.redraw(b, st)
+            self.assertTrue(self.body(b), size)
+        with open(self.kitty_path("cat-gender"), "w") as f:     # and she → he the same
+            f.write("he\n")
+        tb._cat_prefs["at"] = -1e9
+        self.assertTrue(tb._cat_prefs_check(clock + 2))
+        self.redraw(b, st)
+        self.assertTrue(self.body(b))
+        tb._cat_ready(tm, b, st)
+        self.assertTrue(self.body(b))
+
+    def test_not_a_new_screens_old_frames(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        b.screen = FakeScreen()                                     # (a new Screen: nothing in it yet)
+        b.screen.redraw()
+        st["mode"], st["pad"] = tb._cat_choose(b, st, 0)
+        tb._cat_settle(b, st)
+        self.assertEqual(b.screen.fed, [])                          # nothing placed that isn't there
+
+
+class PointsWithoutHidingTheTab(PicturesStay):
+    """Up to a tab it points at: a size smaller from its first hop (its drawn right edge and its feet
+    where they were), the hops even, flush against the sidebar's right edge on a whole row; back down,
+    its own size again as it lands, and home."""
+    def walk(self, st, clock, limit=3000):
+        tb = self.tb
+        seen = []
+        for _ in range(limit):
+            clock[0] += 1 / 30
+            tb._cat_walk_tick()
+            px = tb._cat_px(st)
+            seen.append((st["shown"][1], st["shown"][3], st["shown"][4], st["shown"][5], px, st["x"], st["y"]))
+            if not st["path"]:
+                break
+        return seen
+
+    def test_there_and_back(self):
+        tb = self.tb
+        nine = tb._nine()
+        tm, b, st = self.ready()
+        g = st["geom"]
+        st["x"] = st["home_x"] = 60.0
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            self.assertTrue(tb._cat_visit(tm, b, st, 3))
+            up = self.walk(st, clock)
+            spot = tb._visit_spot(b, st, 3)
+            self.assertEqual((st["x"], st["y"]), spot)
+            self.assertEqual(st["shown"][5], g["vrows"])             # a size smaller there
+            self.assertEqual(spot[1] % g["ch"], 0)                   # on a whole row
+            self.assertAlmostEqual(spot[0] + g["vpx"] * nine.RIGHT_EDGE, g["width"])   # flush
+            e = next(e for e in b.tab_extents if e.tab_id == 3)
+            paw = spot[1] + g["vpx"] * nine.PAW_AT
+            self.assertTrue(e.y.start * g["ch"] <= paw <= (e.y.end + 1) * g["ch"])     # its paw at the tab
+            self.assertEqual(tb._cat_frame(st, clock[0]), "look-left")
+            tb._cat_go_home(st)
+            down = self.walk(st, clock)
+        self.assertEqual((st["x"], st["y"], st["shown"][5], bool(st.get("small"))), (60.0, g["floor_y"], g["rows"], False))
+        for trip in (up, down):
+            sizes = [r for _, _, _, r, _, _, _ in trip]
+            self.assertEqual(sum(1 for a, c in zip(sizes, sizes[1:]) if a != c), 1)   # one change of size
+            i = next(k for k in range(1, len(trip)) if trip[k][3] != trip[k - 1][3])
+            (_, x0, y0, _, px0, _, _), (frame, x1, y1, _, px1, _, _) = trip[i - 1], trip[i]
+            self.assertTrue(frame.startswith(("hop", "walk")), frame)
+            # where it is drawn: its right edge and its feet where they were (give or take that
+            # tick's step, and a hop frame drawn a little lower: nine.py's LIFT)
+            self.assertAlmostEqual(x0 + px0 * nine.RIGHT_EDGE, x1 + px1 * nine.RIGHT_EDGE, delta=3.0)
+            self.assertAlmostEqual(y0 + px0, y1 + px1, delta=8.0)
+            for frame, x, y, rows, px, _, _ in trip:                  # all of what's drawn inside
+                self.assertLessEqual(x + px * nine.RIGHT_EDGE, g["width"] + 1)
+                self.assertLessEqual(y + px, g["height"] + 1)
+                if frame.startswith("walk"):
+                    self.assertLessEqual(x + px, g["width"] + 1)    # (the walk frames are wider)
+        climb = [(y, px) for frame, _, y, _, px, _, _ in up if frame.startswith("hop")]
+        self.assertTrue(climb and all(px == g["vpx"] for _, px in climb))   # the whole climb at the visit size
+        ys = [y for frame, _, _, _, _, _, y in up if frame.startswith("hop")]
+        self.assertTrue(all(b2 <= a2 + 1e-9 for a2, b2 in zip(ys, ys[1:])))  # where it is: steadily up
+
+    def test_the_bubble_clears_the_tab_and_the_next(self):
+        """The owner's layout: four tabs, pointing at tab 3. The bubble covers neither tab 3 nor any
+        other tab: below, slid past tab 4, its tail reaching up to the cat across it."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        rows = {-2: (0, 0), 1: (2, 3), 2: (5, 6), 3: (8, 9), 4: (11, 12), -1: (14, 15)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=23))
+        g = st["geom"]
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "waiting", "key": "waiting:3", "title": "Needs you",
+                "text": "Tab 3 \u201cFix the login bug\u201d needs you for a moment. Go there?", "action": ("focus", 3)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            self.assertEqual(st["visit"], 3)
+            self.walk(st, clock)
+            tb._cat_place(b, st, force=True)
+        bub = st["bubble"]
+        x, y = bub["at"]
+        h = bub["spec"]["h"]
+        for k, (a, c) in rows.items():
+            if k == -1:
+                continue                                            # (New tab and the hint: may)
+            over = min(y + h, (c + 1) * g["ch"]) - max(y, a * g["ch"])
+            self.assertLessEqual(over, 1, (k, y, h))
+        self.assertFalse(bub["placed"][4])                          # below
+        self.assertIn((tb.BUB_TAIL_UP, tb.TAIL_P), b.screen.grman.shown)
+        tail_top = bub["placed"][3]
+        self.assertLessEqual(tail_top, st["y"] + g["vpx"])         # reaching up to its feet
+        self.assertGreater(bub["tail_len"][False], 0)
 
 
 class BubbleFollowsTheCat(PicturesStay):
