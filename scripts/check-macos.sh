@@ -52,7 +52,7 @@ case "$(bash -c 'echo $BASH_VERSION')" in 3.2*) ok "bash is macOS's own 3.2";; *
 d="$(date +%s%N)"; case "$d" in *N) note "date has no %N (prints $d): kitty-relaunch.sh keeps the digits";; *) note "date +%s%N: $d";; esac
 printf '0.9.0\n0.50.0\n' | sort -V >/dev/null 2>&1 && note "sort -V works" || note "sort -V doesn't (install.sh compares versions with awk)"
 readlink -f / >/dev/null 2>&1 && note "readlink -f works" || note "no readlink -f (kitty-relaunch.sh falls back to python3)"
-for t in setsid flock sha1sum timeout systemctl; do
+for t in setsid flock sha256sum timeout systemctl; do
   command -v "$t" >/dev/null && note "$t: present" || note "$t: missing (handled)"
 done
 if [ "$(printf 'a\033[1;33mb\033[0mc' | sed $'s/\e\\[[0-9;]*m//g')" = abc ]; then ok "BSD sed strips colour codes the way tips.sh and shortcuts.sh do it"

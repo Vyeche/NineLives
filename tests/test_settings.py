@@ -111,7 +111,7 @@ class Reading(SettingsCase):
         self.assertEqual(self.s.stale_notice(self.conf, self.state), "")          # nothing running
         import hashlib
         with open(os.path.join(self.state, "tab_bar.running"), "w") as f:
-            f.write(hashlib.sha1(b"# new\n").hexdigest() + "\n")
+            f.write(hashlib.sha256(b"# new\n").hexdigest() + "\n")
         self.assertEqual(self.s.stale_notice(self.conf, self.state), "")
         with open(os.path.join(self.state, "tab_bar.running"), "w") as f:
             f.write("older\n")

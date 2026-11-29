@@ -269,7 +269,7 @@ def stale_notice(conf: str, state: str) -> str:
         with open(os.path.join(state, "tab_bar.running"), encoding="utf-8") as f:
             running = f.readline().strip()
         with open(os.path.join(conf, "tab_bar.py"), "rb") as f:
-            installed = hashlib.sha1(f.read()).hexdigest()
+            installed = hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return ""
     if running and running != installed:

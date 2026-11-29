@@ -250,7 +250,7 @@ class RestartHint(TipsCase):
         with open(os.path.join(self.conf, "tab_bar.py"), "w") as f:
             f.write(installed_text)
         with open(os.path.join(self.state, "tab_bar.running"), "w") as f:
-            f.write(hashlib.sha1(running_text.encode()).hexdigest() + "\n")
+            f.write(hashlib.sha256(running_text.encode()).hexdigest() + "\n")
 
     def test_warns_when_kitty_runs_an_older_tab_bar(self):
         self.write("old", "new")
@@ -261,11 +261,11 @@ class RestartHint(TipsCase):
         self.assertNotIn("restart kitty", self.sh("ninelives"))
 
     @unittest.skipUnless(shutil.which("shasum"), "no shasum here")
-    def test_shasum_stands_in_for_sha1sum(self):
-        # macOS has no sha1sum: its shasum (SHA-1 too) gives the same fingerprint
-        with open(os.path.join(self.bin, "sha1sum"), "w") as f:
+    def test_shasum_stands_in_for_sha256sum(self):
+        # macOS has no sha256sum: its shasum -a 256 gives the same fingerprint
+        with open(os.path.join(self.bin, "sha256sum"), "w") as f:
             f.write("#!/bin/sh\nexit 127\n")
-        os.chmod(os.path.join(self.bin, "sha1sum"), 0o755)
+        os.chmod(os.path.join(self.bin, "sha256sum"), 0o755)
         self.write("old", "new")
         self.assertIn("restart kitty", self.sh("ninelives"))
         self.write("same", "same")

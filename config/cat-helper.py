@@ -149,14 +149,25 @@ def tips(path: str = "") -> list:
 
 def key_of(kind: str, text: str) -> str:
     """A daily line's name in cat-helper-hidden: its kind and a short hash of its words."""
-    return f"{kind}:{hashlib.sha1(text.encode()).hexdigest()[:10]}"
+    return f"{kind}:{hashlib.sha256(text.encode()).hexdigest()[:10]}"
+
+
+def _legacy_key(kind: str, text: str) -> str:
+    """The name lines had in cat-helper-hidden before v1.4.6 (a SHA-1 hash: just a name, nothing
+    secret), so a line hidden then stays hidden."""
+    h = hashlib.new("sha1", text.encode(), usedforsecurity=False)  # nosemgrep: a file key, not security
+    return f"{kind}:{h.hexdigest()[:10]}"
+
+
+def is_hidden(kind: str, text: str, hidden) -> bool:
+    return key_of(kind, text) in hidden or (bool(hidden) and _legacy_key(kind, text) in hidden)
 
 
 def daily(kind: str, pool, day: int, offset: int, hidden) -> int:
     """Today's pick of a pool: the same all day (keyed on the date), the next one tomorrow (one step
     a day, so every one still left comes round), never one you said not to suggest. `offset` keeps
     the kinds apart. -1 when there is none left."""
-    left = [i for i, x in enumerate(pool) if key_of(kind, x if isinstance(x, str) else x[0]) not in hidden]
+    left = [i for i, x in enumerate(pool) if not is_hidden(kind, x if isinstance(x, str) else x[0], hidden)]
     return left[(day + offset) % len(left)] if left else -1
 
 
@@ -258,7 +269,7 @@ SAY = {
 
 def _say(kind: str, vary: bool, seed: str, **kw) -> str:
     forms = SAY[kind]
-    i = int(hashlib.sha1(seed.encode()).hexdigest()[:6], 16) % len(forms) if vary else 0
+    i = int(hashlib.sha256(seed.encode()).hexdigest()[:6], 16) % len(forms) if vary else 0
     return forms[i].format(**kw)
 
 
