@@ -91,13 +91,18 @@ written atomically to `~/.local/state/ninelives/`.
 kitty draws the sidebar from a Screen of its own (`TabBar.screen`) with the same code as a terminal
 window, pictures included, but makes that Screen without a window id, and a picture reaches the GPU
 only for a Screen that has one. So the sidebar gets a new Screen tied to one of its kitty window's
-windows (picked again if that window closes), and the cat's frames go in as graphics-protocol
+windows (picked again as soon as that window closes, before any picture is sent: a picture sent
+through a closed window is never uploaded and kitty draws it solid black), and the cat's frames go in as graphics-protocol
 commands fed to its parser (`Screen.restore_scrollback`) from inside kitty. Only our own quiet
 (`q=2`) graphics commands may go through: tab_bar.py checks every byte (a reply would be typed into
 the borrowed window's program, a BEL would ask the desktop for attention). Each sidebar redraw
 erases the screen, so every picture also has a placement that is never drawn (it keeps the picture),
 and the cat and its bubble are put back at the end of each redraw. It moves a pixel at a time (a cell
-plus a pixel offset); a timer runs 15 times a second only while it walks and 30 times while it talks,
-and neither redraws the sidebar's text. Its bubble is a picture too, drawn with kitty's own text
+plus a pixel offset); a timer runs 30 times a second only while it walks (120 on the way to a tab
+and back, so no frame on screen shows it standing still mid-hop) and 30 times while it talks, and
+neither redraws the sidebar's text. kitty draws a picture placed by rows that starts part way down a
+row that much shorter (its bottom stays on a row's edge), so the frames go in with see-through rows
+below them and each placement asks for the source rows that fill exactly what kitty draws: the cat is
+the same size at every pixel of a hop. Its bubble is a picture too, drawn with kitty's own text
 renderer, and the words are shown a little more at a time by cropping their picture. On a kitty
 without these internals the cat face shows instead.

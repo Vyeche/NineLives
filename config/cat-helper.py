@@ -149,7 +149,7 @@ def tips(path: str = "") -> list:
 
 def key_of(kind: str, text: str) -> str:
     """A daily line's name in cat-helper-hidden: its kind and a short hash of its words."""
-    return f"{kind}:{hashlib.sha1(text.encode()).hexdigest()[:10]}"
+    return f"{kind}:{hashlib.sha256(text.encode()).hexdigest()[:10]}"
 
 
 def daily(kind: str, pool, day: int, offset: int, hidden) -> int:
@@ -258,7 +258,7 @@ SAY = {
 
 def _say(kind: str, vary: bool, seed: str, **kw) -> str:
     forms = SAY[kind]
-    i = int(hashlib.sha1(seed.encode()).hexdigest()[:6], 16) % len(forms) if vary else 0
+    i = int(hashlib.sha256(seed.encode()).hexdigest()[:6], 16) % len(forms) if vary else 0
     return forms[i].format(**kw)
 
 

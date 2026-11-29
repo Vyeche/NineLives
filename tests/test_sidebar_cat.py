@@ -876,9 +876,10 @@ class Climbing(PicturesStay):
         last = g["floor_y"]
         for el, frame, drawn, y in seen[:-1]:
             want, wf, done = nine.hop_at(g["floor_y"], 40.0, g["px"], el)
-            if not done:                                             # the picture: the clock's hop, not the ticks'
-                self.assertEqual(drawn, int(round(min(max(0.0, want), g["floor_y"]))), el)
-            self.assertLessEqual(drawn, g["floor_y"])
+            low = g["floor_y"] + nine.LIFT[wf] * g["px"]          # (a hop frame drawn its lift lower:
+            if not done:                                             # only empty rows past the bottom)
+                self.assertEqual(drawn, int(round(min(max(0.0, want), low))), el)
+            self.assertLessEqual(drawn, round(low))
             self.assertGreaterEqual(drawn, 0)
             self.assertLessEqual(y, last)                            # where it is (its bubble follows that):
             last = y                                                 # steadily up, no hops
@@ -943,18 +944,19 @@ class NoBlinkOnANewSize(PicturesStay):
 
 
 class PointsWithoutHidingTheTab(PicturesStay):
-    """Up to a tab it points at: a size smaller from its first hop (its drawn right edge and its feet
-    where they were), the hops even, flush against the sidebar's right edge on a whole row; back down,
-    its own size again as it lands, and home."""
+    """Up to a tab it points at: a size smaller at the foot of the climb, crouched, before its first
+    hop (its drawn right edge and its feet where they were, the size in between drawn smoothly), the
+    hops even at that size, flush against the sidebar's right edge on a whole row; back down, its own
+    size again once it has landed, and home."""
     def walk(self, st, clock, limit=3000):
         tb = self.tb
         seen = []
         for _ in range(limit):
             clock[0] += 1 / 30
             tb._cat_walk_tick()
-            px = tb._cat_px(st)
+            px = st["shown"][7]                                      # (drawn this tall)
             seen.append((st["shown"][1], st["shown"][3], st["shown"][4], st["shown"][5], px, st["x"], st["y"]))
-            if not st["path"]:
+            if not st["path"] and not tb._cat_growing(st, clock[0]):
                 break
         return seen
 
@@ -987,17 +989,21 @@ class PointsWithoutHidingTheTab(PicturesStay):
             i = next(k for k in range(1, len(trip)) if trip[k][3] != trip[k - 1][3])
             (_, x0, y0, _, px0, _, _), (frame, x1, y1, _, px1, _, _) = trip[i - 1], trip[i]
             self.assertTrue(frame.startswith(("hop", "walk")), frame)
-            # where it is drawn: its right edge and its feet where they were (give or take that
-            # tick's step, and a hop frame drawn a little lower: nine.py's LIFT)
+            # where it is drawn: its right edge and its feet where they were (a hop frame is drawn
+            # its lift lower: nine.py's LIFT), at the foot of the climb or back on the floor
             self.assertAlmostEqual(x0 + px0 * nine.RIGHT_EDGE, x1 + px1 * nine.RIGHT_EDGE, delta=3.0)
-            self.assertAlmostEqual(y0 + px0, y1 + px1, delta=8.0)
+            feet = y1 + px1 - nine.LIFT.get(frame, 0.0) * px1
+            self.assertAlmostEqual(feet, y0 + px0 if trip is up else g["height"], delta=2.0)
             for frame, x, y, rows, px, _, _ in trip:                  # all of what's drawn inside
                 self.assertLessEqual(x + px * nine.RIGHT_EDGE, g["width"] + 1)
-                self.assertLessEqual(y + px, g["height"] + 1)
+                self.assertLessEqual(y + px, g["height"] + 1 + nine.LIFT.get(frame, 0.0) * px)   # (its lift: empty rows)
                 if frame.startswith("walk"):
                     self.assertLessEqual(x + px, g["width"] + 1)    # (the walk frames are wider)
-        climb = [(y, px) for frame, _, y, _, px, _, _ in up if frame.startswith("hop")]
-        self.assertTrue(climb and all(px == g["vpx"] for _, px in climb))   # the whole climb at the visit size
+        for trip in (up, down):                                       # the size eases from one to the other
+            pxs = [px for _, _, _, _, px, _, _ in trip]
+            self.assertTrue(all(abs(b2 - a2) <= 0.4 * (g["px"] - g["vpx"]) for a2, b2 in zip(pxs, pxs[1:])))
+        climb = [px for frame, _, _, _, px, _, _ in up if frame == "hop"]          # in the air: the visit size
+        self.assertTrue(climb and all(px == g["vpx"] for px in climb))
         ys = [y for frame, _, _, _, _, _, y in up if frame.startswith("hop")]
         self.assertTrue(all(b2 <= a2 + 1e-9 for a2, b2 in zip(ys, ys[1:])))  # where it is: steadily up
 
@@ -1127,6 +1133,191 @@ class BubbleFollowsTheCat(PicturesStay):
         tb._cat_tick_one(tm, b, st, time.monotonic())
         with open(path) as f:
             self.assertIn("mode: off", f.read())
+
+
+def kitty_pictures(fed):
+    """The pictures fed to a fake Screen, as kitty takes them in: image id -> (width, height), from
+    each a=t command's PNG (its chunks joined)."""
+    import base64
+    import re
+    import struct
+    out, cur, data = {}, None, b""
+    for m in re.finditer(rb"\x1b_G([^;\x1b]*)(?:;([^\x1b]*))?\x1b\\", b"".join(fed)):
+        keys = dict(kv.split(b"=", 1) for kv in m.group(1).split(b",") if b"=" in kv)
+        if keys.get(b"a") == b"t":
+            cur, data = int(keys[b"i"]), b""
+        if cur is None or (keys.get(b"a") not in (b"t", None)):
+            continue
+        data += m.group(2) or b""
+        if keys.get(b"m", b"0") == b"0":
+            png = base64.standard_b64decode(data)
+            out[cur] = struct.unpack(">II", png[16:24]) if png[:4] == b"\x89PNG" else None
+            cur = None
+    return out
+
+
+def kitty_draws(cmd, ch, pictures):
+    """How tall and wide kitty 0.51 draws a placement fed with the cursor on a row (graphics.c's
+    update_dest_rect and the render data): r rows less its Y offset tall (the bottom on a row's
+    edge), the source rows h= (no more than the picture has below y=) stretched over that, and as
+    wide as that height makes the source's w=."""
+    keys = dict(kv.split("=", 1) for kv in cmd.split(",") if "=" in kv)
+    w, h = pictures[int(keys["i"])]
+    src_w = min(int(keys.get("w", 0)) or w, w)
+    src_h = min(int(keys.get("h", 0)) or h, h - int(keys.get("y", 0)))
+    rows, yo = int(keys["r"]), int(keys.get("Y", 0))
+    tall = rows * ch - yo
+    return tall * w / src_h if src_w == w else tall * src_w / src_h, tall * src_w / src_h
+
+
+class SameSizeAllTheWay(PicturesStay):
+    """kitty draws a picture placed by rows part way down a row shorter by that much (graphics.c: its
+    bottom stays on a row's edge), which squashed the cat at every hop. Its frames go in with
+    see-through rows below them and each placement asks for the source rows that fill what kitty
+    draws, so it is the same size wherever it is."""
+    def placed(self, b):
+        import re
+        cmds = re.findall(rb"\x1b_G(a=p,i=\d+,p=%d,[^;\x1b]*)" % self.tb.BODY_P, b"".join(b.screen.fed))
+        return cmds[-1].decode() if cmds else None
+
+    def test_a_padded_png_is_the_same_picture_and_more(self):
+        import struct
+        import zlib
+        tb = self.tb
+        data = tb._cat_png(192, "hop")
+        pad = tb._png_pad(data, 64)
+        self.assertEqual(struct.unpack(">II", pad[16:24]), (192, 256))
+        def rows(png):
+            pos, idat = 8, b""
+            while pos < len(png):
+                n, = struct.unpack(">I", png[pos:pos + 4])
+                if png[pos + 4:pos + 8] == b"IDAT":
+                    idat += png[pos + 8:pos + 8 + n]
+                pos += 12 + n
+            return zlib.decompress(idat)
+        a, b2 = rows(data), rows(pad)
+        self.assertEqual(b2[:len(a)], a)                             # the frame as it was
+        self.assertEqual(set(b2[len(a):]), {0})                      # then see-through rows (index 0, filter 0)
+        self.assertIsNone(tb._png_pad(b"not a png", 4))
+
+    def test_every_step_of_a_climb_is_drawn_the_same_size(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        g = st["geom"]
+        pictures = kitty_pictures(b.screen.fed)
+        self.assertEqual(pictures[tb._cat_iid("hop")], (192, 192 + 192 // tb.PAD_SHARE))
+        st["x"] = st["home_x"] = 60.0
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        offsets, sizes = set(), []
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            self.assertTrue(tb._cat_visit(tm, b, st, 3))
+            for leg in ("up", "down"):
+                if leg == "down":
+                    tb._cat_go_home(st)
+                for _ in range(3000):
+                    clock[0] += 1 / 60
+                    b.screen.fed.clear()
+                    tb._cat_walk_tick()
+                    cmd = self.placed(b)
+                    if cmd is not None and st["shown"][1].startswith("hop"):
+                        _, yo = divmod(st["shown"][4], g["ch"])
+                        offsets.add(yo)
+                        tall, wide = kitty_draws(cmd, g["ch"], pictures)
+                        self.assertAlmostEqual(tall, st["shown"][7], delta=1.0, msg=cmd)    # never squashed
+                        self.assertAlmostEqual(wide, st["shown"][7], delta=1.0, msg=cmd)
+                        sizes.append(st["shown"][7])
+                    if not st["path"] and not tb._cat_growing(st, clock[0]):
+                        break
+        self.assertGreater(len(offsets), 10)                         # (it went through part-row offsets)
+        self.assertIn(g["vpx"], sizes)
+
+    def test_without_room_below_it_is_drawn_as_before(self):
+        tb = self.tb
+        self.assertEqual(tb._cat_fit(100, 120, 192, 256, 20), (6, 192))     # on a whole row: its rows, the frame
+        self.assertEqual(tb._cat_fit(105, 120, 192, 256, 20), (7, 216))     # 7 rows less 5 px = 135 px: 216 source rows
+        self.assertEqual(tb._cat_fit(105, 120, 192, 192, 20), (6, 192))     # no room below: as kitty draws it
+
+    def test_the_climb_runs_its_timer_faster_and_keeps_it(self):
+        """The walking timer goes to CLIMB_FPS on the way to a tab, and the cat's own timer asking for
+        "the walking timer on" (a walk paused while hidden) doesn't slow it back down mid-climb."""
+        tb = self.tb
+        import kitty.tab_bar as kt
+        tm, b, st = self.ready()
+        timers = []
+        self.fdt.add_timer = lambda fn, interval, repeat: timers.append(interval) or len(timers)
+        tb.add_timer = self.fdt.add_timer
+        kt._vye_cat_walk_timer = None
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            self.assertTrue(tb._cat_visit(tm, b, st, 3))
+            for _ in range(400):
+                clock[0] += 1 / 60
+                tb._cat_walk_tick()
+                if st.get("climb"):
+                    break
+            self.assertAlmostEqual(timers[-1], 1 / tb.CLIMB_FPS)
+            n = len(timers)
+            tb._timer_on("walk")                                     # (_cat_tick_one, 8 times a second)
+            self.assertEqual(len(timers), n)
+        kt._vye_cat_walk_timer = None
+
+
+class NeverBlack(BubbleFollowsTheCat):
+    """kitty sends a picture to the GPU through the window the sidebar's Screen is tied to; once that
+    window has closed, a picture sent is never uploaded and is drawn solid black (the owner saw a
+    black bubble and tail). The cat and its bubble get a live window first."""
+    def close_window(self, tm, b):
+        tb = self.tb
+        live = FakeWindow()
+        tm.tabs[0].windows[:] = [live]
+        self.boss.window_id_map = {live.id: R(os_window_id=1)}       # (the borrowed one is gone)
+        made = []
+
+        def screen(*a):
+            made.append(a)
+            s = FakeScreen(b.screen.lines, b.screen.columns)
+            s.color_profile = R(default_fg=0, default_bg=0)
+            return s
+        self.fdt.Screen = screen
+        b.screen.color_profile = R(default_fg=0, default_bg=0)
+        b.layout = lambda: None
+        self.assertFalse(tb._cat_window_ok(b))
+        return live, made
+
+    def test_a_bubble_waits_for_a_live_window(self):
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tm, b, st = self.ready()
+        old = b.screen
+        live, made = self.close_window(tm, b)
+        old.fed.clear()
+        tb._bubble_open(tm, b, st, [{"kind": "tip", "key": "tip:x", "title": "Tip", "text": "A short line.",
+                                     "action": None}], prompted=True)
+        self.assertNotIn(f"i={tb.BUB_BODY}".encode(), b"".join(old.fed))   # nothing sent to the dead window
+        self.assertIsNot(b.screen, old)
+        self.assertEqual((made[0][-1], b._vye_cat_wid), (live.id, live.id))
+        sent = b"".join(b.screen.fed)
+        self.assertIn(f"a=t,f=32".encode(), sent)                    # the bubble, through the live window
+        self.assertIn(f"a=t,f=100,i={tb._cat_iid('idle')}".encode(), sent)   # and the cat again with it
+        self.assertTrue(st["bubble"]["image"])
+        self.assertEqual(st["bubble"]["sent"], id(b.screen))
+
+    def test_the_timer_finds_a_new_window_and_the_tail_waits(self):
+        tb = self.tb
+        tm, b, st = self.open_picture()
+        old = b.screen
+        live, made = self.close_window(tm, b)
+        old.fed.clear()
+        st["bubble"]["tail_len"] = {}
+        tb._bubble_tail_sent(b, st, True, 30)                        # a longer tail: not into the dead window
+        self.assertEqual(old.fed, [])
+        tb._cat_tick_one(tm, b, st, time.monotonic())                # the cat's timer: a live window, all again
+        self.assertIsNot(b.screen, old)
+        self.assertTrue(tb._cat_window_ok(b))
+        self.assertEqual(st["bubble"]["sent"], id(b.screen))
+        self.assertIn(f"a=p,i={tb.BUB_BODY},p={tb.BUB_P}".encode(), b"".join(b.screen.fed))
 
 
 if __name__ == "__main__":

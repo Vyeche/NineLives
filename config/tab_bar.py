@@ -202,9 +202,40 @@ def _proc_argv(pid) -> list:
         return [a.decode(errors="ignore") for a in f.read().split(b"\0") if a]
 
 
+_HAS_CHILDREN = None         # does this kernel have /proc/<pid>/task/<tid>/children (CONFIG_PROC_CHILDREN)?
+_kids = {"at": -99.0, "map": {}}
+
+
+def _proc_kids_map() -> dict:
+    """{ppid: [pid, …]} from one scan of /proc, kept for a second: for kernels built without
+    CONFIG_PROC_CHILDREN (CachyOS, for one), where the children files don't exist."""
+    now = time.monotonic()
+    if now - _kids["at"] < 1.0:
+        return _kids["map"]
+    m = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat", "rb") as f:    # "pid (comm) state ppid …"
+                ppid = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        m.setdefault(ppid, []).append(int(d))
+    _kids.update(at=now, map=m)
+    return m
+
+
 def _proc_children(pid) -> list:
     """pid's child processes. Each thread keeps its own list (kitten is a Go program: it starts
-    the command from whichever thread runs), so all of them are read."""
+    the command from whichever thread runs), so all of them are read. A kernel without those
+    lists gets them from a scan of /proc instead (_proc_kids_map)."""
+    global _HAS_CHILDREN
+    if _HAS_CHILDREN is None:
+        _HAS_CHILDREN = os.path.exists(f"/proc/self/task/{os.getpid()}/children")
+    if not _HAS_CHILDREN:
+        os.stat(f"/proc/{pid}")                       # (gone: OSError, as the lists would give)
+        return sorted(_proc_kids_map().get(pid, []))
     out = []
     for t in os.listdir(f"/proc/{pid}/task"):
         try:
@@ -2676,12 +2707,16 @@ def _patch_quest_actions() -> None:
 #   - every sidebar redraw erases the screen, which takes pictures off and frees the ones nothing
 #     shows: each picture also has a placement that is never drawn (U=1), and the cat and its bubble
 #     are put back at the end of every redraw (_cat_settle, from _fit_vertical).
-#   - it moves a pixel at a time (a cell plus a pixel offset); a 15-a-second timer runs only while it
-#     walks, a 30-a-second one only while it talks; neither redraws the sidebar's text.
+#   - it moves a pixel at a time (a cell plus a pixel offset); a 30-a-second timer runs only while it
+#     walks (CLIMB_FPS on the way to a tab and back), another only while it talks; neither redraws the
+#     sidebar's text. A picture is sent only while the window its Screen is tied to is open (sent
+#     through a closed one, kitty never uploads it and draws it solid black: _cat_window_ok).
 #   - pictures can't leave the sidebar (kitty clips them at its edge): the cat and its bubble stay in it
 #     (by a tab it points at, only the empty strip right of its frames goes past the edge: nine.py's
-#     RIGHT_EDGE). A picture placed with a part-row offset is drawn that much shorter (graphics.c puts
-#     its bottom on a row's edge), so where the cat rests its frame's top is on a whole row.
+#     RIGHT_EDGE). A picture placed by rows with a part-row offset is drawn that much shorter
+#     (graphics.c puts its bottom on a row's edge): the frames go in with see-through rows below them
+#     and each placement takes the source rows that fill what kitty draws, so the cat is the same size
+#     at every pixel of a hop (_cat_fit); where it rests its frame's top is on a whole row.
 # The bubble is a picture (nine.py's Bubble, its words drawn with kitty's own text renderer); the
 # words are a picture of their own, shown a little more at a time by cropping it. Where kitty can't
 # draw text that way, the bubble is drawn in the sidebar's cells instead (_bubble_draw_cells).
@@ -2703,6 +2738,10 @@ _cat_prefs = {"at": -1e9, "size": "large", "away": False, "eyes": True, "gender"
 PAD_ID = -20                 # made-up sidebar entries that keep the floor free (_lay_out)
 DRAWN = ("floor", "small")
 WALK_FPS, TALK_FPS = 30.0, 30.0
+CLIMB_FPS = 120.0            # the walking timer on the way to a tab and back (the hops, the size change): more
+                             # often than the screen draws, so no frame shows it standing still mid-hop
+PAD_SHARE = 3                # a frame goes in with a third of its height of see-through rows below it (_cat_fit)
+GROW_SECONDS = 0.2           # a size smaller at the foot of a climb, its own size again back on the floor
 WALK_SPEED, CLIMB_SPEED = 45.0, 180.0       # px a second
 CHARS_PER_SECOND = 50.0
 WANDER_EVERY = (40.0, 110.0)                # seconds between little walks
@@ -2834,7 +2873,80 @@ def _at(screen, x: float, y: float, cw: int, ch: int, cmd: bytes) -> None:
         screen.cursor.x, screen.cursor.y = cx, cy
 
 
+def _png_pad(data: bytes, extra: int):
+    """The PNG with `extra` see-through rows added below its picture, or None when it isn't one this
+    can do that to (8-bit, not interlaced, RGBA or a palette with a see-through colour: the cat's
+    frames are). Only zlib's own speed: no pixel is touched in Python."""
+    import struct
+    import zlib
+    if extra <= 0 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, head, idat, keep = 8, None, [], []
+    try:
+        while pos + 8 <= len(data):
+            n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+            body = data[pos + 8:pos + 8 + n]
+            pos += 12 + n
+            if kind == b"IHDR":
+                head = list(struct.unpack(">IIBBBBB", body))
+            elif kind == b"IDAT":
+                idat.append(body)
+            elif kind == b"IEND":
+                break
+            elif kind in (b"PLTE", b"tRNS"):
+                keep.append((kind, body))
+        w, h, depth, colour, _, _, laced = head
+        if depth != 8 or laced or not idat:
+            return None
+        if colour == 6:
+            row = bytes(4 * w)
+        elif colour == 3:
+            clear = dict(keep).get(b"tRNS", b"").find(b"\x00")
+            if clear < 0:
+                return None
+            row = bytes([clear]) * w
+        else:
+            return None
+        raw = zlib.decompress(b"".join(idat))
+        if len(raw) != h * (1 + len(row)):
+            return None
+    except Exception:
+        return None
+    raw += (b"\x00" + row) * extra                    # (filter byte 0: the row as it is)
+    head[1] = h + extra
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    return (data[:8] + chunk(b"IHDR", struct.pack(">IIBBBBB", *head)) + b"".join(chunk(k, b) for k, b in keep)
+            + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))   # (fed locally: speed, not size)
+
+
+def _cat_fit(y: float, px: float, size: int, tall: int, ch: int) -> tuple:
+    """(r=, h=) for a frame `size` px square, its picture `tall` px high (see-through rows below the
+    frame: _png_pad), drawn px tall with its top at y. kitty draws a placement of r rows that starts
+    Y px down its first row Y px shorter (graphics.c: its bottom stays on a row's edge) and as wide as
+    that height makes it, so taking r rows and the source rows that fill exactly r × ch − Y draws the
+    frame px tall wherever it is, the cut going into the empty rows below it. Without that room:
+    its own rows and the frame alone (a part-row offset then draws it that much smaller)."""
+    import math
+    yo = max(0, int(round(y))) % max(1, ch)
+    rows = max(1, math.ceil((yo + px) / max(1, ch) - 1e-6))
+    h = int(round((rows * ch - yo) * size / max(1.0, px)))
+    if h > tall:
+        return max(1, int(round(px / max(1, ch)))), size
+    return rows, max(size, h)
+
+
 _png_cache: dict = {}
+_padded_cache: dict = {}
+
+
+def _cat_png_padded(size: int, name: str, data: bytes):
+    """A frame with its see-through rows below it (_png_pad), made once per frame, size and she/he."""
+    key = (size, name, _cat_prefs.get("gender", "she"), size // PAD_SHARE)
+    if key not in _padded_cache:
+        _padded_cache[key] = _png_pad(data, size // PAD_SHARE)
+    return _padded_cache[key]
 
 
 def _cat_png(size: int, name: str):
@@ -2976,8 +3088,9 @@ def _right_edge() -> float:
 
 
 def _cat_resize(st, small: bool) -> None:
-    """Smaller (on its first hop up to a tab) or its own size again (landing back on the floor): the
-    right edge of what is drawn of it and its feet stay where they were, all of it inside the sidebar."""
+    """Smaller (at the foot of the climb up to a tab) or its own size again (back on the floor): the
+    right edge of what is drawn of it and its feet stay where they were, all of it inside the sidebar.
+    It is drawn changing size smoothly over GROW_SECONDS, crouched, before it moves on (_cat_drawn)."""
     g = st.get("geom")
     if g is None or bool(st.get("small")) == small:
         return
@@ -2988,6 +3101,39 @@ def _cat_resize(st, small: bool) -> None:
     right = g["width"] - (new * re if small else new)
     st["x"] = min(max(0.0, st["x"] + re * (old - new)), max(0.0, right))
     st["y"] = min(max(0.0, st["y"] + old - new), _cat_floor(st))
+    st["grow"] = {"from": float(old), "start": time.monotonic()}
+    try:
+        _timer_on("walk", CLIMB_FPS)                  # (the walking timer draws it changing size)
+    except Exception:
+        pass
+
+
+def _cat_growing(st, now: float) -> bool:
+    gr = st.get("grow")
+    if gr is not None and now - gr["start"] >= GROW_SECONDS:
+        st["grow"] = gr = None
+    return gr is not None
+
+
+def _cat_drawn(st, now: float, frame: str = "") -> tuple:
+    """(x, y, px): where its frame is drawn and how tall. Its place and size, but while it changes
+    size (_cat_resize) the size in between, eased, its feet and the right edge of what is drawn of it
+    where they are (so the frame is never drawn out of the sidebar's bottom), crouched (hop-low, put
+    that frame's lift lower as a hop does: nine.py's LIFT)."""
+    c = st.get("climb")
+    climbing = c is not None and bool(st["path"])
+    y = st["y"] + (c.get("dy", 0.0) if climbing else 0.0)   # (mid-hop: the hop's lift in it)
+    px = float(_cat_px(st))
+    growing = _cat_growing(st, now)
+    lift = 0.0
+    if not climbing and (growing or (st["path"] and abs(st["path"][0][1] - st["y"]) > abs(st["path"][0][0] - st["x"]))):
+        lift = getattr(_nine(), "LIFT", {}).get(frame, 0.0)   # (crouched, or a hop about to start)
+    if not growing:
+        return st["x"], y + lift * px, px
+    t = max(0.0, min(1.0, (now - st["grow"]["start"]) / GROW_SECONDS))
+    e = t * t * (3 - 2 * t)
+    p = st["grow"]["from"] + (px - st["grow"]["from"]) * e
+    return st["x"] + _right_edge() * (px - p), y + px - p + lift * p, p
 
 
 def _cell(bar) -> tuple:
@@ -3015,7 +3161,8 @@ def _cat_state(bar) -> dict:
                  ("visit", None), ("until", 0.0), ("next_wander", now + 20.0), ("seen", None),
                  ("bubble", None), ("geom", None), ("roll", 0), ("failed", False), ("errors", 0),
                  ("noted", None), ("frozen", False), ("home_x", None), ("carried", False),
-                 ("climb", None), ("rows", None), ("eyes", ""), ("gaze", None), ("small", False)):
+                 ("climb", None), ("rows", None), ("eyes", ""), ("gaze", None), ("small", False),
+                 ("grow", None)):
         st.setdefault(k, v)
     return st
 
@@ -3234,6 +3381,8 @@ def _cat_frame(st, now: float) -> str:
     c = st.get("climb")
     if c is not None and st["path"] and c["to"] == tuple(st["path"][0]):
         return c["frame"]                              # hopping up (or down) to a tab
+    if _cat_growing(st, now) and not st.get("carried"):
+        return "hop-low"                               # crouched while it changes size (_cat_resize)
     return _nine().pick_frame(st["path"][0] if st["path"] else None, (st["x"], st["y"]), st["phase"],
                               st["facing"], st["queue"], st["spot"], pointing, asleep, st.get("carried"))
 
@@ -3275,18 +3424,23 @@ def _cat_place(bar, st, force: bool = False) -> bool:
     lips = _cat_lips(st, frame, now)
     eyes = _cat_eyes(st, frame, g["size"])
     cw, ch = g["cw"], g["ch"]
-    c = st.get("climb")
-    y = st["y"] + (c.get("dy", 0.0) if c is not None and st["path"] else 0.0)   # (mid-hop)
+    x, y, px = _cat_drawn(st, now, frame)
+    x, y, px = int(round(x)), int(round(y)), int(round(px))
     rows = _cat_rows_now(st)
-    want = (id(s), frame, lips, int(round(st["x"])), int(round(y)), rows, eyes)
+    want = (id(s), frame, lips, x, y, rows, eyes, px)
     sent = False
     if want != st["shown"] or force:
         old = st["shown"]
-        put = [_gfx(f"a=p,i={_cat_iid(frame)},p={BODY_P},r={rows},X=?,Y=?,z=1,C=1")]
+        size, tall = st["loaded"][1], st.get("tall") or {}
+
+        def put_cmd(name, p, z):                      # the frames in this Screen are `size` px square
+            r, h = _cat_fit(y, px, size, tall.get(name, size), ch)
+            return _gfx(f"a=p,i={_cat_iid(name)},p={p},r={r},x=0,y=0,w={size},h={h},X=?,Y=?,z={z},C=1")
+        put = [put_cmd(frame, BODY_P, 1)]
         if lips:
-            put.append(_gfx(f"a=p,i={_cat_iid(lips)},p={MOUTH_P},r={rows},X=?,Y=?,z=2,C=1"))
+            put.append(put_cmd(lips, MOUTH_P, 2))
         if eyes:
-            put.append(_gfx(f"a=p,i={_cat_iid(eyes)},p={EYES_P},r={rows},X=?,Y=?,z=3,C=1"))
+            put.append(put_cmd(eyes, EYES_P, 3))
         off = []
         if old is not None and old[0] == id(s):
             if old[1] != frame:
@@ -3296,7 +3450,7 @@ def _cat_place(bar, st, force: bool = False) -> bool:
             old_eyes = old[6] if len(old) > 6 else ""        # (shown before a reload brought the eyes: none)
             if old_eyes and old_eyes != eyes:
                 off.append(_gfx(f"a=d,d=i,i={_cat_iid(old_eyes)},p={EYES_P}"))
-        _at(s, st["x"], y, cw, ch, b"".join(put))
+        _at(s, x, y, cw, ch, b"".join(put))
         if off:
             _cat_feed(s, b"".join(off))
         st["shown"] = want
@@ -3329,14 +3483,23 @@ def _wake() -> None:
 
 
 # -- getting the pictures in -----------------------------------------------------------------------
+def _cat_window_ok(bar) -> bool:
+    """The sidebar's Screen is the one tied to a window (_cat_adopt) and that window is still open in
+    this kitty window. kitty sends a picture to the GPU through that window: once it has closed, a
+    picture sent is never uploaded and is drawn solid black (graphics.c: no context, no texture)."""
+    try:
+        wid = getattr(bar, "_vye_cat_wid", 0)
+        w = get_boss().window_id_map.get(wid) if wid else None
+    except Exception:
+        return False
+    return (w is not None and getattr(bar, "_vye_cat_screen", None) is bar.screen
+            and getattr(w, "os_window_id", None) == getattr(bar, "os_window_id", None))
+
+
 def _cat_adopt(tm, bar) -> bool:
     """Give the sidebar a Screen tied to a live window of its kitty window (see above), unless the
     one it has is still tied to one. kitty then lays it out and redraws it."""
-    boss = get_boss()
-    wid = getattr(bar, "_vye_cat_wid", 0)
-    w = boss.window_id_map.get(wid) if wid else None
-    if (w is not None and getattr(bar, "_vye_cat_screen", None) is bar.screen
-            and getattr(w, "os_window_id", None) == getattr(bar, "os_window_id", None)):
+    if _cat_window_ok(bar):
         return True
     w = getattr(tm, "active_window", None) or next((x for t in tm for x in t), None)
     if w is None:
@@ -3362,6 +3525,7 @@ def _cat_ready(tm, bar, st) -> bool:
     s = bar.screen
     eyes = _eye_names()
     if (st["loaded"] == _cat_loaded(s, g) and s.grman.image_for_client_id(SPRITE_BASE) is not None
+            and _cat_window_ok(bar)                   # (its window closed: a new Screen, the pictures again)
             and (not eyes or _cat_png(g["size"], eyes[0]) is None
                  or s.grman.image_for_client_id(_cat_iid(eyes[0])) is not None)):
         return True                                   # (after a config reload that brought the eyes: sent again)
@@ -3370,11 +3534,15 @@ def _cat_ready(tm, bar, st) -> bool:
     s = bar.screen
     ch = _ch()
     out = []
+    tall = {}
     for name in ch.FRAMES + tuple(f"mouth-{m}" for m in ch.MOUTHS) + eyes:
         data = _cat_png(g["size"], name)
         if data is None:
             continue
         iid = _cat_iid(name)
+        padded = _cat_png_padded(g["size"], name, data)   # (room below it: _cat_fit)
+        if padded is not None:
+            data, tall[name] = padded, g["size"] + g["size"] // PAD_SHARE
         out.append(_gfx(f"a=t,f=100,i={iid}", data))
         out.append(_gfx(f"a=p,U=1,i={iid},p={KEEP_P},c=1,r=1"))   # keeps it while nothing shows it
     _cat_feed(s, b"".join(out))
@@ -3382,7 +3550,7 @@ def _cat_ready(tm, bar, st) -> bool:
         st["failed"] = True                           # kitty took none of it: the text cat
         tm.mark_tab_bar_dirty()
         return False
-    st["loaded"], st["shown"] = _cat_loaded(s, g), None
+    st["loaded"], st["shown"], st["tall"] = _cat_loaded(s, g), None, tall
     b = st.get("bubble")
     if b is not None and b.get("image"):
         b["sent"] = None                              # (its pictures again, for this Screen: _bubble_refit)
@@ -3394,13 +3562,25 @@ def _cat_ready(tm, bar, st) -> bool:
 
 
 # -- the clocks ------------------------------------------------------------------------------------
-def _timer_on(which: str) -> None:
-    """The walking timer or the talking one (30 a second each): only while a cat walks or talks."""
+def _timer_on(which: str, fps: float = 0.0) -> None:
+    """The walking timer or the talking one (30 a second each; walking, CLIMB_FPS while it hops up
+    or down or changes size): only while a cat walks or talks. Without fps a running timer keeps
+    its pace (the walking timer sets its own: _cat_walk_tick)."""
     import kitty.tab_bar as kt
     attr = f"_vye_cat_{which}_timer"
-    if getattr(kt, attr, None) is None:
-        fn, fps = (_cat_walk_tick, WALK_FPS) if which == "walk" else (_cat_talk_tick, TALK_FPS)
-        setattr(kt, attr, add_timer(fn, 1.0 / fps, True))
+    fn, usual = (_cat_walk_tick, WALK_FPS) if which == "walk" else (_cat_talk_tick, TALK_FPS)
+    old = getattr(kt, attr, None)
+    if old is not None and (not fps or getattr(kt, attr + "_fps", usual) == fps):
+        return
+    fps = fps or usual
+    if old is not None:
+        try:
+            remove_timer(old)
+        except Exception:
+            pass
+    setattr(kt, attr, add_timer(fn, 1.0 / fps, True))
+    setattr(kt, attr + "_fps", fps)
+    if old is None:
         fn.last = time.monotonic()
 
 
@@ -3444,36 +3624,54 @@ def _cat_landed(st) -> None:
 
 def _cat_walk_tick(timer_id=None) -> None:
     """30 times a second, only while a cat walks: a step, the walk cycle's next frame; up or down the
-    sidebar, the next bit of a hop (nine.py's hop_at: from the time the climb began, so it can't wobble)."""
+    sidebar (CLIMB_FPS then), the next bit of a hop (nine.py's hop_at: from the time the climb began,
+    so it can't wobble). While it changes size (_cat_resize) it stays where it is."""
     now = time.monotonic()
     dt = min(0.2, now - getattr(_cat_walk_tick, "last", now))
     _cat_walk_tick.last = now
-    moving = False
+    moving = fast = False
     for tm, bar, st in list(_cat_bars()):
-        if not st["path"] or st.get("mode") != "floor":
+        growing = _cat_growing(st, now)
+        if not (st["path"] or growing) or st.get("mode") != "floor":
             continue
         moving = True
         try:
+            if growing or not st["path"]:
+                fast = fast or growing
+                if _cat_place(bar, st):
+                    _wake()
+                continue
             tx, ty = st["path"][0]
             vertical = abs(ty - st["y"]) > abs(tx - st["x"])
             c = st.get("climb")
             if vertical or (c is not None and c["to"] == (tx, ty)):
+                fast = True
                 if c is None or c["to"] != (tx, ty):        # a new climb (or the tab moved: from here)
+                    if c is not None and c.get("dy"):           # (cut short mid-hop: on from where it's drawn)
+                        lift = getattr(_nine(), "LIFT", {}).get(c.get("frame"), 0.0) * _cat_px(st)
+                        st["y"] = min(max(0.0, st["y"] + c["dy"] - lift), _cat_floor(st))
+                        st["climb"] = c = None
                     if st["spot"] == "visit" and not st.get("small"):
-                        _cat_resize(st, True)               # up to a tab: a size smaller, from its first hop
+                        _cat_resize(st, True)               # up to a tab: a size smaller first, crouched
+                        if _cat_place(bar, st):
+                            _wake()
+                        continue
                     c = st["climb"] = {"to": (tx, ty), "y0": st["y"], "x0": st["x"], "start": now,
                                        "frame": "hop-low"}
                 g = st["geom"]
                 el = now - c["start"]
                 px = _cat_px(st)
-                y, c["frame"], arrived = _nine().hop_at(c["y0"], ty, px, el)
-                n = _nine().hops(c["y0"], ty, px)
-                k = min(1.0, el / (n * _nine().HOP_SECONDS))
+                nine = _nine()
+                y, c["frame"], arrived = nine.hop_at(c["y0"], ty, px, el)
+                n = nine.hops(c["y0"], ty, px)
+                k = min(1.0, el / (n * nine.HOP_SECONDS))
                 # where it is (what its bubble follows: steadily, no hops) and how far off that its
-                # picture is drawn for the hop (_cat_place), never out of the sidebar
+                # picture is drawn for the hop (_cat_place): the cat in it never out of the sidebar
+                # (a hop frame is drawn LIFT lower: only the empty rows under the cat go past the bottom)
                 st["x"] = c["x0"] + (tx - c["x0"]) * k
                 st["y"] = c["y0"] + (ty - c["y0"]) * k
-                c["dy"] = 0.0 if arrived else min(max(0.0, y), _cat_floor(st)) - st["y"]
+                low = _cat_floor(st) + getattr(nine, "LIFT", {}).get(c["frame"], 0.0) * px
+                c["dy"] = 0.0 if arrived else min(max(0.0, y), low) - st["y"]
                 if arrived:
                     st["x"], st["y"] = tx, ty
                     st["climb"] = None
@@ -3485,6 +3683,7 @@ def _cat_walk_tick(timer_id=None) -> None:
                     _wake()
                 continue
             st["climb"] = None
+            fast = fast or st["spot"] == "visit" or bool(st.get("small"))   # (on the way to a tab and back)
             if abs(tx - st["x"]) > 1:
                 st["facing"] = 1 if tx > st["x"] else -1
             speed = CLIMB_SPEED if vertical else WALK_SPEED * (2.5 if st["spot"] == "visit" else 1.0)
@@ -3500,9 +3699,11 @@ def _cat_walk_tick(timer_id=None) -> None:
             if _cat_place(bar, st):
                 _wake()
         except Exception:
-            st["path"], st["climb"] = [], None
+            st["path"], st["climb"], st["grow"] = [], None, None
     if not moving:
         _timer_off("walk")
+    else:
+        _timer_on("walk", CLIMB_FPS if fast else WALK_FPS)
 
 
 def _cat_talk_tick(timer_id=None) -> None:
@@ -4006,6 +4207,11 @@ def _bubble_render(bar, st) -> bool:
     Screen. False where kitty can't draw text that way (then: cells)."""
     b = st["bubble"]
     g = st["geom"]
+    if not _cat_window_ok(bar):                       # (sent now, it would be drawn black: a live window first)
+        tm = next((t for t in get_boss().all_tab_managers if getattr(t, "tab_bar", None) is bar), None)
+        if tm is None or not _cat_ready(tm, bar, st) or not _cat_window_ok(bar):
+            return False
+        g = st["geom"]
     ch_mod, nine = _ch(), _nine()
     item = _bubble_item(b)
     s = bar.screen
@@ -4196,8 +4402,8 @@ def _bubble_tail_sent(bar, st, down: bool, gap: int) -> None:
     sending it takes its placement off, and _bubble_place puts it back right after)."""
     b = st["bubble"]
     lens = b.setdefault("tail_len", {})
-    if lens.get(down, 0) == gap or "colours" not in b:
-        return
+    if lens.get(down, 0) == gap or "colours" not in b or not _cat_window_ok(bar):
+        return                                        # (no window to send it through: the cat's timer finds one)
     tool = st.get("bubble_tool", (None, None))[1]
     if tool is None:
         return
@@ -4614,7 +4820,7 @@ def _cat_reload() -> None:
             _cat_unplace(bar, st)
         except Exception:
             pass
-        st["path"], st["queue"], st["bubble"], st["loaded"] = [], [], None, None
+        st["path"], st["queue"], st["bubble"], st["loaded"], st["grow"] = [], [], None, None, None
         st["carried"], st["seen"] = False, None          # (this load's mood state starts afresh)
         st.pop("bubble_tool", None)
         if st.get("spot") in ("visit", "peek", "perch") and st.get("geom"):
@@ -4636,7 +4842,7 @@ def _record_running_version(kt) -> None:
                 kt._vye_running_hash = "older"
             else:                                               # first load in this kitty process
                 with open(os.path.join(CONFIG_DIR, "tab_bar.py"), "rb") as f:
-                    kt._vye_running_hash = hashlib.sha1(f.read()).hexdigest()
+                    kt._vye_running_hash = hashlib.sha256(f.read()).hexdigest()
         os.makedirs(QUEST_DIR, exist_ok=True)
         _write_atomic(RUNNING_FILE, kt._vye_running_hash + "\n")
     except Exception:

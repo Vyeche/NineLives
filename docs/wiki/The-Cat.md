@@ -17,10 +17,13 @@ plain collar (only the drawing changes: the cat talks as "I", and these pages sa
   body with its head turned toward you, four short legs with white paws stepping in turn and its tail
   curled up behind it;
 - walks up to a tab that starts waiting for you (or just finished) and points at it with its paw:
-  along the floor to the sidebar's right edge, then up in a few quick, even hops (and back down the
-  same way). By the tab it is a size smaller (large becomes medium, medium becomes small; it shrinks
-  on its first hop and grows back as it lands) and sits flush against the sidebar's right edge, its
-  paw at the middle of the tab, so it hides as little of the tab's name and folder as it can;
+  along the floor to the sidebar's right edge, crouches, then bounds up in a few quick, even hops,
+  each one springing off fast and slowing to land on the next step, then straight on to the next (back down,
+  each hop drops off slowly and lands quick). By the tab it is a size smaller (large becomes medium,
+  medium becomes small): it shrinks smoothly while it crouches at the foot of the climb and grows
+  back the same way once it has landed on the floor, so it is one size all the way up and down. It
+  sits flush against the sidebar's right edge, its paw at the middle of the tab, so it hides as
+  little of the tab's name and folder as it can;
 - hops and waves when a tab finishes, looks startled when one starts waiting;
 - naps from 23:00 to 06:00 when nothing needs you, and after 3 quiet minutes;
 - can be dragged: put it anywhere in the sidebar; it sits there a while, then walks home.

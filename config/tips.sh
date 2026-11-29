@@ -233,8 +233,8 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
   # is kitty running the installed tab_bar.py? (it keeps the first-loaded one until a restart)
   local running="" installed=""
   [ -s "$_nl_state/tab_bar.running" ] && IFS= read -r running < "$_nl_state/tab_bar.running"
-  # (macOS has shasum, which is SHA-1 too, instead of sha1sum)
-  [ -r "$c/tab_bar.py" ] && installed=$({ sha1sum "$c/tab_bar.py" 2>/dev/null || shasum "$c/tab_bar.py" 2>/dev/null; } | cut -d' ' -f1)
+  # (SHA-256, as tab_bar.py writes it; macOS has shasum -a 256 instead of sha256sum)
+  [ -r "$c/tab_bar.py" ] && installed=$({ sha256sum "$c/tab_bar.py" 2>/dev/null || shasum -a 256 "$c/tab_bar.py" 2>/dev/null; } | cut -d' ' -f1)
   if [ -n "$running" ] && [ -n "$installed" ] && [ "$running" != "$installed" ]; then
     printf '  %s!%s %skitty is running an older tab_bar.py: restart kitty to load the installed one%s\n' \
       $'\e[33m' "$R" "$B" "$R"

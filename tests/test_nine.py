@@ -74,7 +74,7 @@ class Climbing(unittest.TestCase):
 
     def test_even_hops_that_arrive(self):
         n, px = self.n, 120
-        self.assertEqual(n.hops(640, 200, px), 7)       # 440 px, at most 66 a hop
+        self.assertEqual(n.hops(640, 200, px), 7)       # 440 px, at most 72 a hop
         self.assertEqual(n.hops(200, 640, px), 7)       # the same way down
         self.assertEqual(n.hops(640, 630, px), 1)
         total = n.hops(640, 200, px) * n.HOP_SECONDS
@@ -89,7 +89,7 @@ class Climbing(unittest.TestCase):
     def test_no_wobble(self):
         n, px = self.n, 120
         total = n.hops(640, 200, px) * n.HOP_SECONDS
-        prev, frames = None, set()
+        prev, prev2, frames = None, None, set()
         for k in range(int(total * 240)):               # 240 samples a second: the motion itself is smooth
             y, frame, done = n.hop_at(640, 200, px, k / 240)
             frames.add(frame)
@@ -98,10 +98,28 @@ class Climbing(unittest.TestCase):
                 self.assertLess(abs(v - prev), 0.06 * px, k)      # no jumps (a frame swap doesn't move it)
             prev = v
             self.assertLessEqual(v, 640 + 1e-6)                    # never below where it started
-            self.assertGreaterEqual(v, 200 - n.HOP_ARC * px - 1e-6)  # nor far over the tab
+            self.assertGreaterEqual(v, 200 - 1e-6)                 # nor over the tab
+            if prev2 is not None:
+                self.assertLessEqual(v, prev2 + 1e-9, k)           # never back down a little: no wobble
+            prev2 = v
         self.assertEqual(frames, {"hop", "hop-low"})
         # the time decides, not the ticks: the same moment gives the same place
         self.assertEqual(n.hop_at(640, 200, px, 0.5), n.hop_at(640, 200, px, 0.5))
+
+    def test_quick_off_soft_landing_and_the_way_down(self):
+        n, px = self.n, 120
+        T = n.HOP_SECONDS
+        def at(y0, y1, el):
+            y, frame, _ = n.hop_at(y0, y1, px, el)
+            return self.visual(y, frame, px)
+        rise = 440 / 7
+        # up: most of a hop's height in its first half, no pause at the step between two hops
+        self.assertGreater(640 - at(640, 200, T / 2), 0.7 * rise)
+        self.assertGreater(at(640, 200, T - 0.001) - at(640, 200, T + 0.01), 0.05 * rise)
+        # down: it drops off slowly and lands quick (as a thrown ball does), and never goes back up
+        self.assertLess(at(200, 640, T / 2) - 200, 0.3 * rise)
+        ys = [at(200, 640, k / 240) for k in range(int(7 * T * 240))]
+        self.assertTrue(all(b >= a - 1e-9 for a, b in zip(ys, ys[1:])))
 
     def test_lift_matches_the_drawing(self):
         spec = importlib.util.spec_from_file_location("mk", os.path.join(HERE, "..", "scripts", "make-cat.py"))

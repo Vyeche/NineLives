@@ -199,6 +199,30 @@ class TabBarCase(unittest.TestCase):
         return tm
 
 
+@unittest.skipUnless(os.path.isdir("/proc/self/task"), "Linux /proc only")
+class ChildrenWithoutTheKernelsLists(TabBarCase):
+    """Kernels built without CONFIG_PROC_CHILDREN (CachyOS, for one) have no
+    /proc/<pid>/task/<tid>/children: the children come from a scan of /proc instead, so a restored
+    tab's agent below bash still gets its mark."""
+    def test_both_ways_find_a_child(self):
+        tb = self.tb
+        pid = os.spawnlp(os.P_NOWAIT, "sleep", "sleep", "30")     # (subprocess is mocked here)
+        try:
+            for has in (False, True):
+                if has and not os.path.exists(f"/proc/self/task/{os.getpid()}/children"):
+                    continue
+                tb._HAS_CHILDREN = has
+                tb._kids.update(at=-99.0, map={})
+                self.assertIn(pid, tb._proc_children(os.getpid()), has)
+            tb._HAS_CHILDREN = False
+            with self.assertRaises(OSError):
+                tb._proc_children(2 ** 22 + 7)                # (no such process)
+        finally:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            tb._HAS_CHILDREN = None
+
+
 class Loading(TabBarCase):
     def test_loads_without_kitty_internals(self):
         # TabManager, TabBar, Boss.dispatch_action … are missing from the fake kitty: every patch
@@ -710,7 +734,7 @@ class RunningVersion(TabBarCase):
             f.write("v2")                             # installed again; kitty only reloads
         tb._record_running_version(kt)
         with open(tb.RUNNING_FILE) as f:
-            self.assertEqual(f.read().strip(), hashlib.sha1(b"v1").hexdigest())
+            self.assertEqual(f.read().strip(), hashlib.sha256(b"v1").hexdigest())
 
 
 class FirstUpgrade(TabBarCase):
