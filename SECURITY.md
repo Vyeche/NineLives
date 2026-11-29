@@ -40,6 +40,15 @@ Realistic problems we want to hear about:
   one of its own backups.
 - The remote-control socket being **reachable by another user** on the same machine.
 
+## How the code is checked
+
+- **Security scan:** every push to `main` and every pull request in the development repository is
+  scanned on a self-hosted runner for secrets (gitleaks; the whole history every Monday), security
+  bugs (semgrep's security rules) and dependencies with known holes (trivy). It reports; findings are
+  read and fixed by hand.
+- **On GitHub:** for every pull request the Gauntlet runs `scripts/check.sh` on Linux (unit tests, a
+  hidden test kitty, the restart) and `scripts/check-macos.sh` on macOS, and CodeQL scans the code.
+
 ## Supported versions
 
 | Version | Supported |

@@ -5,7 +5,8 @@
 # Steps: syntax · unit tests (tests/, no kitty needed) · install + kitty's config check · sound files
 # and loudness · wiki/README links · tab_bar.py's process lookups against real processes (kitty's own
 # Python, both its Linux and its macOS branch) · a hidden test kitty (no errors, the right sounds, a
-# working cat). macOS: scripts/check-macos.sh.
+# working cat) · upgrade in place (the last release, still running, under this install; then its
+# restart). macOS: scripts/check-macos.sh.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
@@ -539,6 +540,57 @@ print(len(plain), "ok" if plain and all(n == f for n, f in plain) else plain)')"
       else fail "the restarted kitty inherited _KR_DETACHED or the restart's lock (pid ${kpid:-none})"; fi
     else touch "$poll.stop"; fail "relaunch: $(tail -3 <<< "$out")"; fi
   else fail "test kitty did not start"; fi
+fi
+
+echo "Upgrade in place"
+# install.sh over a kitty that keeps running the last release's tab_bar.py (what you do before you
+# restart): that old code loads nine.py, cat-helper.py and the frames lazily, so it must keep
+# working with the new ones; then the restart moves it onto the new tab_bar.py
+prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null)"
+if [ "$QUICK" = 1 ]; then skip "--quick"
+elif [ -z "$prev" ] || ! command -v kitty >/dev/null || ! command -v Xvfb >/dev/null; then
+  skip "needs a release tag before HEAD, kitty and Xvfb"
+else
+  [ -n "${NL_STARTED:-}" ] && bash scripts/test-kitty.sh stop
+  mkdir -p "$TMP/prev"; git archive "$prev" | tar -x -C "$TMP/prev"
+  export NL_TEST_DIR="$TMP/upgrade"
+  conf="$NL_TEST_DIR/home/.config/kitty"
+  if bash "$TMP/prev/scripts/test-kitty.sh" start dark >/dev/null 2>&1; then
+    NL_STARTED=1; sleep 4
+    catctl() { bash scripts/test-kitty.sh k kitten "$REPO/tests/cat_ctl.py" "$@" 2>/dev/null; }
+    echo off > "$conf/cat-talk"; catctl day >/dev/null; catctl freeze >/dev/null
+    if HOME="$NL_TEST_DIR/home" KITTY_CONFIG_DIRECTORY="$conf" bash scripts/install.sh >/dev/null 2>&1; then
+      echo off > "$conf/cat-talk"
+      visits=""
+      catctl walk 150 >/dev/null; sleep 2; visits+="$(catctl visit)"; sleep 5; catctl home >/dev/null; sleep 4
+      echo he > "$conf/cat-gender"; echo medium > "$conf/cat-size"; sleep 2      # frames it hasn't read yet
+      visits+="$(catctl visit)"; sleep 5; catctl home >/dev/null; sleep 4
+      # a config reload (Ctrl+Shift+F5, which install.sh suggests) runs the new tab_bar.py under the
+      # old patches, which reach it through the kitty.tab_bar hooks
+      # (tab_bar.py writes tab_bar.running at every load: its time moving shows the reload ran it)
+      t0="$(stat -c %y "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)"; sleep 1.1
+      bash scripts/test-kitty.sh k load-config >/dev/null 2>&1 && reloaded=yes || reloaded="load-config failed"
+      sleep 3
+      [ "$reloaded" = yes ] && [ "$(stat -c %y "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)" = "$t0" ] \
+        && reloaded="the reload didn't run tab_bar.py"
+      catctl day >/dev/null; catctl freeze >/dev/null
+      catctl walk 120 >/dev/null; sleep 2; visits+="$(catctl visit)"; sleep 5; catctl home >/dev/null; sleep 4
+      state="$(catctl state)"
+      errs="$(grep -ci 'traceback' "$NL_TEST_DIR/kitty.log")"
+      if [ "$errs" = 0 ] && [ "$reloaded" = yes ] && [ "$(grep -o visiting <<< "$visits" | wc -l)" = 3 ] \
+          && grep -q "^mode=floor" <<< "$state" && ! grep -q "failed=True" <<< "$state"; then
+        ok "$prev's running sidebar keeps working after install.sh puts this version's files under it (walks, visits, he, medium), and after a config reload"
+      else fail "$prev running over this install: $errs traceback(s) in $NL_TEST_DIR/kitty.log; reload: $reloaded; visits: $(grep -o visiting <<< "$visits" | wc -l) of 3; cat: $state"; fi
+      if out="$(bash scripts/test-kitty.sh relaunch 2>&1)"; then
+        for _ in $(seq 40); do [ -s "$NL_TEST_DIR/state/tab_bar.running" ] && \
+          [ "$(cat "$NL_TEST_DIR/state/tab_bar.running")" = "$(sha256sum < "$conf/tab_bar.py" | cut -d' ' -f1)" ] && break
+          sleep 0.5; done
+        if [ "$(cat "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)" = "$(sha256sum < "$conf/tab_bar.py" | cut -d' ' -f1)" ]; then
+          ok "the restart moves it onto this version's tab_bar.py"
+        else fail "after the restart the kitty runs $(cat "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null), not the installed tab_bar.py"; fi
+      else fail "relaunch after the upgrade: $(tail -3 <<< "$out")"; fi
+    else fail "install.sh over $prev failed"; fi
+  else fail "test kitty did not start on $prev"; fi
 fi
 
 echo
