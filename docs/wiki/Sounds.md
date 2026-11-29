@@ -12,7 +12,7 @@ own "complete" chime. Each has its own shape, so you can tell them apart without
 | **rank** | a short run up to a chord | you reached a new rank |
 | **drop** | one tiny wooden tick | a dragged tab landed (barely there) |
 
-![Three working tabs finish one after another, each with a sparkle that lands on a check, while the cat at the bottom sings ♪, then ♪♪, then ♪♪♪ as the chimes climb](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/streak.gif)
+![Three working tabs finish one after another, each with a sparkle that lands on a check, and each time Nine, the cat on the sidebar's floor, hops and waves as the chimes climb](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/streak.gif)
 
 ## The cat's voice
 

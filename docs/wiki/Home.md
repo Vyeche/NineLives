@@ -5,9 +5,9 @@ not yet tried on a real Mac), for watching many AI coding sessions at once. Ever
 tell you when a tab finishes or needs you; tabs drag to reorder; and one script restarts kitty and
 brings every tab back. Nine lives, one cat.
 
-![The sidebar in the dark and light themes](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/sidebar.png)
+![The sidebar in the dark and light themes, with Nine, a drawn silver tabby, sitting on the floor under the tabs](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/sidebar.png)
 
-![Tabs start working with spinning icons, one finishes with a sparkle and a check while the cat sings, another needs you with a blinking amber block and ⚠1 in the search row, and Ctrl+Alt+U jumps to it](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/getting-started.gif)
+![Tabs start working with spinning icons, one finishes with a sparkle while Nine, the cat on the sidebar's floor, hops and waves, another needs you with a blinking amber block and ⚠1 in the search row while Nine hops up to it, points and says so in its speech bubble, and Ctrl+Alt+U jumps to it (the bubble closes and Nine hops back down)](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/getting-started.gif)
 
 ```
   1   proj-one                     the tab you're on (accent colour)
@@ -16,8 +16,9 @@ brings every tab back. Nine lives, one cat.
       work/beta              3m    …for 3 minutes
   7 ▮ Migrate database schema…     needs you (filled amber block): act on this one
       work/beta              1m
-  +   New tab           =O.O= !    the cat: a tab needs you
+  +   New tab           =O.O= !    the cat face, when the tabs fill the sidebar: a tab needs you
  ★4   Ctrl+Alt+Z  zoom pane        your next quest
+                                   (with room under the tabs, Nine sits there, drawn)
 ```
 
 ## Start here

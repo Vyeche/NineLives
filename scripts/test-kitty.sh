@@ -124,13 +124,26 @@ PY
   rm -f "$CONF"/*-theme.auto.conf           # keep the chosen theme
   Xvfb "$DISP" -screen 0 "${size}x24" >/dev/null 2>&1 & echo $! > "$T/xvfb.pid"
   echo "$size" > "$T/screen"               # shot grabs this size (an older ffmpeg's x11grab grabs 640x480)
-  sleep 1
-  tenv setsid kitty -o allow_remote_control=socket-only -o remember_window_size=no \
-      -o initial_window_width="${size%x*}" -o initial_window_height="${size#*x}" \
-      -o confirm_os_window_close=0 ${font:+-o font_size="$font"} --listen-on "$SOCK" --directory "$W/webapp" \
-      bash --norc > "$T/kitty.log" 2>&1 &
-  echo $! > "$T/kitty.pid"
-  for _ in $(seq 1 40); do k ls >/dev/null 2>&1 && break; sleep 0.25; done
+  # wait for the X server's socket rather than a fixed pause: a busy CI machine can take longer
+  for _ in $(seq 1 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.25; done
+  launch_kitty() {
+    tenv setsid kitty -o allow_remote_control=socket-only -o remember_window_size=no \
+        -o initial_window_width="${size%x*}" -o initial_window_height="${size#*x}" \
+        -o confirm_os_window_close=0 ${font:+-o font_size="$font"} --listen-on "$SOCK" --directory "$W/webapp" \
+        bash --norc >> "$T/kitty.log" 2>&1 &
+    echo $! > "$T/kitty.pid"
+  }
+  : > "$T/kitty.log"
+  # a slow start gets a second try: up to 15 s, then once more with a fresh kitty (CI machines vary)
+  for try in 1 2; do
+    launch_kitty
+    for _ in $(seq 1 60); do k ls >/dev/null 2>&1 && break; sleep 0.25; done
+    k ls >/dev/null 2>&1 && break
+    if [ "$try" = 1 ]; then
+      echo "the test kitty is slow to start; trying once more" >&2
+      kill "$(cat "$T/kitty.pid")" 2>/dev/null || true; sleep 1
+    fi
+  done
   k ls >/dev/null 2>&1 || { echo "kitty did not start:" >&2; tail -5 "$T/kitty.log" >&2; exit 1; }
   if [ "${NL_TEST_SCENE:-}" = none ]; then echo "Test kitty running ($theme, $size${font:+, font $font}), one empty tab."; exit 0; fi
   # one tab per status

@@ -43,6 +43,7 @@ END_CARD = 3.6           # seconds
 MUSIC_UNDER = 6.0        # the music bed's loudness under the sounds' (dB)
 DUCK = 8.0               # and how far it dips around each sound (dB)
 GITHUB = "github.com/Vyeche/NineLives"
+NINE = os.path.join(REPO, "config", "cat", "384", "wave.png")   # Nine waving, for the end card
 
 # Layout (px). YouTube draws its own buttons along the right edge and the title and channel over
 # the bottom fifth, so nothing important goes right of x≈950 in the lower half or below y≈1536.
@@ -138,7 +139,7 @@ def restart_hold(seg, local: float, frame: np.ndarray) -> np.ndarray:
 
 def timeline(segs: list) -> dict:
     """Captions, key presses, close-up targets and sounds on the Short's clock."""
-    caps, keys, focus, sounds = [], [], [], []
+    caps, keys, focus, sounds, pointer = [], [], [], [], []
     for s in segs:
         m, off = s["meta"], s["at"] - s["t0"]
         for ev in m["events"]:
@@ -151,6 +152,11 @@ def timeline(segs: list) -> dict:
                 caps.append({"t": t, "text": ev["text"], "keys": ev.get("keys", "")})
             elif ev["kind"] == "key":
                 keys.append({"t": t, "key": ev["args"]})
+            elif ev["kind"] == "pointer":               # glide: x0 y0 x1 y1 seconds [linear] (a drag)
+                a = ev["args"].split()
+                x0, y0, x1, y1, dur = (float(v) for v in a[:5])
+                pointer.append({"t": t, "from": (x0, y0), "to": (x1, y1), "dur": dur, "seg": s,
+                                "linear": a[5:6] == ["linear"]})
             elif ev["kind"] == "focus":
                 old = m.get("crop", [400, 300])         # (the first Short's takes: a width at most)
                 box = (ev["x"], ev["y"], ev.get("w", old[0]), ev.get("h", old[1]), ev.get("zoom", ZOOM))
@@ -161,8 +167,24 @@ def timeline(segs: list) -> dict:
                 sounds.append({"t": t, "file": snd["file"], "volume": snd["volume"]})
     total = segs[-1]["at"] + segs[-1]["t1"] - segs[-1]["t0"]
     caps.append({"t": total, "text": "", "keys": "", "end": True})
-    return {"caps": caps, "keys": keys, "focus": focus, "sounds": sounds, "total": total,
+    return {"caps": caps, "keys": keys, "focus": focus, "sounds": sounds, "pointer": pointer, "total": total,
             "duration": total + END_CARD}
+
+
+def pointer_at(tl: dict, t: float, seg):
+    """Where the pointer is on the display (x, y) and how strongly to ring it (0..1), or None: a ring
+    shows while it glides and for a moment after (the pointer itself is small at 1:1)."""
+    gl = [g for g in tl.get("pointer", []) if g["seg"] is seg and g["t"] <= t]
+    if not gl:
+        return None
+    g = gl[-1]
+    k = (t - g["t"]) / max(0.01, g["dur"])
+    k = min(1.0, max(0.0, k)) if g.get("linear") else ease(k)
+    x = g["from"][0] + (g["to"][0] - g["from"][0]) * k
+    y = g["from"][1] + (g["to"][1] - g["from"][1]) * k
+    since = t - g["t"] - g["dur"]
+    alpha = 1.0 if since <= 0.4 else 1 - ease((since - 0.4) / 0.4)
+    return (x, y, alpha) if alpha > 0 else None
 
 
 # ---------- drawing ----------
@@ -367,7 +389,7 @@ def background() -> np.ndarray:
     return out
 
 
-def compose(canvas: np.ndarray, surf, frame: np.ndarray, box: tuple, tl, t, extra=None):
+def compose(canvas: np.ndarray, surf, frame: np.ndarray, box: tuple, tl, t, extra=None, seg=None):
     """One output frame into canvas (BGRA, the cairo surface's memory)."""
     fh, fw = frame.shape[:2]
     canvas[APP_Y:APP_Y + fh, 0:fw, :3] = frame[..., ::-1]
@@ -421,6 +443,12 @@ def compose(canvas: np.ndarray, surf, frame: np.ndarray, box: tuple, tl, t, extr
     cr.move_to(x0 + cw, APP_Y + y0 + ch)
     cr.line_to(close_x + ow, close_y)
     cr.stroke()
+    p = pointer_at(tl, t, seg) if seg is not None else None
+    if p:                                       # a ring round the pointer on the window
+        cr.set_source_rgba(*ORANGE, 0.9 * p[2])
+        cr.set_line_width(4)
+        cr.arc(p[0], APP_Y + p[1], 22, 0, 2 * math.pi)
+        cr.stroke()
     draw_brand(cr)
     if extra:
         extra(cr)
@@ -430,26 +458,21 @@ def compose(canvas: np.ndarray, surf, frame: np.ndarray, box: tuple, tl, t, extr
 
 
 def end_card(surf, canvas, bg, k: float, t_in: float):
-    """The last frames: the cat, the name and where to get it."""
+    """The last frames: Nine (its own drawing, waving), the name and where to get it."""
     canvas[:] = bg
     surf.mark_dirty()
     cr = cairo.Context(surf)
     a = ease(t_in / 0.4)
-    font(cr, 150, mono=True)
-    notes = "♪" * min(3, 1 + int(t_in / 0.7))
-    cat = "=^ω^="
-    ext = cr.text_extents(cat)
-    font(cr, 110, mono=True)
-    ext_n = cr.text_extents(" ♪♪♪")
-    x = (W - ext.x_advance - ext_n.x_advance) / 2
-    font(cr, 150, mono=True)
-    cr.set_source_rgba(*TEXT, a)
-    cr.move_to(x, 700)
-    cr.show_text(cat)
-    font(cr, 110, mono=True)
-    cr.set_source_rgba(0x8f / 255, 0xd6 / 255, 0x8a / 255, a)
-    cr.move_to(x + ext.x_advance, 690)
-    cr.show_text(" " + notes)
+    nine = cairo.ImageSurface.create_from_png(NINE)
+    size = 420
+    rise = (1 - ease(t_in / 0.5)) * 30
+    cr.save()
+    cr.translate((W - size) / 2, 330 + rise)
+    cr.scale(size / nine.get_width(), size / nine.get_height())
+    cr.set_source_surface(nine, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_BEST)
+    cr.paint_with_alpha(a)
+    cr.restore()
     font(cr, 118)
     centered(cr, "NineLives", 900, colour=ORANGE, alpha=a)
     font(cr, 52, bold=False)
@@ -582,7 +605,7 @@ def render(work: str, out: str, thumb: str = "", preview=None, music: bool = Tru
             local = s["t0"] + t - s["at"]
             frame = restart_hold(s, local, take_frame(s, local))
             canvas[:] = bg
-            compose(canvas, surf, frame, focus_at(tl, t, s), tl, t)
+            compose(canvas, surf, frame, focus_at(tl, t, s), tl, t, seg=s)
             surf.write_to_png(os.path.join(work, f"preview-{t:05.2f}.png"))
         return
     if thumb:
@@ -610,7 +633,7 @@ def render(work: str, out: str, thumb: str = "", preview=None, music: bool = Tru
                 r = readers[id(s)] = Frames(s)
             frame = restart_hold(s, s["t0"] + t - s["at"], r.next())
             canvas[:] = bg
-            compose(canvas, surf, frame, focus_at(tl, t, s), tl, t)
+            compose(canvas, surf, frame, focus_at(tl, t, s), tl, t, seg=s)
         else:
             end_card(surf, canvas, bg, 1, t - tl["total"])
         enc.stdin.write(canvas.tobytes())
@@ -630,40 +653,28 @@ def render(work: str, out: str, thumb: str = "", preview=None, music: bool = Tru
 
 
 def make_thumb(segs, tl, bg, surf, canvas, path):
-    """A still for the video's cover: the moment a tab needs you, with a bigger headline."""
+    """A still for the video's cover: Nine pointing at the tab that needs you, its bubble said in
+    full (take1, just before Ctrl+Alt+U), with a bigger headline."""
     s = segs[0]
     m = s["meta"]
-    blocked = next(ev["t"] for ev in m["events"] if ev["kind"] == "state" and ev["args"].endswith("blocked"))
-    w, h = m["size"]
-    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{blocked:.3f}", "-i", s["path"], "-t", "3",
-                          "-vf", f"fps={FPS}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
-                         capture_output=True, check=True).stdout
-    frames = np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
-    # a frame with the waiting tab's pulse on: most amber in the status column and the cat's "!"
-    # (the active tab's orange row, which never changes, is left out). Where they are, from the
-    # sidebar's cell grid: the status column is columns 3-5, tab 2 starts on row 5, and the cat sits
-    # on the sidebar box's last row (+ New tab).
-    c = m.get("cells", {"w": 10, "h": 20, "cols": 31})
-    cw, ch = c["w"], c["h"]
-    rows = next((ev["h"] // ch for ev in m["events"] if ev["kind"] == "focus" and ev.get("h")), 15)
-    side = frames.astype(np.int16)
-    col = side[:, 4 * ch:(rows - 1) * ch, 3 * cw:6 * cw]        # tabs 2… (tab 1, on screen, is orange throughout)
-    cat = side[:, (rows - 1) * ch:rows * ch, 18 * cw:c["cols"] * cw]
-    def amberish(px):
-        return ((px[..., 0] > 150) & (px[..., 0] - px[..., 2] > 60)).sum(axis=(1, 2))
-    amber = amberish(col) + amberish(cat)
-    best = int(np.argmax(amber))
-    frame = frames[best]
-    local = blocked + best / FPS
+    key = next(ev["t"] for ev in m["events"] if ev["kind"] == "key")
+    local = max(s["t0"], key - 0.25)
+    frame = take_frame(s, local)
     canvas[:] = bg
 
     def headline(cr):
-        font(cr, 84)
+        lines = ("Meet Nine, the cat", "that watches your tabs.")
+        size = 84
+        while size > 50:                        # as big as fits across
+            font(cr, size)
+            if max(cr.text_extents(line).x_advance for line in lines) <= W - 120:
+                break
+            size -= 4
         y = CAPTION_TOP + 70
-        for line in ("Every AI agent.", "One kitty window."):
+        for line in lines:
             centered(cr, line, y)
-            y += 100
-    compose(canvas, surf, frame, focus_at(tl, s["at"] + local - s["t0"], s), tl, 0, extra=headline)
+            y += size + 16
+    compose(canvas, surf, frame, focus_at(tl, s["at"] + local - s["t0"], s), tl, 0, extra=headline, seg=s)
     surf.write_to_png(path)
     print(f"wrote {path}")
 

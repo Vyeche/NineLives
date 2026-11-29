@@ -6,12 +6,15 @@ Needs pycairo (python3-cairo).
 
     python3 scripts/make-cat.py                  write config/cat/<size>/<frame>.png
     python3 scripts/make-cat.py --sheet FILE     also write a contact sheet of every frame (both themes)
+    python3 scripts/make-cat.py --walk-sheets DIR   only write DIR/walk-<style>-<size>.png: each walk
+                                                 style (WALKS) next to the sitting cat, to compare them
 
 Nine: a silver tabby sitting up, with a wide fluffy-cheeked head, rounded ears with pale tufts, big
 green eyes with slit pupils, an M on the forehead, a white muzzle, bib and socks, a teal collar with a
 gold tag shaped like a 9, and a tail curled round its front paws. A dark outline keeps it readable on
-the light and the dark theme. Walking, it's seen from the side like a plush toy: a bean of a body on
-four stubby legs, the big head resting on its front end, the tail up in a curl.
+the light and the dark theme. Walking, it turns toward you on a short round body: the head, turned three-quarters, flows into the
+chest, four short legs with white paws step in turn, the tail curls up behind (walking_turned;
+walking_waddle, facing you as it sits and swaying, is kept to compare).
 
 She or he (the cat-gender setting): she wears a little pink bow on her collar (config/cat/<size>/,
 the default), he a plain collar (config/cat/he/<size>/: only the frames with a collar; the mouths and
@@ -227,7 +230,11 @@ def collar(cr, cx=50.0, y=62.0, w=13.0):
     _ellipse(cr, cx, y + 6.5, 4.6, 4.6); _fill_stroke(cr, TAG, 1.4)
     cr.select_font_face("DejaVu Sans", 0, 1); cr.set_font_size(7.0)
     ext = cr.text_extents("9")
+    cr.save()
+    if cr.get_matrix().xx < 0:                        # drawn mirrored (walking left): the 9 still reads
+        cr.translate(cx, 0); cr.scale(-1, 1); cr.translate(-cx, 0)
     cr.move_to(cx - ext.x_advance / 2 - 0.2, y + 9.1); cr.set_source_rgb(*TAG_INK); cr.show_text("9")
+    cr.restore()
     if gender == "she":
         bow(cr, cx - w * 0.62, y + 1.4)
 
@@ -270,50 +277,125 @@ def sitting(cr, p):
         mouth(cr, p["mouth"])
 
 
-def walking(cr, step: int):
-    """Walking to the right, chibi style, in profile like a plush toy: a horizontal bean of a body
-    on four stubby legs, the big round head resting on its front end (turned 3/4 the way it goes,
-    no neck), the collar where they meet, the tail up from the back in a soft curl. The legs go in
-    diagonal pairs, their tops under the body (the far ones a shade darker); the cat bobs a little
-    as they pass, head and body together, its paws on the floor. step: 0..WALK_STEPS-1."""
+def _limb(cr, x0, y0, x1, y1, fur, w=7.6):
+    """A stubby round leg (or the tail's base) from (x0, y0) to (x1, y1): the outline, then the fur."""
+    cr.move_to(x0, y0); cr.line_to(x1, y1)
+    cr.set_source_rgb(*LINE); cr.set_line_width(w + 4.8); cr.stroke_preserve()
+    cr.set_source_rgb(*fur); cr.set_line_width(w); cr.stroke()
+
+
+def _tail(cr, pts, rings=()):
+    """A thick tail along the curve pts (a move then curves), outlined like the sitting one's."""
+    cr.move_to(*pts[0])
+    for c in pts[1:]:
+        cr.curve_to(*c)
+    cr.set_source_rgb(*LINE); cr.set_line_width(10.5); cr.stroke_preserve()
+    cr.set_source_rgb(*FUR); cr.set_line_width(5.4); cr.stroke()
+    cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.0)
+    for (x0, y0, x1, y1) in rings:
+        cr.move_to(x0, y0); cr.line_to(x1, y1); cr.stroke()
+
+
+def walking_waddle(cr, step: int):
+    """Walking to the right, facing you: the sitting cat's head, bib and collar on a little standing
+    body, leaning the way it goes and swaying from side to side as its front paws lift in turn (the
+    back paws peek out behind, a shade darker), the tail swishing up behind it. A paw is up in every
+    step: the left one high, then on its way down, the right one high, then on its way down.
+    step: 0..WALK_STEPS-1."""
     ph = step * 2 * math.pi / WALK_STEPS
+    up_l, up_r = (1.0, 0.35, 0.0, 0.0)[step], (0.0, 0.0, 1.0, 0.35)[step]   # how far each front paw is up
+    sway = 0.075 * (up_l - up_r) + 0.06                               # leaning onto the planted paw, and forward
+    bob = -1.2 * (up_l + up_r)                                        # a little up on one paw
+
+    def body_frame():
+        cr.translate(50, 96); cr.rotate(sway); cr.translate(-50, -96 + bob)
+
+    cr.save(); body_frame()
+    sw = 3.0 * (math.sin(ph) - 0.5 * math.cos(ph))                    # the tail swishes, a beat behind
+    _tail(cr, [(42, 82), (24, 88, 9, 80, 11, 66), (13, 56, 3 + sw, 50, 5 + sw, 40),
+               (6 + sw, 36, 8 + sw, 34, 10 + sw, 34)],
+          [(6.5, 73, 11.5, 72), (5 + sw * 0.7, 52.5, 10 + sw * 0.7, 54)])
+    cr.restore()
+    for x, up in ((33, 0.6 * up_r), (67, 0.6 * up_l)):                # back paws, behind (diagonal to the front)
+        _limb(cr, x + (3 if x < 50 else -3), 86 + bob, x, 93.5 - 2.0 * up, FUR_DARK, 7.0)
+        _ellipse(cr, x, 96.0 - 2.0 * up, 5.0, 3.3); _fill_stroke(cr, EAR_IN, 2.2)
+    for x, up in ((42, up_l), (58, up_r)):                            # front legs, their tops under the chest
+        _limb(cr, x, 82 + bob, x, 94.0 - 4.5 * up, FUR, 8.0)
+        _ellipse(cr, x, 96.5 - 4.5 * up, 6.0, 3.9); _fill_stroke(cr, WHITE, 2.4)
+    cr.save(); body_frame()
+    cr.move_to(35, 86)                                                # the chest: a soft pear, the belly
+    cr.curve_to(29, 75, 33, 62, 50, 60); cr.curve_to(67, 62, 71, 75, 65, 86)   # arched between the legs
+    cr.curve_to(60, 89.5, 55, 88, 50, 88); cr.curve_to(45, 88, 40, 89.5, 35, 86); cr.close_path()
+    _fill_stroke(cr, FUR)
+    cr.move_to(50, 61); cr.curve_to(40.5, 66, 41.5, 80, 50, 87); cr.curve_to(58.5, 80, 59.5, 66, 50, 61)
+    cr.set_source_rgb(*WHITE); cr.fill()
+    cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.2)
+    for y in (71, 78):                                                # flank stripes
+        cr.move_to(31, y); cr.line_to(36, y + 1); cr.stroke()
+        cr.move_to(69, y); cr.line_to(64, y + 1); cr.stroke()
+    turn = 0.35
+    collar(cr, 50 + 2.0 * turn)
+    head(cr, pose(turn=turn, look=0.7))
+    mouth(cr, "w", 50 + 7.0 * turn)
+    cr.restore()
+
+
+def walking_turned(cr, step: int):
+    """Walking to the right, seen from the front three quarters: a short round body barely longer
+    than the head is wide, the head turned 3/4 the way it goes and overlapping the front of the body
+    (head and chest one shape, no neck), a white bib under it; four short legs stepping in diagonal
+    pairs (the far two behind, a shade darker), the tail up in a soft S, the body bobbing a little.
+    step: 0..WALK_STEPS-1."""
+    ph = step * 2 * math.pi / WALK_STEPS
+    bob = -1.5 * abs(math.cos(ph))
+
+    def body():                                                       # short and round, an egg on its side
+        cr.move_to(30, 67)
+        cr.curve_to(38, 60, 60, 59, 68, 63); cr.curve_to(79, 68, 80, 86, 68, 90)
+        cr.curve_to(58, 94, 40, 94, 30, 90); cr.curve_to(20, 86, 20, 71, 30, 67); cr.close_path()
 
     def leg(x, pair, near):
-        """A stubby round leg from under the body down to a round paw, in step with its pair (1 or
-        -1): forward and back, lifted a little while it swings forward."""
         a, fwd = pair * math.sin(ph), pair * math.cos(ph)
-        px, py = x + 3.4 * a, 97.5 - 2.4 * max(0.0, fwd)
-        cr.move_to(x, 80); cr.line_to(px, py - 3)
-        cr.set_source_rgb(*LINE); cr.set_line_width(12.4); cr.stroke_preserve()
-        cr.set_source_rgb(*(FUR if near else FUR_DARK)); cr.set_line_width(7.6); cr.stroke()
+        px, py = x + 3.6 * a, (97.0 if near else 95.5) - 3.0 * max(0.0, fwd)
+        _limb(cr, x, 82 + bob, px, py - 2.5, FUR if near else FUR_DARK, 9.0)
+        if near:                                                      # its top melts into the body: fur over
+            cr.save(); cr.translate(0, bob); body(); cr.clip()        # the leg's outline, inside the body
+            cr.rectangle(x - 7.5, 70, 15, 30); cr.set_source_rgb(*FUR); cr.fill()
+            cr.restore()
         _ellipse(cr, px + 0.8, py, 6.0, 3.8); _fill_stroke(cr, WHITE if near else EAR_IN, 2.2)
 
-    leg(70, -1, False); leg(32, 1, False)             # far legs, a shade darker
-    leg(60, 1, True); leg(22, -1, True)               # near legs (diagonal pairs); the body hides their tops
-    cr.translate(0, -1.6 * abs(math.cos(ph)))         # the bob (highest as the legs pass): head and body together
-    # the tail: up from the back end, a soft curl at the top, swaying
-    sw = 2.2 * math.sin(ph)                           # (sways)
-    cr.move_to(20, 72); cr.curve_to(8, 68, 5, 52, 9 + sw, 40)
-    cr.curve_to(12 + sw, 32, 22 + sw, 34, 19 + sw, 42)
-    cr.set_source_rgb(*LINE); cr.set_line_width(10.0); cr.stroke_preserve()
-    cr.set_source_rgb(*FUR); cr.set_line_width(5.2); cr.stroke()
-    cr.move_to(7.5, 55); cr.line_to(12.5, 54); cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.0); cr.stroke()   # a ring
-    # the body: a horizontal bean, rounder at the back, its front under the head
-    cr.move_to(20, 66)
-    cr.curve_to(30, 58, 62, 57, 74, 63); cr.curve_to(84, 68, 84, 83, 74, 86)
-    cr.curve_to(58, 90, 32, 90, 20, 86); cr.curve_to(10, 82, 10, 70, 20, 66); cr.close_path()
-    _fill_stroke(cr, FUR)
-    cr.move_to(54, 87.5); cr.curve_to(62, 81, 72, 80, 79.5, 77)  # its white belly and chest, at the front
-    cr.curve_to(78, 83, 72, 87, 64, 88); cr.close_path(); cr.set_source_rgb(*WHITE); cr.fill()
+    leg(39, 1, False); leg(70, -1, False)                             # far legs, behind
+    cr.save(); cr.translate(0, bob)
+    sw = 2.4 * math.sin(ph)
+    _tail(cr, [(28, 72), (14, 72, 8, 62, 13, 50), (18, 40, 6 + sw, 36, 8 + sw, 27),
+               (9 + sw, 21, 15 + sw, 20, 17 + sw, 24)],
+          [(8.5, 63, 13.5, 62), (10 + sw * 0.6, 37.5, 15 + sw * 0.6, 39)])
+    body(); _fill_stroke(cr, FUR)
     cr.set_source_rgb(*FUR_DARK); cr.set_line_width(2.4)
-    for x in (24, 33, 42):                            # tabby stripes across its back
-        cr.move_to(x - 1.5, 62.5 if x > 24 else 66); cr.curve_to(x + 1, 66, x + 1.5, 69, x + 0.5, 73); cr.stroke()
-    # the head on the body's front end, overlapping it; the collar where they meet
-    cr.save(); cr.translate(65, 42); cr.scale(0.8, 0.8); cr.translate(-50, -38)
-    collar(cr, 53, 63, 14)
-    head(cr, pose(turn=1.0, blush=True))
-    mouth(cr, "w", 57, 50.5)
+    for x in (31, 40):                                                # stripes over its back
+        cr.move_to(x - 1, 62 if x > 31 else 65.5); cr.curve_to(x + 1.5, 66, x + 1.5, 70, x + 0.5, 74); cr.stroke()
     cr.restore()
+    leg(31, -1, True); leg(62, 1, True)                               # near legs
+    cr.save(); cr.translate(0, bob)
+    cr.move_to(63, 62); cr.curve_to(56, 68, 58, 80, 65, 86); cr.curve_to(71, 80, 72, 68, 67, 62)   # the bib
+    cr.set_source_rgb(*WHITE); cr.fill()
+    k = 0.95                                                          # the head, a little smaller than sitting
+    cr.translate(WALK_HEAD_X["turned"], 40); cr.scale(k, k); cr.translate(-50, -38)
+    collar(cr, 54, 63, 14)
+    head(cr, pose(turn=1.0))
+    mouth(cr, "w", 57)
+    cr.restore()
+
+
+# the walk styles: walk_style is the one drawn into config/cat; the other is kept to compare them
+# (--walk-sheets DIR)
+WALKS = {"waddle": walking_waddle, "turned": walking_turned}
+WALK_HEAD_X = {"waddle": 50.0, "turned": 62.0}  # where each one's head is centred, across (the tests look
+walk_style = "turned"                           # down it for a gap between head and body)
+
+
+def walking(cr, step: int):
+    WALKS[walk_style](cr, step)
 
 
 def draw(cr, size, name):
@@ -392,6 +474,12 @@ def png(surface) -> bytes:
     for p in count:
         if p not in index:
             index[p] = min(range(len(pal)), key=lambda i: sum((a - b) ** 2 for a, b in zip(p, pal[i])))
+    # then the palette in order, see-through first (a short tRNS), then by brightness: neighbouring
+    # pixels get neighbouring numbers and the file comes out smaller; the pixels stay the same
+    order = sorted(range(len(pal)), key=lambda i: (pal[i][3], pal[i][0] + 2 * pal[i][1] + pal[i][2]))
+    moved = {old: new for new, old in enumerate(order)}
+    pal = [pal[i] for i in order]
+    index = {p: moved[i] for p, i in index.items()}
     raw = b"".join(b"\0" + bytes(index[p] for p in r) for r in rows)
 
     def straight(c, a):
@@ -446,6 +534,34 @@ def sheet(cairo, path: str, size: int = 192) -> None:
     out.write_to_png(path)
 
 
+def walk_sheet(cairo, path: str, style: str, size: int) -> None:
+    """A walk style side by side with the sitting cat (with its mouth on): idle, walk-right-1 … 4 and
+    walk-left-1 … 4, for her and for him, on the dark theme's sidebar and on the light one's. Drawn
+    here, not read from config/cat, so any style can be shown."""
+    global walk_style
+    shipped, walk_style = walk_style, style
+    pad = 8
+    shown = ["idle"] + [f"walk-{w}-{i}" for w in ("right", "left") for i in range(1, WALK_STEPS + 1)]
+    rows = [(who, bg) for who in GENDERS for bg in ((0x12, 0x10, 0x18), (0xd4, 0xd4, 0xd9))]
+    w, h = len(shown) * (size + pad) + pad, len(rows) * (size + pad) + pad
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(out)
+    try:
+        for r, (who, bg) in enumerate(rows):
+            y = pad // 2 + r * (size + pad)
+            cr.set_source_rgb(*(c / 255 for c in bg)); cr.rectangle(0, y - pad // 2, w, size + pad); cr.fill()
+            for i, name in enumerate(shown):
+                x = pad + i * (size + pad)
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.3); cr.set_line_width(1)    # the frame's square
+                cr.rectangle(x + 0.5, y + 0.5, size - 1, size - 1); cr.stroke()
+                cr.set_source_surface(render(cairo, name, size, who), x, y); cr.paint()
+                if name == "idle":
+                    cr.set_source_surface(render(cairo, "mouth-w", size, who), x, y); cr.paint()
+    finally:
+        walk_style = shipped
+    out.write_to_png(path)
+
+
 def main() -> int:
     try:
         import cairo
@@ -453,6 +569,14 @@ def main() -> int:
         print("make-cat.py needs pycairo (python3-cairo, or pip install pycairo)", file=sys.stderr)
         return 1
     args = sys.argv[1:]
+    if args[:1] == ["--walk-sheets"] and len(args) > 1:   # compare the walk styles; config/cat untouched
+        os.makedirs(args[1], exist_ok=True)
+        for style in WALKS:
+            for size in SIZES:
+                path = os.path.join(args[1], f"walk-{style}-{size}.png")
+                walk_sheet(cairo, path, style, size)
+                print(path)
+        return 0
     for who in GENDERS:
         want = [n for n in names() if who == "she" or collared(n)]
         for size in SIZES:

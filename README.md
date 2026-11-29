@@ -7,16 +7,17 @@ once. Every session is a tab in a left sidebar with a live status icon; a quiet 
 tell you when a tab finishes or needs you; tabs drag to reorder; and one script restarts kitty and
 brings every tab back. Nine lives, one cat.
 
-![Four tabs in the NineLives sidebar: two start working with spinning blue icons, one finishes with a gold sparkle that lands on a green check while the cat at the bottom sings a note, another turns into a blinking amber block while the cat says =O.O= ! and ⚠1 appears in the search row, then Ctrl+Alt+U jumps to the waiting tab and a First Responder badge sparkles](docs/images/gifs/getting-started.gif)
+![Four tabs in the NineLives sidebar with Nine, a drawn silver tabby, sitting on the floor under them: three start working with spinning blue icons; one finishes with a gold sparkle while Nine hops and waves; another turns into a blinking amber block with ⚠1 in the search row, and Nine hops up the sidebar's right edge to it, points at it with its paw and says in its speech bubble that tab 4 has a question; then Ctrl+Alt+U jumps to the waiting tab, the bubble closes and Nine hops back down to the floor, and a First Responder badge sparkles](docs/images/gifs/getting-started.gif)
 
-**[Watch the 54-second tour with sound on YouTube](https://youtube.com/shorts/ENN6fb_MzuQ)**: the
+**[Meet Nine: the 53-second tour with sound on YouTube](https://youtube.com/shorts/vJqq5vf74ik)**: the
 sounds and the music are NineLives' own. New here? The [Getting started](docs/wiki/Getting-Started.md)
 walkthrough goes from install to your first "needs you" in pictures.
 
-![The sidebar in the dark and light themes: working tabs spin, a finished one has ✓, the one waiting for you has an amber block, an error has ✗, and the cat at the bottom says a tab needs you](docs/images/sidebar.png)
+![The sidebar in the dark and light themes: working tabs spin, a finished one has ✓, the one waiting for you has an amber block, an error has ✗, and Nine, a drawn silver tabby, sits on the floor under the tabs](docs/images/sidebar.png)
 
 Spinning ◐ = working · ✓ = finished · amber block ⚠ = **needs you** · ✗ = error · • = new output ·
-`1m` = how long · `=O.O= !` = the cat saying a tab needs you · `★0` = your next quest.
+`1m` = how long · Nine, the cat under the tabs, goes to the tab that needs you and points at it ·
+`★0` = your next quest.
 
 ## Requirements
 - **Linux** with **kitty 0.50 or newer**, the [official build](https://sw.kovidgoyal.net/kitty/binary/)
@@ -56,7 +57,7 @@ bash scripts/kitty-relaunch.sh --when-idle   # wait until no tab is busy, then r
 Run it from a tab of the kitty you want to restart. Each tab comes back in its folder, splits and
 names included; Claude Code resumes its session, and shells come back with kitty's shell integration.
 
-![Two split tabs, frontend + tests and api with Claude, before a restart; the kitty window closes, and a moment later the same tabs come back with the same names, panes and split sizes](docs/images/gifs/restart.gif)
+![Two split tabs, frontend + tests and api with Claude, before a restart, Nine sitting on the sidebar's floor; the kitty window closes, and a moment later the same tabs come back with the same names, panes and split sizes, and Nine with them](docs/images/gifs/restart.gif)
  Use it after updating (`git pull`, then
 `bash scripts/install.sh`). More in [Installing](docs/wiki/Installing.md#restart-kitty-and-keep-every-tab).
 
@@ -83,13 +84,13 @@ backup `install.sh` made of your own config. Then restart kitty and, if you like
 **Find a tab** with **Ctrl+Shift+Space**: type part of a name, folder or number, **Tab** to show only
 Waiting, Working or Done tabs, **Enter** to go there.
 
-![The search box opens over the current tab; typing api narrows the list to two tabs, Tab steps through the All, Waiting, Working and Done filters with their counts, typing migr leaves one tab and Enter jumps to it](docs/images/gifs/search.gif)
+![The search box opens over the current tab, Nine sitting on the sidebar's floor beside it; typing api narrows the list to two tabs, Tab steps through the All, Waiting, Working and Done filters with their counts, typing migr leaves one tab and Enter jumps to it](docs/images/gifs/search.gif)
 
 **Buttons** at the top of the sidebar, next to the search field: **+** opens a tab, **⚙** opens the
 settings, **⚠1** (while a tab waits for you) goes to it, **×** closes the tab you're on, and a click on
 a tab goes there.
 
-![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here](docs/images/gifs/buttons.gif)
+![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here; Nine sits on the floor below](docs/images/gifs/buttons.gif)
 
 **Ctrl+Shift+F2** (or **⚙** at the top of the sidebar, or `ninelives settings`) opens the settings
 as a list: ↑/↓ choose, Enter or ←/→ change, and the change applies at once; its last row opens

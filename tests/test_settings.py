@@ -393,7 +393,7 @@ class Drawing(SettingsCase):
         self.assertIn(f"{self.s.MUTED}off", out)
 
     def test_narrow_keeps_words_whole(self):
-        out = plain(self.s.render(self.conf, self.state, self.s.ROWS.index("edit"), 24, 18,
+        out = plain(self.s.render(self.conf, self.state, self.s.ROWS.index("edit"), 24, 24,
                                   "kitty 0.51.0 · ~/.config/kitty"))
         self.assertIn("Edit kitty.conf…", out)                 # the short label, not a cut one
         self.assertIn("100%", out)                              # the volume without its bar
@@ -412,6 +412,50 @@ class Drawing(SettingsCase):
     def test_wide_window_keeps_values_near_their_labels(self):
         line = next(l for l in plain(self.s.render(self.conf, self.state, 1, 200, 24)).split("\r\n") if "Sounds" in l)
         self.assertLessEqual(self.s.cells(line), self.s.ROW_MAX)
+
+
+    def test_a_short_window_scrolls_to_the_chosen_row(self):
+        s = self.s
+        for lines in (20, 16, 12, 10, 8):
+            for sel in range(len(s.ROWS)):
+                if not s.selectable(sel):
+                    continue
+                out = plain(s.render(self.conf, self.state, sel, 60, lines)).split("\r\n")
+                self.assertEqual(len(out), lines, (lines, sel))
+                key = s.ROWS[sel]
+                chosen = next(i for i, l in enumerate(out) if "❯" in l)
+                self.assertIn(s.LABELS[key][:8], out[chosen], (lines, sel))
+                self.assertIn("Esc close", out[-1])
+                # a click on the line the chosen row is drawn on picks that row
+                self.assertEqual(s.row_at(chosen + 1, sel, lines), sel, (lines, sel))
+        short = plain(s.render(self.conf, self.state, 0, 60, 12))
+        self.assertIn("more", short)
+        self.assertNotIn("Edit kitty.conf", short)
+        bottom = plain(s.render(self.conf, self.state, s.ROWS.index("edit"), 60, 12))
+        self.assertIn("Edit kitty.conf", bottom)
+        self.assertIn("↑", bottom)
+        self.assertNotIn("more", plain(s.render(self.conf, self.state, 0, 60, 24)))   # all fit
+
+    def test_a_click_in_a_scrolled_list(self):
+        s = self.s
+        edit = s.ROWS.index("edit")
+        first = s.first_row(edit, 10)
+        self.assertGreater(first, 0)
+        tips = s.ROWS.index("tips")
+        y = s.TOP + tips - first
+        self.assertEqual(s.handle(("mouse", 0, 9, y, True), edit, 10), (tips, ("change", 1, True)))
+        self.assertEqual(s.row_at(s.TOP - 1, edit, 10), -1)       # the "more" line
+        self.assertEqual(s.row_at(9, 0, 10), -1)                    # "↓ 9 more" under the rows
+        self.assertEqual(s.row_at(10, 0, 10), -1)                   # the keys line
+        # two clicks in one read: both land on the rows that were drawn
+        sel, _ = s.handle(("mouse", 0, 9, 8, True), 0, 10, 0)
+        self.assertEqual(sel, 4)
+        self.assertEqual(s.handle(("mouse", 0, 9, s.TOP, True), sel, 10, 0)[0], 0)
+
+    def test_a_notice_keeps_the_count_above(self):
+        s = self.s
+        out = plain(s.render(self.conf, self.state, s.ROWS.index("edit"), 60, 10, "", "restart kitty"))
+        self.assertIn("restart kitty · ↑", out.split("\r\n")[s.TOP - 2])
 
 
 class EditAndToggle(SettingsCase):
