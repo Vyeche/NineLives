@@ -3,6 +3,11 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-11-29
+- **Nine hides less of the tab it points at:** by a tab that needs you it is now a size smaller (large becomes medium, medium becomes small; it shrinks on its first hop up and grows back as it lands on the floor) and sits flush against the sidebar's right edge, its paw at the tab's middle. It covers about a quarter less of the tab's name and folder; before, it sat over the right end of both lines, paw and all.
+- **Fix: the bubble opened over the next tab.** Once Nine sits by a tab it points at, its bubble never covers that tab and covers as few other tabs as it can: above or below the cat, or slid a little further off, past the next tab, with a longer tail reaching across, so it sits over empty rows or **+ New tab** instead of your tabs.
+- **Fix: Nine blinked out when the Cat size changed.** Changing **Cat size** (or `kitty-cat size`, or **Cat is**) made the cat disappear for about an eighth of a second before it came back at its new size; now it changes size in place.
+
 ## 2026-11-28
 - **A new video, new pictures:** [Meet Nine](https://youtube.com/shorts/vJqq5vf74ik), a 53-second tour with sound, and every picture in the README and this wiki re-recorded with the current sidebar and Nine.
 - **Fix: the bubble stayed after you went to the tab.** When Nine says a tab needs you and you go there (Ctrl+Alt+U, a click, Alt+N), its bubble about that tab now closes.

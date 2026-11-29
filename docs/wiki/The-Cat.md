@@ -18,22 +18,28 @@ plain collar (only the drawing changes: the cat talks as "I", and these pages sa
   curled up behind it;
 - walks up to a tab that starts waiting for you (or just finished) and points at it with its paw:
   along the floor to the sidebar's right edge, then up in a few quick, even hops (and back down the
-  same way);
+  same way). By the tab it is a size smaller (large becomes medium, medium becomes small; it shrinks
+  on its first hop and grows back as it lands) and sits flush against the sidebar's right edge, its
+  paw at the middle of the tab, so it hides as little of the tab's name and folder as it can;
 - hops and waves when a tab finishes, looks startled when one starts waiting;
 - naps from 23:00 to 06:00 when nothing needs you, and after 3 quiet minutes;
 - can be dragged: put it anywhere in the sidebar; it sits there a while, then walks home.
 
-![Nine on the sidebar: tab 4 waits for you with an amber ⚠ block and ⚠1 shows in the search row; Nine has hopped up the sidebar's right edge to tab 4 and points at it with its paw, and its speech bubble above says Tab 4 “Migrate database schema” has a question for you. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
+![Nine on the sidebar: tab 4 waits for you with an amber ⚠ block and ⚠1 shows in the search row; Nine has hopped up the sidebar's right edge to tab 4 and points at it with its paw from the right edge, and its speech bubble below it says Tab 4 “Migrate database schema” has a question for you. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
 
 It is as big as the floating cat (128 px, as near as whole rows of text get: 6 rows at 20 px), or
 medium or small if you like (`kitty-cat size`, or **Cat size** in the settings list). It stays inside
 the sidebar. A busy sidebar makes it smaller first; when the tabs fill the sidebar it sits small at
 the end of **+ New tab**, and with no room even for that (or on a kitty that can't show pictures in
-its sidebar) the cat face below is back. While the experimental floating cat (`cat-float.py`) is out
+its sidebar) the cat face below is back. A new size takes effect at once, without the cat
+disappearing for a moment. While the experimental floating cat (`cat-float.py`) is out
 on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.
 
 **Click it** and its speech bubble floats above it (and moves with it, clear of the sidebar's
-edges, as big as its words need): what needs you first, then
+edges, as big as its words need). Once Nine sits by a tab it points at, the bubble never covers
+that tab, and covers as few other tabs as it can: above or below the cat, or slid a little further off past the
+next tab with its tail reaching across, over empty rows or **+ New tab** rather than your tabs.
+In it: what needs you first, then
 today's quest, a tip, a joke and a word of the day. **Go there ↵** goes to the tab it's about,
 **Next tip ›** (named after what comes next) moves on, **×** in the top right corner closes it, and a
 click anywhere else in the sidebar does too. The words come out letter by letter while its mouth

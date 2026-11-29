@@ -6,10 +6,12 @@ its own, tests) can import them as they are:
     moves and poses   MOVES, FIDGETS, pick_frame(), lip()   what it does, which picture shows
     walking           route(), step()                        where it goes, a step at a time
     climbing          hop_at()                               up (or down) the sidebar in even hops
+    by a tab          point_spot(), RIGHT_EDGE, PAW_AT       where it sits to point at one
     the eyes          look_way(), gaze_*()                   now and then they follow the mouse a while
     talking           Reveal                                 the words coming out, the mouth in step
     the bubble        Bubble (render())                      a speech bubble as an RGBA picture; the
                                                              text is drawn by a function you hand it
+                      place_bubble(), bubble_spot()          where it goes (by a tab: off that tab)
     memory            Memory                                 what it said lately, so it doesn't repeat
     how big           CAT_SIZES, cat_size(), cat_px()        the cat-size switch (small, medium, large)
     she or he         cat_gender(), frame_path()             the cat-gender switch: her bow, or a plain collar
@@ -128,6 +130,26 @@ def route(pos, target, floor_y) -> list:
         pts.append((tx, y))
     pts.append((tx, ty))
     return pts
+
+
+# ---- pointing at a tab ---------------------------------------------------------------------------------
+RIGHT_EDGE = 163 / 192   # the sitting and hopping frames are empty right of this (of their width): by a
+                         # tab it sits with that empty strip past the sidebar's edge (kitty clips it off)
+PAW_AT = 0.61            # how far down its frame the pointing paw is (point-left), of its height
+
+
+def point_spot(tab_y0: float, tab_y1: float, px: float, row_h: float, width: float, floor: float) -> tuple:
+    """(x, y) where a cat px tall sits to point at a tab drawn from tab_y0 to tab_y1 (px): flush
+    against the sidebar's right edge (its empty strip past it), so it covers as little of the tab's
+    words as it can, the frame's top on a whole row (kitty draws a picture with a part-row offset
+    shorter by that much) and its paw as near the tab's middle as that allows (on a two-line tab, at
+    the medium size, just between its name and its folder); never above the top or below `floor`
+    (by a tab in the top rows its paw can end up a little below the tab's middle)."""
+    x = max(0.0, width - px * RIGHT_EDGE)
+    mid = (tab_y0 + tab_y1) / 2
+    rows = round((mid - px * PAW_AT) / max(1.0, row_h))
+    y = min(max(0.0, rows * row_h), max(0.0, floor))
+    return x, float(y)
 
 
 def step(pos, target, dt, speed) -> tuple:
@@ -488,12 +510,13 @@ class Bubble:
         return {"w": width, "h": h, "px": bytes(c.px), "text": (tw, th, bytes(t.px)), "tx": pad, "ty": text_y,
                 "lines": widths, "lh": lh, "regions": regions, "chars": " ".join(lines)}
 
-    def tail(self, colours, down: bool = True) -> tuple:
+    def tail(self, colours, down: bool = True, length: int = 0) -> tuple:
         """(w, h, RGBA bytes): the pointer under the bubble (down) or over it (up), its open side
-        covering the bubble's border so they join."""
+        covering the bubble's border so they join; `length` px tall in all (more than its own) to
+        reach across a gap between the bubble and the cat."""
         s = self.s
-        w, h = round(16 * s), round(10 * s)
         bw = max(1, round(1.5 * s))
+        w, h = round(16 * s), max(round(10 * s), int(length) - bw)
         c = Canvas(w, h + bw)
         for y in range(h + bw):
             yy = y - bw if down else h - 1 - y + bw
@@ -511,20 +534,88 @@ class Bubble:
         return w, h + bw, bytes(c.px)
 
 
-def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h, margin: float = 0.0) -> tuple:
+def _bubble_sides(cat_y, cat_px, bh, tail_h) -> tuple:
+    """(y above the cat, its tail down at its head; y below it, its tail up at its feet)."""
+    head = cat_y + cat_px * 0.06                   # (its ears: the frames' top 6 % is empty)
+    return head - tail_h - bh + 2, cat_y + cat_px * 0.98 + tail_h - 2
+
+
+def bubble_cover(y0: float, y1: float, bands) -> tuple:
+    """What a bubble from y0 to y1 (px) covers of the sidebar's rows: bands are (top, bottom, kind),
+    kind "target" (the tab the cat points at), "tab" (another tab, or the search row) or "low" (the
+    bottom rows: New tab, the hint). (px of the target, tabs touched, px of tabs, px of low rows)."""
+    target = tabs = tab_px = low = 0.0
+    for b0, b1, kind in bands:
+        over = min(y1, b1) - max(y0, b0)
+        if over <= 1:                                  # (a pixel of anti-aliased edge is no cover)
+            continue
+        if kind == "target":
+            target += over
+        elif kind == "tab":
+            tabs, tab_px = tabs + 1, tab_px + over
+        else:
+            low += over
+    return target, tabs, tab_px, low
+
+
+def bubble_spot(rest_y, rest_px, bh, area_h, tail_h, margin: float = 0.0, bands=(), slide: float = 0.0) -> tuple:
+    """(y, above) for a bubble bh tall by a cat that sits at rest_y, rest_px tall, pointing at a tab
+    (bands: bubble_cover's): above it (its tail down at its head) or below it (its tail up at its
+    feet), touching it, or slid up to `slide` px further off when that clears a tab. Never over the
+    tab it points at (only a bubble pushed over the cat by the sidebar's edge could be), over as
+    few other tabs as it can (empty rows and the bottom rows are free or cheap), then touching the
+    cat rather than slid off, then above rather than below."""
+    m = margin
+    tries = []
+    for down, y in zip((True, False), _bubble_sides(rest_y, rest_px, bh, tail_h)):
+        tries.append((down, y, 0.0))
+        for b0, b1, kind in bands:                     # slid just past a tab it would cover
+            if kind == "low" or min(y + bh, b1) - max(y, b0) <= 1:
+                continue
+            to = b0 - bh - 1 if down else b1 + 1
+            gap = abs(to - y)
+            if gap <= slide and (to < y if down else to > y):
+                tries.append((down, to, gap))
+    best = None
+    for down, y, gap in tries:
+        pushed = y < m or y + bh > area_h - m
+        y = min(max(m, y), area_h - m - bh)
+        target, tabs, tab_px, low = bubble_cover(y, y + bh, bands)
+        key = (target > 0, pushed, tabs, gap > 0, not down, tab_px, low, gap)
+        if best is None or key < best[0]:
+            best = (key, y, down)
+    assert best is not None                            # (both sides are always tried)
+    return best[1], best[2]
+
+
+def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h, margin: float = 0.0,
+                 bands=(), rest=None, slide: float = 0.0) -> tuple:
     """Where a bubble bw × bh goes for a cat at (cat_x, cat_y), cat_px tall, in an area_w × area_h
     box it must stay inside, margin px clear of its edges: above the cat, its tail pointing down at
-    its head; below it when there's no room above. (x, y, tail x, tail y, tail points down)."""
+    its head; below it when there's no room above. (x, y, tail x, tail y, tail points down).
+    Pointing at a tab (bands, see bubble_cover; rest: (y, px), where and how big the cat will sit):
+    bubble_spot's place, judged where the cat will sit, kept as far from the cat while it gets
+    there (so it doesn't jump when it arrives); the other side while that doesn't fit yet."""
     m = margin
     mid = cat_x + cat_px * 0.5
     x = min(max(m, mid - bw / 2), max(m, area_w - m - bw))
-    head = cat_y + cat_px * 0.06                   # (its ears: the frames' top 6 % is empty)
-    y = head - tail_h - bh + 2
-    down = True
-    if y < m:
-        y, down = cat_y + cat_px * 0.98 + tail_h - 2, False
-        if y + bh > area_h - m:                        # no room either way: over the cat's top
-            y, down = max(m, min(area_h - m - bh, head - bh)), True
+    above, below = _bubble_sides(cat_y, cat_px, bh, tail_h)
+
+    def fits(y):
+        return m <= y and y + bh <= area_h - m
+    if bands:
+        ry, rpx = rest if rest is not None else (cat_y, cat_px)
+        at, down = bubble_spot(ry, rpx, bh, area_h, tail_h, m, bands, slide)
+        y = cat_y + (at - ry) if down else cat_y + cat_px + (at - ry - rpx)   # (off its head, or its feet)
+        if not fits(y) and fits(below if down else above):
+            y, down = (below if down else above), not down
+        y = min(max(m, y), area_h - m - bh)
+    else:
+        y, down = above, True
+        if y < m:
+            y, down = below, False
+            if y + bh > area_h - m:                    # no room either way: over the cat's top
+                y, down = max(m, min(area_h - m - bh, cat_y + cat_px * 0.06 - bh)), True
     tx = min(max(x + 12, mid - 8), x + bw - 28)
     ty = y + bh - 2 if down else y - tail_h + 2
     return x, y, tx, ty, down
