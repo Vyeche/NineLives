@@ -548,8 +548,8 @@ echo "Upgrade in place"
 # working with the new ones; then the restart moves it onto the new tab_bar.py
 prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null)"
 if [ "$QUICK" = 1 ]; then skip "--quick"
-elif [ -z "$prev" ] || ! command -v kitty >/dev/null || ! command -v Xvfb >/dev/null; then
-  skip "needs a release tag before HEAD, kitty and Xvfb"
+elif [ -z "$prev" ] || ! command -v kitty >/dev/null || ! command -v Xvfb >/dev/null || ! command -v ffmpeg >/dev/null; then
+  skip "needs a release tag before HEAD, kitty, Xvfb and ffmpeg"
 else
   [ -n "${NL_STARTED:-}" ] && bash scripts/test-kitty.sh stop
   mkdir -p "$TMP/prev"; git archive "$prev" | tar -x -C "$TMP/prev"
@@ -576,11 +576,12 @@ else
       catctl day >/dev/null; catctl freeze >/dev/null
       catctl walk 120 >/dev/null; sleep 2; visits+="$(catctl visit)"; sleep 5; catctl home >/dev/null; sleep 4
       state="$(catctl state)"
-      errs="$(grep -ci 'traceback' "$NL_TEST_DIR/kitty.log")"
+      errs="$(grep -ci 'traceback\|invalid tab title' "$NL_TEST_DIR/kitty.log")"
       if [ "$errs" = 0 ] && [ "$reloaded" = yes ] && [ "$(grep -o visiting <<< "$visits" | wc -l)" = 3 ] \
           && grep -q "^mode=floor" <<< "$state" && ! grep -q "failed=True" <<< "$state"; then
         ok "$prev's running sidebar keeps working after install.sh puts this version's files under it (walks, visits, he, medium), and after a config reload"
-      else fail "$prev running over this install: $errs traceback(s) in $NL_TEST_DIR/kitty.log; reload: $reloaded; visits: $(grep -o visiting <<< "$visits" | wc -l) of 3; cat: $state"; fi
+      else fail "$prev running over this install: $errs error(s) in $NL_TEST_DIR/kitty.log; reload: $reloaded; visits: $(grep -o visiting <<< "$visits" | wc -l) of 3; cat: $state"; fi
+      rm -f "$NL_TEST_DIR/state/tab_bar.running"      # (only the new kitty may write the one that counts)
       if out="$(bash scripts/test-kitty.sh relaunch 2>&1)"; then
         for _ in $(seq 40); do [ -s "$NL_TEST_DIR/state/tab_bar.running" ] && \
           [ "$(cat "$NL_TEST_DIR/state/tab_bar.running")" = "$(sha256sum < "$conf/tab_bar.py" | cut -d' ' -f1)" ] && break
