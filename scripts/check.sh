@@ -548,13 +548,14 @@ print(len(plain), "ok" if plain and all(n == f for n, f in plain) else plain)')"
         bst="$(catctl state | tail -1)"
         read -r _ px _ cw _ cols <<< "$(grep '^cells: ' "$NL_TEST_DIR/state/sidebar.txt")"
         px=$(( ${px:-0} + ${cw:-10} * ${cols:-31} ))
+        rm -f "$NL_TEST_DIR/shots/no-black.png"
         bash scripts/test-kitty.sh shot no-black null >/dev/null 2>&1
         blk="$(ffmpeg -loglevel error -i "$NL_TEST_DIR/shots/no-black.png" -vf "crop=$px:ih:0:0" -f rawvideo -pix_fmt rgb24 - 2>/dev/null \
           | python3 -c 'import sys; d = sys.stdin.buffer.read()
-print(sum(1 for i in range(0, len(d) - 2, 3) if d[i] < 8 and d[i + 1] < 8 and d[i + 2] < 8))')"
-        if grep -q "bubble=picture" <<< "$bst" && ! grep -q " wid=$bwid " <<< "$bst" && [ "${blk:-1}" -lt 200 ]; then
+print(sum(1 for i in range(0, len(d) - 2, 3) if d[i] < 8 and d[i + 1] < 8 and d[i + 2] < 8) if len(d) > 3000 else "no picture")')"
+        if grep -q "bubble=picture" <<< "$bst" && ! grep -q " wid=$bwid " <<< "$bst" && [[ "$blk" =~ ^[0-9]+$ ]] && [ "$blk" -lt 200 ]; then
           ok "after the window Nine drew through closes, its bubble is drawn, not a black box ($blk black pixels)"
-        else fail "bubble after its window closed: $blk black pixels in the sidebar; cat: $bst"; fi
+        else fail "bubble after its window closed: ${blk:-no picture} (black pixels in the sidebar); cat: $bst"; fi
       else fail "no window for Nine's pictures: $(catctl state | tail -1)"; fi
     else touch "$poll.stop"; fail "relaunch: $(tail -3 <<< "$out")"; fi
   else fail "test kitty did not start"; fi
