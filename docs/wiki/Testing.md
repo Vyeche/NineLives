@@ -137,21 +137,28 @@ its own made-up tabs, drives it (states are written to the fake agents' terminal
 `xclick.py`, the restart through `test-kitty.sh relaunch`), records the display with ffmpeg's x11grab
 at 10 fps and turns that into a GIF with a palette made for it. Make them again after a UI change:
 ```bash
-bash scripts/record.sh list              # getting-started status status-light search buttons streak restart
+bash scripts/record.sh list              # getting-started status status-light search buttons streak restart sidebar
 bash scripts/record.sh streak search     # some of them
-bash scripts/record.sh all               # all of them (about 4 minutes: status waits a minute so times show)
+bash scripts/record.sh all               # all of them (about 7 minutes: status and sidebar wait a minute so times show)
 ```
 Sidebar recordings are doubled in size (nearest-neighbour, so text stays crisp); whole-window ones are
-1:1. The test window is 960 px wide: below about 950 px kitty makes the sidebar narrower (a third of
+1:1. Each window is tall enough to leave Nine its floor under the tabs, and the recording takes the
+sidebar from top to floor. Nine's dice are seeded (`NL_TEST_CAT_DICE`, 7 unless set) and its night nap
+is off, so a recording shows the same cat at any hour; where a GIF is about something else, Nine keeps
+quiet (`cat-talk` off) and still (`tests/cat_ctl.py freeze`: no blinks or little walks, though it
+still reacts to the tabs). In getting-started it is driven on cue: `cat_ctl.py visit` hops it up to the
+waiting tab and `say` opens its bubble there. The Getting started stills are screenshots taken at those
+moments (`snap`), not frames cut from the recording, whose clock drifts. `sidebar` makes
+`docs/images/sidebar.png` from test-kitty.sh's own scene, dark and light side by side. The test window is 960 px wide: below about 950 px kitty makes the sidebar narrower (a third of
 the window at most) and the search row shortens its words, which isn't the look the GIFs show. Look at
-the result before committing, and keep each GIF small (they are
-50–200 KB). Like the test kitty, it uses the hidden display only, so run it when no one else
+the result before committing, and keep each GIF small (50–350 KB; the ones where Nine hops and
+climbs are the biggest). Like the test kitty, it uses the hidden display only, so run it when no one else
 (`check.sh` included) is using the test kitty.
 
 ## The YouTube Short
 `tools/short/` makes the vertical Short the same way: `capture.sh` records three takes from the hidden
-test kitty (real shortcuts pressed with `scripts/xkey.py`, states written to the fake agents, the
-restart through `test-kitty.sh relaunch`) with a meta file of captions and event times, and
+test kitty (real shortcuts pressed with `scripts/xkey.py`, states written to the fake agents, Nine
+driven with `tests/cat_ctl.py`, the pointer moved with XTest) with a meta file of captions and event times, and
 `compose_short.py` puts them together with the sounds the stubs logged, over a music bed
 (`music.py`) synthesized with the same timbres as the sounds. See
 [tools/short/README.md](https://github.com/Vyeche/NineLives/blob/main/tools/short/README.md).

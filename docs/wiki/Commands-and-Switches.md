@@ -32,7 +32,8 @@ plays the "finished" chime at the new level), **Esc** or **q** closes; a click o
 The line at the bottom says what the chosen setting does. Changes apply at once: each row writes the
 same file as the command below, so the sidebar, the commands and the list always agree. The last row
 opens `kitty.conf` in your editor, which is what Ctrl+Shift+F2 does in plain kitty (Ctrl+Shift+F5 then
-reloads it). Pressing Ctrl+Shift+F2 (or ⚙) again closes the list.
+reloads it). Pressing Ctrl+Shift+F2 (or ⚙) again closes the list. In a short window the list scrolls
+to keep the chosen row in view; "↑ 3 more" and "↓ 2 more" say how many rows are hidden.
 
 ## At a glance
 `ninelives` prints them all at once: sounds (on/muted, volume, which set), the cat, quests (badges,

@@ -3733,8 +3733,19 @@ def _tab_sig() -> tuple:
 
 def _bubble_tick(tm, bar, st, now: float) -> None:
     b = st.get("bubble")
-    if b is not None and now > b["close_at"]:
+    if b is None:
+        return
+    if now > b["close_at"]:
         _bubble_close(tm, st)
+        return
+    # a line about a tab ("Tab 4 needs you", Go there ↵) goes once you go to that tab yourself
+    # (Ctrl+Alt+U, a click, Alt+4); not when it opened while you were already there
+    action = _bubble_item(b).get("action")
+    if isinstance(action, tuple) and len(action) == 2 and action[0] == "focus":
+        at = getattr(tm, "active_tab", None)
+        here = at is not None and getattr(at, "id", None) == action[1]
+        if b.setdefault("was_here", {}).setdefault(action[1], here) is False and here:
+            _bubble_close(tm, st)
 
 
 def _typing_sample(now: float) -> None:

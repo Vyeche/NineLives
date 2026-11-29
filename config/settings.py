@@ -506,9 +506,25 @@ def _row(key: str, conf: str, state: str, chosen: bool, cols: int) -> str:
     return f"   {label}{' ' * gap}{styled}"
 
 
+def rows_room(lines: int) -> int:
+    """How many rows fit: the window less the title, the notice line, a spare line and the keys, and
+    one line for the description once the window is tall enough to spare it."""
+    return max(1, lines - (TOP - 1) - 2 - (1 if lines >= 14 else 0))
+
+
+def first_row(sel: int, lines: int) -> int:
+    """The first row drawn: 0 when every row fits, else a window of rows around the chosen one, so a
+    short window scrolls instead of cutting the last rows off."""
+    room = rows_room(lines)
+    if lines <= 0 or len(ROWS) <= room:
+        return 0
+    return max(0, min(sel - room // 2, len(ROWS) - room))
+
+
 def render(conf: str, state: str, sel: int, cols: int, lines: int, header: str = "", notice: str = "") -> str:
     """The whole screen: the title, a notice if any, the rows, the highlighted row's description and
-    the keys. The rows start on line TOP, so a click's line says which row it hit (row_at)."""
+    the keys. The rows start on line TOP, so a click's line says which row it hit (row_at). A window
+    too short for every row scrolls, with "more" marks above and below."""
     title = "NineLives settings"
     top = f" {B}{cut(title, max(1, cols - 2))}{R}"
     room = cols - 2 - cells(title) - 3
@@ -516,25 +532,36 @@ def render(conf: str, state: str, sel: int, cols: int, lines: int, header: str =
     shown = next((h for h in (header, header.split(" · ")[0]) if h and cells(h) <= room), "")
     if shown:
         top += f"   {MUTED}{shown}{R}"
-    out = ["\x1b[H\x1b[2J", top]
-    out.append(f" {AMBER}!{R} {cut(notice, max(4, cols - 4))}" if notice else "")
-    for i, key in enumerate(ROWS):
-        out.append(_row(key, conf, state, i == sel, min(cols, ROW_MAX)) if key else "")
+    first = first_row(sel, lines)
+    last = min(len(ROWS), first + (rows_room(lines) if first or len(ROWS) > rows_room(lines) else len(ROWS)))
     width = max(4, cols - 2)
+    out = ["\x1b[H\x1b[2J", top]
+    if notice:
+        out.append(f" {AMBER}!{R} {cut(notice, max(4, cols - 4))}")
+    else:
+        out.append(f"   {MUTED}{cut(f'↑ {sum(map(bool, ROWS[:first]))} more', width - 2)}{R}" if first else "")
+    for i in range(first, last):
+        key = ROWS[i]
+        out.append(_row(key, conf, state, i == sel, min(cols, ROW_MAX)) if key else "")
+    if last < len(ROWS):
+        out.append(f"   {MUTED}{cut(f'↓ {sum(map(bool, ROWS[last:]))} more', width - 2)}{R}")
     # the description gets two lines, one in a short window, none in a very short one
-    most = max(0, min(2, lines - len(out) - 2))
+    # (a scrolled list's "more" line already keeps the description off the rows)
+    scrolled = last < len(ROWS)
+    most = max(0, min(2, lines - len(out) - (1 if scrolled else 2)))
     desc = wrap(DESCRIPTIONS.get(ROWS[sel] if selectable(sel) else "", ""), width, most) if most else []
     keys_line = next((f for f in FOOTERS if cells(f) <= width), FOOTERS[-1])
-    out += [""] * max(1, lines - len(out) - 1 - len(desc))
+    out += [""] * max(0 if scrolled else 1, lines - len(out) - 1 - len(desc))
     out += [f" {MUTED}{line}{R}" for line in desc]
     out.append(f" {MUTED}{cut(keys_line, width)}{R}")
     return "\r\n".join(out[:max(1, lines)])     # never more lines than the window: it would scroll
 
 
-def row_at(y: int) -> int:
-    """The row on terminal line y (1-based), or -1."""
-    i = y - TOP
-    return i if selectable(i) else -1
+def row_at(y: int, sel: int = 0, lines: int = 0) -> int:
+    """The row on terminal line y (1-based), or -1. `sel` and `lines` give the scrolled window (the
+    same ones render drew with); without them, every row is taken to fit."""
+    i = y - TOP + (first_row(sel, lines) if lines else 0)
+    return i if selectable(i) and y >= TOP else -1
 
 
 # ---- keys -----------------------------------------------------------------------------------------
@@ -587,8 +614,9 @@ def keys(chunk: str):
         i += len(k)
 
 
-def handle(key, sel: int):
-    """(new selection, command) for a key: None, "quit", or ("change", step, wrap) for the row."""
+def handle(key, sel: int, lines: int = 0):
+    """(new selection, command) for a key: None, "quit", or ("change", step, wrap) for the row.
+    `lines` is the window's height, for a click in a scrolled list."""
     if isinstance(key, tuple):
         _, button, _x, y, pressed = key
         if button == 64:
@@ -596,7 +624,7 @@ def handle(key, sel: int):
         if button == 65:
             return move(sel, 1), None
         if button == 0 and pressed:
-            i = row_at(y)
+            i = row_at(y, sel, lines)
             if i >= 0:
                 return i, ("change", 1, True)
         return sel, None
@@ -661,7 +689,7 @@ def panel(conf: str, state: str) -> int:
             out.write(render(conf, state, sel, size.columns, size.lines, header, stale_notice(conf, state)))
             out.flush()
             for key in keys(read_keys(fd)):
-                sel, cmd = handle(key, sel)
+                sel, cmd = handle(key, sel, size.lines)
                 if cmd == "quit":
                     return 0
                 if cmd:

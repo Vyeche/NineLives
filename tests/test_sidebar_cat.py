@@ -507,6 +507,30 @@ class GoThere(CatCase):
             self.assertIsNone(st["bubble"])
 
 
+    def test_the_bubble_goes_once_you_go_to_its_tab(self):
+        tb = self.tb
+        here, there = FakeTab(), FakeTab()
+        tm = FakeTabManager([here, there], 1)
+        tm.tab_bar = sidebar(1)
+        self.boss.all_tab_managers = [tm]
+        st = tb._cat_state(tm.tab_bar)
+        st["mode"] = "text"
+
+        def bubble(tab):
+            st["bubble"] = {"items": [{"kind": "waiting", "key": "k", "action": ("focus", tab.id)}], "sel": 0,
+                            "image": False, "prompted": False, "close_at": float("inf")}
+        tm.active_tab = here
+        bubble(there)
+        tb._bubble_tick(tm, tm.tab_bar, st, 1.0)
+        self.assertIsNotNone(st["bubble"])                 # still away from tab "there"
+        tm.active_tab = there                               # Ctrl+Alt+U, a click, Alt+N
+        tb._bubble_tick(tm, tm.tab_bar, st, 2.0)
+        self.assertIsNone(st["bubble"])
+        bubble(there)                                       # opened while already there: it stays
+        tb._bubble_tick(tm, tm.tab_bar, st, 3.0)
+        self.assertIsNotNone(st["bubble"])
+
+
 class OverlaysFollowTheFrame(PicturesStay):
     """The mouth is drawn for the sitting head: it goes over those frames only, at the body's
     place and size, and comes off for any other (walking, hopping, nodding, asleep)."""

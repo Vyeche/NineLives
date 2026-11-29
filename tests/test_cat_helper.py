@@ -358,14 +358,15 @@ class WholeCat(unittest.TestCase):
                 self.assertLessEqual(max(cols), size - 2, f"{size}/{name}")
 
     def test_the_walking_head_sits_on_its_body(self):
-        # down the middle of the head (make-cat.py's walking(): the head at x 65, drawn at x + 7;
-        # walking left is the mirror image), from the ears down into its body (84 units down the
-        # drawing, above where its legs show): no see-through gap, no neck
+        # down the middle of the head (make-cat.py's WALK_HEAD_X for the walk it draws, drawn at
+        # x + 7; walking left is the mirror image), from the top of the head down into its body (84
+        # units down the drawing, above where its legs show): no see-through gap, no neck
         for size in self.h.SIZES:
             for way in ("right", "left"):
                 for i in range(1, self.mk.WALK_STEPS + 1):
                     a = self.frame(size, f"walk-{way}-{i}")
-                    u = 65 + 7 if way == "right" else self.mk.UNITS - (65 + 7)
+                    hx = self.mk.WALK_HEAD_X[self.mk.walk_style] + 7
+                    u = hx if way == "right" else self.mk.UNITS - hx
                     x = round(u * size / self.mk.UNITS)
                     col = [a[y][x] for y in range(size)]
                     used = [y for y, v in enumerate(col) if v]
