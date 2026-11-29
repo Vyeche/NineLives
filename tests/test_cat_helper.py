@@ -625,6 +625,14 @@ class Polish(HelperCase):
 class Behaviour(HelperCase):
     """What a review asked for: the day's picks rotate, dismissals are kept safely, the tab that
     just started waiting is offered, the clocks keep running."""
+    def test_a_line_hidden_before_the_sha256_keys_stays_hidden(self):
+        import hashlib
+        old = "tip:" + hashlib.new("sha1", b"t0", usedforsecurity=False).hexdigest()[:10]
+        self.assertTrue(self.h.is_hidden("tip", "t0", {old}))
+        self.assertTrue(self.h.is_hidden("tip", "t0", {self.h.key_of("tip", "t0")}))
+        self.assertFalse(self.h.is_hidden("tip", "t1", {old}))
+        self.assertNotEqual(self.h.daily("tip", ["t0", "t1"], 0, 0, {old}), 0)
+
     def test_every_remaining_daily_line_comes_round(self):
         pool = [f"t{i}" for i in range(7)]
         hidden = {self.h.key_of("tip", "t0"), self.h.key_of("tip", "t3")}    # five left

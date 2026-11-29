@@ -3631,10 +3631,12 @@ def _cat_walk_tick(timer_id=None) -> None:
     _cat_walk_tick.last = now
     moving = fast = False
     for tm, bar, st in list(_cat_bars()):
+        was = st.get("grow") is not None
         growing = _cat_growing(st, now)
-        if not (st["path"] or growing) or st.get("mode") != "floor":
+        grown = was and not growing                     # the size change just ended: draw that once
+        if not (st["path"] or growing or grown) or st.get("mode") != "floor":
             continue
-        moving = True
+        moving = moving or growing or bool(st["path"])  # (a finished change needs no more ticks)
         try:
             if growing or not st["path"]:
                 fast = fast or growing

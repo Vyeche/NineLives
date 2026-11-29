@@ -1238,6 +1238,36 @@ class SameSizeAllTheWay(PicturesStay):
         self.assertEqual(tb._cat_fit(105, 120, 192, 256, 20), (7, 216))     # 7 rows less 5 px = 135 px: 216 source rows
         self.assertEqual(tb._cat_fit(105, 120, 192, 192, 20), (6, 192))     # no room below: as kitty draws it
 
+    def test_the_tick_that_ends_a_size_change_draws_it(self):
+        """(CodeRabbit) back on the floor, the last tick of the grow draws the full size and a resting
+        pose, not the crouch it was drawn in a moment before."""
+        tb = self.tb
+        tm, b, st = self.ready()
+        g = st["geom"]
+        st["x"] = st["home_x"] = float(g["width"] - g["px"])           # home under the climb: no floor walk after it
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off") as off:
+            self.assertTrue(tb._cat_visit(tm, b, st, 3))
+            for leg in ("up", "down"):
+                if leg == "down":
+                    tb._cat_go_home(st)
+                for _ in range(3000):
+                    clock[0] += 1 / 60
+                    tb._cat_walk_tick()
+                    if leg == "down" and not st["path"] and tb._cat_growing(st, clock[0]):
+                        break
+                    if leg == "up" and not st["path"]:
+                        break
+            self.assertTrue(tb._cat_growing(st, clock[0]))
+            clock[0] += tb.GROW_SECONDS + 0.05                       # one late tick past the end
+            off.reset_mock()
+            tb._cat_walk_tick()
+            self.assertIsNone(st.get("grow"))
+            self.assertNotEqual(st["shown"][1], "hop-low")
+            self.assertAlmostEqual(st["shown"][7], tb._cat_px(st), delta=1.0)
+            self.assertIn(mock.call("walk"), off.call_args_list)     # and no more ticks after it
+
     def test_the_climb_runs_its_timer_faster_and_keeps_it(self):
         """The walking timer goes to CLIMB_FPS on the way to a tab, and the cat's own timer asking for
         "the walking timer on" (a walk paused while hidden) doesn't slow it back down mid-climb."""
