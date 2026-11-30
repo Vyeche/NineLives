@@ -56,6 +56,25 @@ pointer's position over it, and `redirect_mouse_handling` would take every click
 tab's tooltip comes on a right-click (kitty ignores right-clicks on tabs): `_tip_draw` writes it over
 the rows below the tab after each layout, from what the tab's row last showed (`_shown_marks`).
 
+**The cat's menu.** A right-click on the cat (`_region` says `("cat",)`, checked before the tab under
+a visiting cat) opens `_menu`; `_menu_draw` writes it into the sidebar's cells after each layout with
+the tooltip's `_box_draw` and colours, next to the cat (`_cat_anchor`: above it on the floor, else
+below it or wherever it fits), never on the cat's rows, since its pictures would cover the words. Its
+values are read once when it opens (no file reads while kitty draws) and written with `settings.py`'s
+own functions (`set_talk`, `set_cat_size`, `set_on`…), so it changes exactly what `kitty-cat` and the
+settings list change; then the cat looks at its files at once instead of a second later. A click on
+an option is done on the release (`_sidebar_click`), like the buttons. While it's open the field's key
+hook hands it the keys (`_menu_key`): ↑/↓/←/→/Enter/Esc are its own, a kitty shortcut still runs and
+closes it (F1 too: any key kitty maps), and any other key closes it and is dropped, its auto-repeats too while it's held (that one key never reaches the terminal; the
+next ones do, as usual), so the keys are never held: it also closes when another kitty window has the focus, on a click in a terminal
+and after 20 s (`_menu_tick`, from the sidebar's timer, which also writes `menu.txt` for check.sh).
+Meanwhile the cat stays put, mid-walk or mid-hop too (`_cat_walk_tick` waits, and goes on afterwards
+as if the menu's time never passed; the menu is placed by where the cat is now), and keeps its news
+(`st["seen"]` isn't moved on) until the menu closes. kitty hands the key hook a held key's
+auto-repeats like presses, so after the menu or the search field closes on a key (Enter, Esc, a
+dropped key), that key's repeats are dropped until a fresh press (`_held_repeat`): a held Enter
+can't go on into a prompt.
+
 ## 3. Patches to kitty
 These are installed once per kitty process. Each checks that what it relies on exists, and skips itself
 if not.
@@ -122,5 +141,11 @@ neither redraws the sidebar's text. kitty draws a picture placed by rows that st
 row that much shorter (its bottom stays on a row's edge), so the frames go in with see-through rows
 below them and each placement asks for the source rows that fill exactly what kitty draws: the cat is
 the same size at every pixel of a hop. Its bubble is a picture too, drawn with kitty's own text
-renderer, and the words are shown a little more at a time by cropping their picture. On a kitty
+renderer, and the words are shown a little more at a time by cropping their picture. While the cat
+is on its way up to a tab (or back down) the bubble is placed for where it will sit (`_bubble_rest`),
+once, without its tail: the hops move only the cat, and the bubble's tail is placed once it lands.
+nine.py's `bubble_spot` picks the side: touching the cat, off the tab it points at and the active
+tab's first row (its ×), then off the rest of the active tab, then over as few other tabs' name rows
+as it can (`bubble_cost`). If the active tab's first row can't be kept clear, `_bubble_render` makes
+the bubble narrower, left of that ×. On a kitty
 without these internals the cat face shows instead.

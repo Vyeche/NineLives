@@ -328,23 +328,83 @@ class Talking(unittest.TestCase):
     def setUp(self):
         self.n = load()
 
-    def test_the_words_come_at_a_steady_pace_with_pauses(self):
-        r = self.n.Reveal("Hi, you. Ok", 100.0, cps=50)
-        counts = [r.count(100.0 + t / 100) for t in range(0, 200)]
-        self.assertEqual(counts, sorted(counts))                          # never backwards
-        self.assertEqual(r.count(100.0), 0)
-        self.assertEqual(r.count(100.0 + 0.021), 1)                       # a letter every 1/50 s
-        self.assertTrue(r.done(100.0 + r.length))
-        # a comma and a full stop hold it a moment: longer than the letters alone
-        self.assertGreater(r.length, len("Hi, you. Ok") / 50 + 0.3)
+    def samples(self, r, step=0.001):
+        return [r.start + i * step for i in range(int((r.length + 0.5) / step))]
 
-    def test_the_mouth_follows_the_letters(self):
+    def test_word_by_word(self):
+        text = "Tab 3 “Fix the login bug” needs you. Go there?"
+        r = self.n.Reveal(text, 100.0, cps=50)
+        counts = [r.count(t) for t in self.samples(r)]
+        self.assertEqual(counts, sorted(counts))                          # never backwards
+        self.assertEqual(r.count(100.0), 0)                               # a breath first
+        ends = {i for i in range(1, len(text) + 1) if i == len(text) or text[i] == " "}
+        self.assertTrue(set(counts) - {0} <= ends, set(counts) - ends)   # always a whole word: no half-drawn one
+        self.assertEqual(len(set(counts) - {0}), len(text.split()))       # one step a word, not a letter
+        self.assertEqual(r.count(100.0 + r.length), len(text))
+        self.assertTrue(r.done(100.0 + r.length))
+        self.assertFalse(r.done(100.0 + r.length - 0.01))
+
+    def test_pauses_only_where_a_sentence_or_a_clause_ends(self):
+        R = self.n.Reveal
+        plain = R("Hi  you  Ok", 0.0).length
+        self.assertGreater(R("Hi, you. Ok", 0.0).length, plain + 0.25)   # a comma and a full stop: a breath
+        self.assertLess(R("Hi, you. Ok", 0.0).length, plain + 0.5)       # (short ones: no dead stops)
+        self.assertAlmostEqual(R("kitty.conf 1h05 e.g.x", 0.0).length,   # no space after: it runs on
+                               R("kittyxconf 1h05 egxxx", 0.0).length)
+        self.assertAlmostEqual(R("All done.", 0.0).length, R("All donex", 0.0).length)   # none at the end
+        self.assertAlmostEqual(R("“Done.” Go", 0.0).length, R("“Done!” Go", 0.0).length)  # through a quote
+        self.assertGreater(R("“Done.” Go", 0.0).length, R("“Donex” Go", 0.0).length)
+
+    def test_short_lines_a_little_quicker(self):
+        R = self.n.Reveal
+        short, long = R("abcdefg " * 3, 0.0), R("abcdefg " * 19, 0.0)
+        per_short, per_long = (short.length - R.LEAD) / 24, (long.length - R.LEAD) / 152
+        self.assertLess(per_short, per_long * 0.85)
+        self.assertGreater(per_short, per_long * 0.7)                    # a little: not a blur
+        self.assertGreaterEqual(R("I a I a", 0.0, cps=500).length, 4 * R.MIN_WORD)   # no word flashes by
+
+    def test_the_mouth_follows_the_syllables(self):
         lip = self.n.lip
         self.assertEqual([lip(c) for c in "ao xy ,."], ["open", "o", "w", "small", "small", "w", "w", "w"])
         r = self.n.Reveal("ab", 0.0, cps=10)
         self.assertEqual(r.mouth(0.0), "w")                                # not started: shut
         self.assertEqual(r.mouth(0.1), "open")                             # "a"
         self.assertEqual(r.mouth(5.0), "w")                                # said: shut
+        r = self.n.Reveal("Hi, you. Ok", 0.0, cps=50)
+        hi_said = r.spoken[0]
+        self.assertEqual(r.mouth(hi_said + 0.01), "w")                     # shut in the breath after "Hi,"
+        self.assertEqual(r.mouth(r.starts[1] + 0.01), "o")                 # "you"
+
+    def test_the_mouth_never_flickers(self):
+        """Every shape is held MOUTH_HOLD at least (each change is a placement kitty draws)."""
+        for text in ("Tab 3 “Fix the login bug” needs you. Go there?", "a I a I a I", "Ctrl+Shift+G shows it",
+                     "Good afternoon! Nothing needs you right now. Two tabs are working."):
+            r = self.n.Reveal(text, 0.0, cps=50)
+            shapes = [r.mouth(t) for t in self.samples(r)]
+            runs, n = [], 1
+            for a, b in zip(shapes, shapes[1:]):
+                if a == b:
+                    n += 1
+                else:
+                    runs.append(n)
+                    n = 1
+            self.assertTrue(all(x * 0.001 >= self.n.Reveal.MOUTH_HOLD - 0.002 for x in runs[1:]), (text, runs))
+            self.assertGreater(len(runs), len(text.split()) // 2)           # but it does move
+
+
+class BubbleColours(unittest.TestCase):
+    """Every word on the bubble reads at 4.5:1, whatever the theme's pairs are."""
+    def test_a_chip_whose_own_pair_and_the_themes_both_fall_short_gets_black_or_white(self):
+        nine = load()
+        grey = (128, 128, 128)
+        t = {"background": (32, 32, 32), "foreground": (224, 224, 224), "color7": (160, 160, 160),
+             "active_tab_background": grey, "active_tab_foreground": grey,
+             "selection_background": grey, "selection_foreground": grey}
+        c = nine.bubble_colours(t)
+        for name in ("do", "next"):
+            fill, ink = c[name]
+            self.assertGreaterEqual(nine.contrast(ink, fill), 4.5, name)
+        self.assertEqual(c["do"], (grey, (0, 0, 0)))          # neither 224 (3.0:1) nor 32 (4.1:1) on grey
 
 
 class BubblePicture(unittest.TestCase):
@@ -354,7 +414,7 @@ class BubblePicture(unittest.TestCase):
                         "border": (120, 115, 130), "do": ((230, 126, 0), (23, 20, 31)),
                         "next": ((74, 63, 95), (242, 239, 247))}
 
-    def render(self, text="Tab 7 “Migrate” is waiting for you. Go there?", buttons=None, width=300):
+    def render(self, text="Tab 7 “Migrate” needs you. Go there?", buttons=None, width=300):
         b = self.n.Bubble(fake_text)
         buttons = buttons if buttons is not None else [("Go there ↵", "do", "do"), ("Next tip ›", "next", "next")]
         return b.render(width, "Needs you", (207, 174, 124), "1/5", text, buttons, self.colours)
@@ -380,7 +440,7 @@ class BubblePicture(unittest.TestCase):
         self.assertEqual(spec["px"][3], 0)
         mid = (spec["h"] // 2 * spec["w"] + 3) * 4
         self.assertEqual(tuple(spec["px"][mid:mid + 3]), self.colours["bg"])
-        self.assertEqual(spec["chars"], "Tab 7 “Migrate” is waiting for you. Go there?")
+        self.assertEqual(spec["chars"], "Tab 7 “Migrate” needs you. Go there?")
 
     def test_buttons_fit_a_narrow_card(self):
         one = self.render(width=300)
@@ -460,8 +520,8 @@ class PointingAtATab(unittest.TestCase):
 
 
 class BubbleByATab(unittest.TestCase):
-    """Pointing at a tab, the bubble never covers it, covers as few other tabs as it can (slid a little
-    off the cat, its tail reaching across, when that clears one), and prefers above."""
+    """Pointing at a tab, the bubble never covers it, touches the cat (never slid off it: its tail
+    would reach across a tab), covers as few other tabs as it can, and prefers above."""
     def setUp(self):
         self.n = load()
 
@@ -496,13 +556,16 @@ class BubbleByATab(unittest.TestCase):
         y, above = n.bubble_spot(300, 100, 200, 560, 8, 8, bands, 0)
         self.assertTrue(above, y)
 
-    def test_tab_three_of_four_covers_no_tab(self):
+    def test_tab_three_of_four_touches_the_cat(self):
+        # (v1.4.5 slid it below tab 4, its tail reaching up across all of tab 4: now it touches the
+        # cat and covers part of tab 4 instead)
         n = self.n
-        (x, y, tx, ty, down), cat = self.place(3)
+        (x, y, tx, ty, down), (cx, cy) = self.place(3)
         cover = n.bubble_cover(y, y + 113, self.bands(3))
-        self.assertEqual(cover[:3], (0, 0, 0), (y, cover))               # not tab 3, nor tab 4, nor 1-2
-        self.assertFalse(down)                                           # below, past tab 4
-        self.assertGreaterEqual(y, 13 * 20)
+        self.assertEqual(cover[0], 0, (y, cover))                        # not tab 3
+        self.assertEqual(cover[1], 1, (y, cover))                        # one other tab, in part
+        self.assertFalse(down)                                           # below
+        self.assertEqual(y, n._bubble_sides(cy, 100, 113, 12)[1])       # touching its feet
         self.assertLessEqual(y + 113, 460 - 8)
 
     def test_never_over_the_tab_it_points_at(self):
@@ -546,6 +609,137 @@ class BubbleByATab(unittest.TestCase):
         self.assertEqual((w2, h2), (w, 50))
         alpha = [px2[(y * w2 + w2 // 2) * 4 + 3] for y in range(h2)]
         self.assertTrue(all(a > 0 for a in alpha[3:-3]), alpha)         # solid all the way
+
+
+class BubbleNextToNine(unittest.TestCase):
+    """The owner's screenshot (v1.4.6): Nine points at tab 5 (done), tab 6 is the tab you're in (its ×
+    at the right end of its first row), empty rows under it. The bubble opened under tab 6 with a
+    long tail up across tab 6, over its ×. Now it touches the cat, its short tail never reaches
+    across a tab, and it never covers the active tab's name row (its ×) when a side keeps off it."""
+    CH, PX, BH, TH, W, H, M = 20, 100, 113, 11, 310, 760, 8
+
+    def setUp(self):
+        self.n = load()
+
+    def bands(self, n_tabs, target, active=None, search=3, ch=20, gap=0):
+        """A search row (`search` rows), n two-line tabs (name, folder) `gap` blank rows apart, New
+        tab, then empty rows down to the floor: (top, bottom, kind, name row's end) as tab_bar.py
+        makes them."""
+        out, row = [(0, search * ch, "tab", ch)], search
+        for t in range(1, n_tabs + 1):
+            kind = "target" if t == target else "active" if t == active else "tab"
+            out.append((row * ch, (row + 2) * ch, kind, (row + 1) * ch))
+            row += 2 + gap
+        out.append((row * ch, (row + 2) * ch, "low", (row + 1) * ch))
+        return out
+
+    def place(self, bands, target, px=None, bh=None, th=None, w=None, h=None, ch=None):
+        n = self.n
+        px, bh, th = px or self.PX, bh or self.BH, th or self.TH
+        w, h, ch = w or self.W, h or self.H, ch or self.CH
+        t0, t1 = next(b[:2] for b in bands if b[2] == "target")
+        cx, cy = n.point_spot(t0, t1, px, ch, w, h - px)
+        x, y, tx, ty, down = n.place_bubble(cx, cy, px, w - 2 * self.M, bh, w, h, th, self.M, bands, (cy, px), 3 * ch)
+        return (x, y, tx, ty, down), (cx, cy)
+
+    def tail_span(self, placed, cat, px, bh, th):
+        """(top, bottom) of what the tail spans: from the bubble's edge to the cat's head or feet."""
+        x, y, tx, ty, down = placed
+        head, feet = cat[1] + px * 0.06, cat[1] + px * 0.98
+        return (y + bh, head) if down else (feet, y)
+
+    def crosses(self, span, bands):
+        """The tail reaches across a whole row of a tab it doesn't point at."""
+        t0, t1 = span
+        for b0, b1, kind, _ in bands:
+            if kind in ("target", "low"):
+                continue
+            for r in range(int(b0), int(b1), self.CH):
+                if t0 <= r and r + self.CH <= t1:
+                    return True
+        return False
+
+    def test_the_screenshot(self):
+        n = self.n
+        for gap in (1, 0):                  # (a blank row between tabs, as kitty lays out a few; none, as a full sidebar)
+            bands = self.bands(6, 5, active=6, gap=gap)
+            placed, cat = self.place(bands, 5)
+            x, y, tx, ty, down = placed
+            target, active, names, tabs, tab_px, low, active_px = n.bubble_cost(y, y + self.BH, bands)
+            self.assertEqual(target, 0, gap)                             # not over tab 5
+            self.assertEqual(active_px, 0, gap)                          # nor any of tab 6 (its ×, its row)
+            span = self.tail_span(placed, cat, self.PX, self.BH, self.TH)
+            self.assertLessEqual(span[1] - span[0], self.TH, gap)        # touching the cat: its short tail
+            self.assertFalse(self.crosses(span, bands), (gap, span))
+            t6 = next(b for b in bands if b[2] == "active")
+            self.assertTrue(span[1] <= t6[0] or span[0] >= t6[1], (gap, span, t6))   # the tail off tab 6
+            # (the choice, pinned: above, over other tabs' names, rather than below over tab 6)
+            self.assertTrue(down, gap)
+            self.assertTrue(self.M <= y and y + self.BH <= self.H - self.M)
+
+    def test_the_old_rule_would_have_crossed_tab_six(self):
+        # (what this replaced: slid below tab 6, the tail across it; kept so the test above means something)
+        n = self.n
+        bands = self.bands(6, 5, active=6)
+        old = [(b0, b1, "tab" if k == "active" else k) for b0, b1, k, _ in bands]
+        t0, t1 = 11 * 20, 13 * 20                                        # tab 5's rows here
+        self.assertEqual(next(b[:2] for b in bands if b[2] == "target"), (t0, t1))
+        cx, cy = n.point_spot(t0, t1, self.PX, 20, self.W, self.H - self.PX)
+        below = n._bubble_sides(cy, self.PX, self.BH, self.TH)[1]
+        slid = 15 * 20 + 1                                               # just past tab 6, as v1.4.5 did
+        self.assertEqual(n.bubble_cover(slid, slid + self.BH, old)[1], 0)
+        self.assertTrue(self.crosses((below - self.TH, slid), bands))
+
+    def test_the_tail_never_reaches_across_a_tab(self):
+        """Every tab pointed at, every tab active, in sidebars with and without blank rows between
+        tabs, at the sizes the tests use (20 px rows; 30 px rows as at font 20; a narrow sidebar):
+        never over the target, touching the cat (unless the sidebar's edge pushes it nearer), the
+        tail across no tab, inside the sidebar; off the active tab's name row whenever a side is."""
+        n = self.n
+        sizes = ((20, 100, 113, 11, 310, 760), (30, 150, 170, 16, 465, 750), (20, 80, 150, 11, 200, 760),
+                 (20, 100, 200, 11, 310, 500))
+        for ch, px, bh, th, w, h in sizes:
+            for gap in (0, 1):
+                for n_tabs in range(1, 13):
+                    for target in range(1, n_tabs + 1):
+                        for active in [None] + [t for t in range(1, n_tabs + 1) if t != target]:
+                            bands = self.bands(n_tabs, target, active, ch=ch, gap=gap)
+                            if next(b[1] for b in bands if b[2] == "target") > h - px or bands[-1][1] > h:
+                                continue
+                            placed, cat = self.place(bands, target, px, bh, th, w, h, ch)
+                            x, y, tx, ty, down = placed
+                            why = (ch, gap, n_tabs, target, active, y, down)
+                            self.assertTrue(self.M <= y and y + bh <= h - self.M, why)
+                            self.assertTrue(self.M <= x and x + w - 2 * self.M <= w - self.M, why)
+                            cost = n.bubble_cost(y, y + bh, bands)
+                            self.assertEqual(cost[0], 0, why)
+                            span = self.tail_span(placed, cat, px, bh, th)
+                            self.assertLessEqual(span[1] - span[0], th + 1e-9, why)
+                            old_ch, self.CH = self.CH, ch
+                            self.assertFalse(self.crosses(span, bands), why)
+                            self.CH = old_ch
+                            sides = n._bubble_sides(cat[1], px, bh, th)
+                            clear = [s for s in sides if self.M <= s <= h - self.M - bh
+                                     and n.bubble_cost(s, s + bh, bands)[:2] == (0, 0)]
+                            if clear:
+                                self.assertEqual(cost[1], 0, why)
+                            clear = [s for s in clear if n.bubble_cost(s, s + bh, bands)[6] <= 1]
+                            if clear:                            # off the active tab's row too, when a side is
+                                self.assertLessEqual(cost[6], 1, why)
+
+    def test_steady_while_it_climbs(self):
+        """tab_bar.py asks where the bubble goes for where the cat will sit: the same answer at
+        every step of the climb (nothing to bob), whatever the hop's height."""
+        n = self.n
+        bands = self.bands(6, 5, active=6)
+        placed, (cx, cy) = self.place(bands, 5)
+        seen = set()
+        total = n.hops(self.H - self.PX, cy, self.PX) * n.HOP_SECONDS
+        for k in range(0, int(total * 120) + 1):
+            y, frame, done = n.hop_at(self.H - self.PX, cy, self.PX, k / 120)
+            seen.add(n.place_bubble(cx, cy, self.PX, self.W - 16, self.BH, self.W, self.H, self.TH, self.M,
+                                    bands, (cy, self.PX), 60))
+        self.assertEqual(seen, {placed})
 
 
 class Memory(unittest.TestCase):

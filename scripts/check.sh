@@ -254,9 +254,72 @@ PY
     w2="$(catval 'bubble said')"; b5="$(catval bubble)"; t1="$(catctl timing)"
     if [[ "$b5" == "open waiting said 1/1 waiting:"* ]] && [ "$w1" = talking ] && [ "$w2" = all ] \
         && grep -q "meow.oga" "$NL_TEST_DIR/stub.log"; then
-      ok "it speaks up by itself, letter by letter with a soft meow ($t1)"
+      ok "it speaks up by itself, word by word with a soft meow ($t1)"
     else fail "cat speaking: '$b5', said $w1 then $w2, sounds: $(tr '\n' ' ' < "$NL_TEST_DIR/stub.log")"; fi
     catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
+    # Its bubble while it climbs: in tab 8 (just under the waiting tab 7) it speaks up and climbs to
+    # tab 7 with the bubble open. The sidebar is filmed (20 frames a second, x11grab): the bubble's
+    # button (its "Go there", the colour it has at the end) must not move at all on the way (v1.4.6's
+    # bubble followed the cat, jumped when it changed size and flipped sides half way up: 119 moves,
+    # one of 298 px). Where it ends: touching the cat, never over tab 8's first row (its ×).
+    bash scripts/test-kitty.sh k focus-tab --match index:7 >/dev/null 2>&1; sleep 0.5
+    catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
+    waitcat frame '^(idle|blink|ear|tail-left|tail-right|look-left|look-right|wave|nod|happy)$'   # done walking home
+    read -r _ _ _ cw ch cols <<< "$(grep '^cells: ' "$NL_TEST_DIR/state/sidebar.txt")"
+    sw=$(( ${cw:-10} * ${cols:-31} )); sh="$(cut -dx -f2 "$NL_TEST_DIR/screen" 2>/dev/null)"
+    read -r _ cy0 _ <<< "$(catval cat)"
+    ffmpeg -loglevel error -y -f x11grab -framerate 20 -video_size "${sw}x${sh:-760}" -i "${NL_TEST_DISPLAY:-:97}+0,0" \
+      -t 5 -f rawvideo -pix_fmt rgb24 "$TMP/climb.rgb" 2>/dev/null & rec=$!
+    sleep 0.5; catctl say >/dev/null; wait "$rec"
+    waitcat spot '^visit$'; waitcat 'bubble said' '^all$'; sleep 0.3
+    bash scripts/test-kitty.sh shot climb-end null >/dev/null 2>&1
+    ffmpeg -loglevel error -y -i "$NL_TEST_DIR/shots/climb-end.png" -vf "crop=$sw:${sh:-760}:0:0" -f rawvideo -pix_fmt rgb24 "$TMP/climb-end.rgb" 2>/dev/null
+    read -r _ cy1 _ <<< "$(catval cat)"
+    climb="$(python3 - "$TMP/climb.rgb" "$TMP/climb-end.rgb" "$sw" "${sh:-760}" "$(catval 'bubble box')" "$(catval 'bubble do')" \
+        "$(catval cat)" "$(grep '^tabs: ' "$NL_TEST_DIR/state/sidebar.txt")" "${ch:-20}" <<'PY'
+import sys
+clip, end, W, H, box, do, cat, tabs, ch = sys.argv[1:]
+W, H, ch = int(W), int(H), int(ch)
+x0, y0, x1, y1 = (int(v) for v in box.split()) if box.strip() else (0, 0, 0, 0)
+dx, dy = (int(v) for v in do.split()) if do.strip() else (0, 0)
+cat = [int(v) for v in cat.split()] + [0, 0, 0, 0]
+cy, cpx = cat[1], cat[3]                        # (cat.txt's cat: x y w h)
+size = W * H * 3
+last = open(end, "rb").read()[:size]
+px = lambda f, x, y: f[(y * W + x) * 3:(y * W + x) * 3 + 3]
+# the button's colour: the one most often met along its row, left of its words
+seen = {}
+for x in range(x0 + 4, max(x0 + 5, dx - 30)):
+    c = bytes(px(last, x, dy)) if 0 <= dy < H and x < W else b""
+    seen[c] = seen.get(c, 0) + 1
+chip = max(seen, key=seen.get) if seen else b"\0\0\0"
+near = lambda p: all(abs(p[i] - chip[i]) <= 24 for i in range(3))
+def top(f):  # the button's top row: its colour along much of a row in the bubble's left part, not at the edge
+    for y in range(H):
+        o = y * W * 3
+        if any(near(f[o + 3 * x:o + 3 * x + 3]) for x in range(0, 6)):
+            continue              # (a tab's fill starts at the edge: the tab you're in)
+        n = sum(1 for x in range(x0 + 4, min(W, x0 + 140), 2) if near(f[o + 3 * x:o + 3 * x + 3]))
+        if n >= 20:
+            return y
+    return None
+data = open(clip, "rb").read()
+tops = [t for t in (top(data[i:i + size]) for i in range(0, len(data) - size + 1, size)) if t is not None]
+spread = max(tops) - min(tops) if tops else -1
+moves = sum(1 for a, b in zip(tops, tops[1:]) if a != b)
+rows = dict(r.split(":") for r in tabs.split()[1:])
+a0 = int(rows.get("8", 0)) * ch                  # tab 8's first row (its ×)
+over_x = min(y1, a0 + ch) - max(y0, a0) > 1
+touch = abs(y1 - (cy + cpx * 0.06)) <= ch or abs(y0 - (cy + cpx * 0.98)) <= ch
+print(len(tops), spread, moves, "over-tab-8" if over_x else "clear", "touching" if touch else "off", sep=" ")
+PY
+)"
+    read -r nf spread moves over touch <<< "$climb"
+    if [ "${nf:-0}" -ge 30 ] && [ "${spread:--1}" -ge 0 ] && [ "${spread:-9}" -le 1 ] && [ "${cy0:-0}" -ge $(( ${cy1:-0} + 150 )) ] \
+        && [ "$over" = clear ] && [ "$touch" = touching ]; then
+      ok "its bubble waits still while it climbs ($nf frames, the cat $cy0 → $cy1 px, the bubble ${spread} px), next to it, off the active tab's ×"
+    else fail "bubble on the climb: '$climb' (frames, spread px, moves, tab 8's ×, by the cat), cat y $cy0 → $cy1, box $(catval 'bubble box')"; fi
+    bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1; catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
     # its eyes follow the pointer over the terminals (moved with XTest on the hidden display only); it
     # does so now and then, on the dice: curious makes it follow now
     move() { python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "$(( $1 - 15 ))" "$2" move >/dev/null 2>&1; sleep 0.3
@@ -401,6 +464,34 @@ print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - c[0]) < 8 and abs(d[i
         && [ "$gone" = none ] && [ "$gone2" = none ] && [ "$act" = "[1]" ]; then
       ok "a right-click on a tab explains its marks; a key or a click on it puts it away (the tab under it isn't clicked)"
     else fail "tab tooltip: '$(tr '\n' ' ' <<< "$tip")', after a key: '$gone', after a click on it: '$gone2', active tab $act"; fi
+    # a right-click on Nine opens its menu, above it on the floor and never over it; a click on
+    # Size: small makes it small (the cat-size file kitty-cat size writes) and closes the menu; Esc
+    # and a click away close it without changing anything
+    menuval() { sed -n "s/^$1: //p" "$NL_TEST_DIR/state/menu.txt" 2>/dev/null; }
+    rclick() { python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${1:-0}" "${2:-0}" 3 >/dev/null 2>&1; }
+    still() {  # until the cat stands still on the floor (cat.txt isn't written while it walks)
+      for _ in $(seq 1 40); do catctl state | grep -q ' spot=floor .*path=0 ' && break; sleep 0.25; done; sleep 0.5; }
+    catctl home >/dev/null; sleep 0.5; still
+    read -r _ _ px0 _ <<< "$(catval cat)"; read -r cx cy <<< "$(catval click)"
+    rclick "$cx" "$cy"; sleep 0.8
+    m1="$(menuval menu)"; read -r _ mb <<< "$(menuval rows)"; read -r ct _ <<< "$(menuval 'cat rows')"
+    read -r sx sy <<< "$(menuval 'click size small')"
+    [ -n "$sx" ] && click "$sx" "$sy"; sleep 0.5; m2="$(menuval menu)"; size="$(cat "$NL_TEST_DIR/home/.config/kitty/cat-size" 2>/dev/null)"
+    for _ in $(seq 1 20); do read -r _ _ px1 _ <<< "$(catval cat)"; [ "${px1:-0}" -lt "${px0:-0}" ] && break; sleep 0.25; done
+    still; read -r cx cy <<< "$(catval click)"; rclick "$cx" "$cy"; sleep 0.8; m3="$(menuval menu)"
+    xkey Escape; sleep 0.6; m4="$(menuval menu)"
+    rclick "$cx" "$cy"; sleep 0.8; m5="$(menuval menu)"
+    t1="$(sed -n 's/^tabs: //p' "$NL_TEST_DIR/state/sidebar.txt" | tr ' ' '\n' | sed -n 's/^1://p')"
+    click 150 "$(( ${t1:-3} * ${ch:-20} + ${ch:-20} / 2 ))"; sleep 0.6; m6="$(menuval menu)"
+    size2="$(cat "$NL_TEST_DIR/home/.config/kitty/cat-size" 2>/dev/null)"
+    rm -f "$NL_TEST_DIR/home/.config/kitty/cat-size"
+    bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1
+    for _ in $(seq 1 20); do read -r _ _ px2 _ <<< "$(catval cat)"; [ "${px2:-0}" = "${px0:-x}" ] && break; sleep 0.25; done
+    if [ "$m1" = "open above" ] && [ "${mb:-99}" -lt "${ct:-0}" ] && [ "$m2" = closed ] && [ "$size" = small ] \
+        && [ "${px1:-0}" -lt "${px0:-0}" ] && [[ "$m3" == open* ]] && [ "$m4" = closed ] && [[ "$m5" == open* ]] \
+        && [ "$m6" = closed ] && [ "$size2" = small ] && [ "$px2" = "$px0" ]; then
+      ok "a right-click on the cat opens its menu above it; Size: small makes it small ($px0 → $px1 px); Esc or a click away closes it"
+    else fail "cat menu: '$m1' (rows to $mb, cat from row $ct); after Size: small '$m2', cat-size '$size', $px0 → ${px1:-?} px; again '$m3', Esc '$m4', again '$m5', click away '$m6' (cat-size '$size2'); back to ${px2:-?} px"; fi
     # A running command's tab is named after its program and subcommand, never its arguments (they
     # can hold a password): in the sidebar, the search box and relaunch --status, and nothing on
     # disk holds them. The second tab runs a bash builtin: its title comes a moment before bash
@@ -648,9 +739,13 @@ else
       # (tab_bar.py writes tab_bar.running at every load: its time moving shows the reload ran it)
       t0="$(stat -c %y "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)"; sleep 1.1
       bash scripts/test-kitty.sh k load-config >/dev/null 2>&1 && reloaded=yes || reloaded="load-config failed"
-      sleep 3
+      # (kitty runs the new tab_bar.py when it next draws the sidebar: give it up to 10 s)
+      for _ in $(seq 20); do
+        [ "$(stat -c %y "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)" != "$t0" ] && break; sleep 0.5
+      done
       [ "$reloaded" = yes ] && [ "$(stat -c %y "$NL_TEST_DIR/state/tab_bar.running" 2>/dev/null)" = "$t0" ] \
         && reloaded="the reload didn't run tab_bar.py"
+      sleep 1
       catctl day >/dev/null; catctl freeze >/dev/null
       catctl walk 120 >/dev/null; sleep 2; visits+="$(catctl visit)"; sleep 5; catctl home >/dev/null; sleep 4
       state="$(catctl state)"

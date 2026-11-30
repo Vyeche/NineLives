@@ -367,6 +367,98 @@ class Readable(CatCase):
                 self.assertGreaterEqual(tb._contrast(ink, fill), 4.5, (name, colors["background"]))
 
 
+THEME_FILES = ("cosmic-dark.conf", "cosmic-light.conf", "dark-theme.auto.conf", "light-theme.auto.conf",
+               "no-preference-theme.auto.conf")
+
+
+def theme_file(name: str) -> dict:
+    """A theme's colours as (r, g, b), read from config/<name> (every `name #rrggbb` line)."""
+    import re
+    out = {}
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", name), encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"^(\w+)\s+#([0-9a-fA-F]{6})\b", line)
+            if m:
+                out[m.group(1)] = tuple(int(m.group(2)[i:i + 2], 16) for i in (0, 2, 4))
+    return out
+
+
+class ReadableInEveryTheme(CatCase):
+    """The bubble's colours worked out from each theme file kitty can load: the words 4.5:1 on the
+    card, the count and × quieter but still 4.5:1, every title in its line's colour (its hue kept)
+    at nine.py's TITLE_CONTRAST, both chips' words 4.5:1 on their fills and each chip's edge showing
+    on the card. A palette change that breaks one fails here."""
+    def colours_for(self, name):
+        tb = self.tb
+        t = theme_file(name)
+        theme = {k: t.get(k, v) for k, v in tb.THEME_FALLBACK.items()}
+        with mock.patch.object(tb, "_theme", lambda: dict(theme)):
+            return t, tb._bubble_colours()
+
+    def test_each_theme_file(self):
+        tb = self.tb
+        nine = tb._nine()
+        kinds = tb._ch().KIND_COLOUR
+        for name in THEME_FILES:
+            t, c = self.colours_for(name)
+            bg = c["bg"]
+            self.assertEqual(bg, t["background"], name)                        # the terminal's own card
+            self.assertGreaterEqual(tb._contrast(c["fg"], bg), 4.5, name)
+            for k in ("muted", "close"):
+                self.assertGreaterEqual(tb._contrast(c[k], bg), 4.5, (name, k))
+                self.assertLess(tb._contrast(c[k], bg), tb._contrast(c["fg"], bg), (name, k))   # quieter
+            self.assertGreaterEqual(tb._contrast(c["border"], bg), 3.0, name)
+            for chip in ("do", "next"):
+                fill, ink = c[chip]
+                self.assertGreaterEqual(tb._contrast(ink, fill), 4.5, (name, chip))
+                self.assertGreaterEqual(tb._contrast(fill, bg), nine.CHIP_EDGE, (name, chip))
+            for kind, n in kinds.items():
+                title = nine.title_colour(t[f"color{n}"], c)
+                self.assertGreaterEqual(tb._contrast(title, bg), nine.TITLE_CONTRAST, (name, kind))
+                self.assertNotEqual(title, c["fg"], (name, kind))              # still its colour
+                hue = [x - min(t[f"color{n}"]) for x in t[f"color{n}"]]
+                self.assertEqual(max(range(3), key=lambda i: [x - min(title) for x in title][i]),
+                                 max(range(3), key=lambda i: hue[i]), (name, kind))   # (the same leading channel)
+
+    def test_the_bubble_draws_with_them(self):
+        """What the bubble picture is drawn with: the title in its deepened colour, the words in
+        the theme's text colour, the count muted (the light theme, a joke: palette colour 5, the
+        lowest of them, 4.77:1 on the card as it is)."""
+        tb = self.tb
+        t, c = self.colours_for("cosmic-light.conf")
+        theme = {k: t.get(k, v) for k, v in tb.THEME_FALLBACK.items()}
+        drawn = []
+
+        def text(wid, s, col, *a):
+            drawn.append((s, ((col >> 16) & 255, (col >> 8) & 255, col & 255)))
+            return bytes(4 * 7 * len(s) * 18), 7 * len(s)
+        self.fdt.draw_single_line_of_text = text
+        tm, b, st = PicturesStay.ready(self)
+        with mock.patch.object(tb, "_theme", lambda: dict(theme)), \
+                mock.patch.object(tb, "_palette", lambda n: t[f"color{n}"]):
+            tb._bubble_open(tm, b, st, [{"kind": "joke", "key": "joke:x", "title": "Today's joke",
+                                         "text": "git purr", "action": None},
+                                        {"kind": "tip", "key": "tip:x", "title": "Today's tip", "text": "x",
+                                         "action": None}], prompted=True)
+        self.assertTrue(st["bubble"]["image"])
+        colour = {s: rgb for s, rgb in drawn}
+        title = colour["Today's joke"]
+        self.assertEqual(title, tb._nine().title_colour(t["color5"], c))
+        self.assertGreaterEqual(tb._contrast(title, t["background"]), 5.5)
+        self.assertEqual(colour["git purr"], c["fg"])
+        self.assertEqual(colour["1/2"], c["muted"])
+
+    def test_the_quest_lines_count_is_text(self):
+        """Under "+ New tab": gold (palette 3) on the ★ only, a mark (3:1); the count after it is
+        text in the tab's own colour (gold is 4.37:1 on the light theme's tabs, under 4.5)."""
+        tb = self.tb
+        line = tb._quest_line(30)
+        self.assertTrue(line.startswith(f"{tb.GOLD} ★{tb.FG}0"), repr(line))
+        t = theme_file("cosmic-light.conf")
+        self.assertGreaterEqual(tb._contrast(t["color3"], t["inactive_tab_background"]), 3.0)   # the ★
+        self.assertGreaterEqual(tb._contrast(t["inactive_tab_foreground"], t["inactive_tab_background"]), 4.5)
+
+
 class SaysItOnce(CatCase):
     """A tab that starts waiting is announced once: not again on the next polls, nor after the
     bubble closes; a new wait is news again."""
@@ -1007,37 +1099,247 @@ class PointsWithoutHidingTheTab(PicturesStay):
         ys = [y for frame, _, _, _, _, _, y in up if frame.startswith("hop")]
         self.assertTrue(all(b2 <= a2 + 1e-9 for a2, b2 in zip(ys, ys[1:])))  # where it is: steadily up
 
-    def test_the_bubble_clears_the_tab_and_the_next(self):
-        """The owner's layout: four tabs, pointing at tab 3. The bubble covers neither tab 3 nor any
-        other tab: below, slid past tab 4, its tail reaching up to the cat across it."""
+    def screenshot(self, close_col=None):
+        """The owner's screenshot: a search row, six two-line tabs one under the other, New tab, empty
+        rows; Nine says tab 5 is done (and goes to point at it); tab 6 is the tab you're in."""
         tb = self.tb
         self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
         tb._cat_talk["tip_at"] = float("inf")
-        rows = {-2: (0, 0), 1: (2, 3), 2: (5, 6), 3: (8, 9), 4: (11, 12), -1: (14, 15)}
-        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=23))
-        g = st["geom"]
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), 6: (13, 14), -1: (15, 16)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=6)
+        tb._buttons.setdefault("close_cols", {}).pop(6, None)
+        if close_col is not None:
+            tb._buttons["close_cols"][6] = close_col
         clock = [5000.0]
         tb._cat["quiet_since"] = clock[0]
-        item = {"kind": "waiting", "key": "waiting:3", "title": "Needs you",
-                "text": "Tab 3 \u201cFix the login bug\u201d needs you for a moment. Go there?", "action": ("focus", 3)}
+        item = {"kind": "done", "key": "done:5", "title": "Finished",
+                "text": "Tab 5 \u201cTidy the docs\u201d is done. Go there?", "action": ("focus", 5)}
+        trip = []
         with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
             tb._bubble_open(tm, b, st, [item], prompted=False)
-            self.assertEqual(st["visit"], 3)
-            self.walk(st, clock)
+            self.assertEqual(st["visit"], 5)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                trip.append((st["bubble"]["placed"], st["shown"], dict(st["bubble"].get("tail_len") or {})))
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
             tb._cat_place(b, st, force=True)
+        return tm, b, st, rows, trip
+
+    def test_the_owners_screenshot(self):
+        """It touches the cat: never over tab 5, nor over tab 6 (its ×, the row you're in), and its
+        tail is the short one, reaching across no tab (v1.4.5 slid it under tab 6, the tail across it)."""
+        tb = self.tb
+        tm, b, st, rows, trip = self.screenshot()
+        g = st["geom"]
         bub = st["bubble"]
         x, y = bub["at"]
         h = bub["spec"]["h"]
-        for k, (a, c) in rows.items():
-            if k == -1:
-                continue                                            # (New tab and the hint: may)
-            over = min(y + h, (c + 1) * g["ch"]) - max(y, a * g["ch"])
-            self.assertLessEqual(over, 1, (k, y, h))
-        self.assertFalse(bub["placed"][4])                          # below
-        self.assertIn((tb.BUB_TAIL_UP, tb.TAIL_P), b.screen.grman.shown)
-        tail_top = bub["placed"][3]
-        self.assertLessEqual(tail_top, st["y"] + g["vpx"])         # reaching up to its feet
-        self.assertGreater(bub["tail_len"][False], 0)
+        ch = g["ch"]
+        (t0, t1), (a0, a1) = rows[5], rows[6]
+        self.assertLessEqual(min(y + h, (t1 + 1) * ch) - max(y, t0 * ch), 1)    # not over tab 5
+        self.assertLessEqual(min(y + h, (a1 + 1) * ch) - max(y, a0 * ch), 1)    # nor tab 6 (its ×, its row)
+        placed = bub["placed"]
+        down, tail_on = placed[4], placed[7]
+        self.assertTrue(tail_on)
+        self.assertIn((tb.BUB_TAIL_DOWN if down else tb.BUB_TAIL_UP, tb.TAIL_P), b.screen.grman.shown)
+        self.assertEqual(bub["tail_len"].get(down, 0), 0)                       # its own short tail
+        th = bub["tails"][0][1]
+        top, bottom = placed[3], placed[3] + th
+        for k, (r0, r1) in rows.items():                                        # across no tab's row
+            if k in (5, -1):
+                continue
+            for r in range(r0, r1 + 1):
+                self.assertFalse(top <= r * ch and (r + 1) * ch <= bottom, (k, r, top, bottom))
+        self.assertTrue(0 <= y and y + h <= g["height"])
+
+    def test_never_over_the_active_tabs_x(self):
+        """By a tab near the top it can't keep off the tab you're in: then it's made narrower, its
+        right edge left of that tab's × (and the column left of it, where a click still closes)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), -1: (13, 14)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=3)
+        tb._buttons.setdefault("close_cols", {})[3] = 28
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "done", "key": "done:1", "title": "Finished",
+                "text": "Tab 1 \u201cFix the login bug\u201d is done. Go there?", "action": ("focus", 1)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            tb._cat_place(b, st, force=True)
+        g = st["geom"]
+        bub = st["bubble"]
+        x, y = bub["at"]
+        w, h = bub["spec"]["w"], bub["spec"]["h"]
+        a0 = rows[3][0] * g["ch"]
+        self.assertGreater(min(y + h, a0 + g["ch"]) - max(y, a0), 1)            # over tab 3's name row,
+        self.assertLessEqual(x + w, (28 - 1) * g["cw"])                         # but left of its ×
+        self.assertLess(w, g["width"] - 2 * tb._bubble_margin(g))
+        for col in (27, 28):                                                    # a click there closes the tab
+            self.assertIsNone(tb._bubble_hit(b, st, col * g["cw"] + 5, a0 + g["ch"] / 2))
+
+    def test_switching_to_a_tab_under_it_makes_it_narrower(self):
+        """The bubble was made while another tab was the one you're in; switching to the tab it sits
+        over makes the picture again, narrower and left of that tab's ×."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), -1: (13, 14)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=2)
+        tb._buttons.setdefault("close_cols", {}).update({3: 28, 2: 28})
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "done", "key": "done:1", "title": "Finished",
+                "text": "Tab 1 \u201cFix the login bug\u201d is done. Go there?", "action": ("focus", 1)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            tb._cat_place(b, st, force=True)
+            g = st["geom"]
+            wide = st["bubble"]["spec"]["w"]
+            self.assertGreater(wide, (28 - 1) * g["cw"] - 8)                    # (tab 2 far off: full width)
+            tm.active_tab = R(id=3)                                             # now in the tab under it
+            tb._bubble_refit(tm, b, st, clock[0])
+            tb._cat_place(b, st, force=True)
+        x, y = st["bubble"]["at"]
+        w, h = st["bubble"]["spec"]["w"], st["bubble"]["spec"]["h"]
+        a0 = rows[3][0] * g["ch"]
+        self.assertGreater(min(y + h, a0 + g["ch"]) - max(y, a0), 1)            # over tab 3's name row,
+        self.assertLess(w, wide)                                                # made again, narrower,
+        self.assertLessEqual(x + w, (28 - 1) * g["cw"])                         # left of its ×
+
+
+class BubbleStaysPut(PicturesStay):
+    """While Nine walks and hops up to the tab it talks about, the bubble waits where it will sit and
+    doesn't move at all (it followed the cat, jumped when the cat changed size and flipped sides
+    half way up: "bobbing up and down like crazy"); its tail comes when the cat is there; the cat is
+    drawn in front of it on the way; nothing is sent again for the bubble while it climbs."""
+    screenshot = PointsWithoutHidingTheTab.screenshot
+
+    def test_still_all_the_way_up(self):
+        tm, b, st, rows, trip = self.screenshot()
+        cards = {p[:5] for p, _, _ in trip if p is not None}
+        self.assertEqual(len(cards), 1, sorted(cards)[:5])                     # one place, the whole way
+        ys = [shown[4] for _, shown, _ in trip]
+        self.assertGreater(max(ys) - min(ys), 200)                              # (and the cat did climb)
+        on_way = [p[7] for p, _, _ in trip[:-1]]
+        self.assertFalse(any(on_way))                                           # no tail on the way
+        self.assertTrue(trip[-1][0][7])                                         # there: its tail
+        self.assertTrue(all(tl == {} for _, _, tl in trip))                     # never a tail made longer
+        zs = [shown[8] for _, shown, _ in trip[:-1]]
+        self.assertTrue(all(z == 6 for z in zs))                                # in front of it, on the way
+        self.assertEqual(st["shown"][8], 0)                                     # behind it again, there
+
+    def test_still_on_the_way_back_down(self):
+        """Next to a line about no tab: it hops back down and walks home, the bubble already over
+        its home on the floor and still all the way down (its tail follows it along the floor)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        tm, b, st = self.ready(sidebar(6))
+        st["x"] = st["home_x"] = 60.0
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        items = [{"kind": "waiting", "key": "waiting:4", "title": "Needs you", "text": "Tab 4 needs you.", "action": ("focus", 4)},
+                 {"kind": "tip", "key": "tip:x", "title": "Tip", "text": "A tip.", "action": None}]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, items, prompted=True)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            top = st["y"]
+            tb._bubble_do(tm, "next")
+            cards, ys = set(), []
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                cards.add(st["bubble"]["placed"][:2])
+                ys.append(st["y"])
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+        self.assertGreater(max(ys) - top, 200)                                  # (it did come down)
+        self.assertEqual(len(cards), 1, cards)
+        self.assertEqual(st["spot"], "floor")
+
+    def test_inside_every_sidebar(self):
+        """The bubble and its tail inside the sidebar on the way and once there, in a narrow sidebar,
+        a short one and with big rows (as at font 20)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        for lines, cols, cw, ch in ((38, 31, 10, 20), (25, 31, 10, 20), (38, 22, 10, 20), (25, 22, 16, 30)):
+            with self.subTest(lines=lines, cols=cols, ch=ch):
+                rows = {-2: (0, 1)}
+                for t in range(1, 7):
+                    rows[t] = (2 * t, 2 * t + 1)
+                rows[-1] = (14, 15)
+                b = bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=lines, columns=cols)
+                b.cell_width, b.cell_height = cw, ch
+                b.window_geometry = R(left=0, top=0, right=cols * cw, bottom=lines * ch)
+                tm, b, st = self.ready(b)
+                tm.active_tab = R(id=6)
+                clock = [6000.0]
+                tb._cat["quiet_since"] = clock[0]
+                item = {"kind": "done", "key": "done:5", "title": "Finished",
+                        "text": "Tab 5 “Tidy the docs” is done. Go there?", "action": ("focus", 5)}
+                with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+                    tb._bubble_open(tm, b, st, [item], prompted=False)
+                    seen = []
+                    for _ in range(3000):
+                        clock[0] += 1 / 120
+                        tb._cat_walk_tick()
+                        seen.append(st["bubble"]["placed"])
+                        if not st["path"] and not tb._cat_growing(st, clock[0]):
+                            break
+                g = st["geom"]
+                spec = st["bubble"]["spec"]
+                th = st["bubble"]["tails"][0][1]
+                for x, y, tx, ty, down, *_ in [p for p in seen if p is not None]:
+                    self.assertTrue(0 <= x and x + spec["w"] <= g["width"], (x, spec["w"], g["width"]))
+                    self.assertTrue(0 <= y and y + spec["h"] <= g["height"], (y, spec["h"], g["height"]))
+                    self.assertTrue(0 <= ty and ty + th <= g["height"] and 0 <= tx <= g["width"], (tx, ty))
+                tb._bubble_close(tm, st)
+
+    def test_one_card_placement_for_the_trip(self):
+        import re
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        tm, b, st = self.ready(sidebar(6))
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "waiting", "key": "waiting:4", "title": "Needs you",
+                "text": "Tab 4 needs you.", "action": ("focus", 4)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            b.screen.fed.clear()
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+        sent = b"".join(b.screen.fed)
+        self.assertEqual(len(re.findall(rb"a=p,i=%d,p=%d," % (tb.BUB_BODY, tb.BUB_P), sent)), 0)   # placed once, at open
+        tails = re.findall(rb"a=p,i=(%d|%d),p=%d," % (tb.BUB_TAIL_DOWN, tb.BUB_TAIL_UP, tb.TAIL_P), sent)
+        self.assertEqual(len(tails), 1)                                         # once, when it's there
+        self.assertNotIn(b"a=t,f=32", sent)                                     # nothing uploaded again
 
 
 class BubbleFollowsTheCat(PicturesStay):
@@ -1056,6 +1358,70 @@ class BubbleFollowsTheCat(PicturesStay):
                                      "action": None}], prompted=True)
         self.assertTrue(st["bubble"]["image"])
         return tm, b, st
+
+    def test_talking_is_cheap(self):
+        """While it talks (the talk timer, 30 a second) the words change once a word, not once a
+        letter, and only the words' placements are sent: the card and its tail stay put (nothing is
+        uploaded either)."""
+        import re
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tm, b, st = self.ready()
+        text = "Good afternoon! Nothing needs you right now. Two tabs are working."
+        clock = [5000.0]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(tb, "_timer_off"), mock.patch.object(tb, "_timer_on"):
+            tb._bubble_open(tm, b, st, [{"kind": "hello", "key": "hello", "title": "Hello", "text": text,
+                                         "action": None}], prompted=True)
+            b.screen.fed.clear()
+            r, ticks, sending = st["bubble"]["reveal"], 0, 0
+            while not r.done(clock[0]):
+                clock[0] += 1 / 30
+                before = len(b.screen.fed)
+                tb._cat_talk_tick()
+                ticks += 1
+                sending += len(b.screen.fed) > before
+        fed = b"".join(b.screen.fed)
+        words = len(text.split())
+        self.assertNotIn(b"a=t", fed)                                       # no uploads
+        self.assertNotIn(f"i={tb.BUB_BODY},p={tb.BUB_P}".encode(), fed)     # the card stays put
+        text_cmds = len(re.findall(rb"i=%d,p=(?:%d|%d)" % (tb.BUB_TEXT, tb.LINES_P, tb.PART_P), fed))
+        self.assertLessEqual(text_cmds, 2 * words)                          # (a line full: two)
+        self.assertGreaterEqual(text_cmds, words - 1)
+        self.assertLess(sending, ticks * 0.6)                               # most ticks send nothing
+        self.assertLessEqual(len(fed) / (ticks / 30), 2500)                 # bytes a second while it talks
+
+    def test_each_word_cropped_where_it_ends(self):
+        """Letters of different widths (a font that isn't monospaced, a fallback glyph for “ ”): the
+        words' picture is still cropped exactly at a word's measured end, never inside a letter."""
+        import re
+        tb = self.tb
+        wide = {"i": 3, "l": 3, " ": 4, "m": 11, "w": 11, "“": 6, "”": 6, ".": 3}
+
+        def measure(s):
+            return sum(wide.get(c, 7) for c in s)
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * measure(s) * 18), measure(s))
+        tm, b, st = self.ready()
+        text = "Tab 3 “Fix the login bug” needs you. Go there? I will wait here, with my tail."
+        clock = [5000.0]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(tb, "_timer_off"), mock.patch.object(tb, "_timer_on"):
+            tb._bubble_open(tm, b, st, [{"kind": "waiting", "key": "w", "title": "Needs you", "text": text,
+                                         "action": None}], prompted=True)
+            spec = st["bubble"]["spec"]
+            self.assertGreater(len(spec["lines"]), 1)
+            ends, at = set(), 0
+            for chars, w in spec["lines"]:
+                words = spec["chars"][at:at + chars].split(" ")
+                ends |= {measure(" ".join(words[:k])) for k in range(1, len(words) + 1)}
+                at += chars + 1
+            while not st["bubble"]["reveal"].done(clock[0]):
+                clock[0] += 1 / 30
+                tb._cat_talk_tick()
+            fed = b"".join(b.screen.fed)
+            parts = [int(w) for w in re.findall(rb"i=%d,p=%d,x=0,y=\d+,w=(\d+)" % (tb.BUB_TEXT, tb.PART_P), fed)]
+        self.assertGreater(len(parts), 4)
+        self.assertTrue(set(parts) <= ends, sorted(set(parts) - ends))
 
     def test_new_frames_bring_the_bubble_back(self):
         tb = self.tb
@@ -1348,6 +1714,413 @@ class NeverBlack(BubbleFollowsTheCat):
         self.assertTrue(tb._cat_window_ok(b))
         self.assertEqual(st["bubble"]["sent"], id(b.screen))
         self.assertIn(f"a=p,i={tb.BUB_BODY},p={tb.BUB_P}".encode(), b"".join(b.screen.fed))
+
+
+class CatMenu(PicturesStay):
+    """A right-click on Nine opens a menu of its own settings next to it (drawn like the tab
+    tooltip): each option shows its value now, a click does it (in the same files kitty-cat and the
+    settings list use) and closes the menu; Esc, a click elsewhere, another kitty window or a pause
+    close it without doing anything; while it's open the keys are the menu's, never the terminal's."""
+    ESC, ENTER, KP_ENTER, UP, DOWN, LEFT, RIGHT, F1 = 57344, 57345, 57414, 57352, 57353, 57350, 57351, 57364
+    SHIFT, CTRL = 1, 4
+
+    def setUp(self):
+        super().setUp()
+        for name, value in {"GLFW_MOUSE_BUTTON_LEFT": 0, "GLFW_MOUSE_BUTTON_RIGHT": 1, "GLFW_PRESS": 1,
+                            "GLFW_RELEASE": 0, "GLFW_MOD_SHIFT": 1, "GLFW_MOD_ALT": 2, "GLFW_MOD_CONTROL": 4,
+                            "GLFW_MOD_SUPER": 8, "GLFW_FKEY_ESCAPE": self.ESC, "GLFW_FKEY_ENTER": self.ENTER,
+                            "GLFW_FKEY_KP_ENTER": self.KP_ENTER, "GLFW_FKEY_UP": self.UP, "GLFW_FKEY_DOWN": self.DOWN,
+                            "GLFW_FKEY_LEFT": self.LEFT, "GLFW_FKEY_RIGHT": self.RIGHT, "GLFW_FKEY_BACKSPACE": 57347,
+                            "GLFW_REPEAT": 2,
+                            "is_modifier_key": lambda k: 57441 <= k <= 57452}.items():
+            setattr(self.fdt, name, value)
+        self.drawn = []
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: self.drawn.append((s.cursor.y, text))
+        self.ran = []
+        self.boss.combine = lambda a: self.ran.append(a)
+        self.orig_keys, self.shortcut = [], False
+        test = self
+
+        class Boss:
+            def dispatch_possible_special_key(self, ev):
+                test.orig_keys.append(ev)
+                return test.shortcut
+        Boss.mappings = R(keyboard_mode_stack=[], keyboard_modes={"": R(keymap={
+            (self.CTRL, 9): [R(definition="next_tab")], (self.CTRL | self.SHIFT, ord("x")): [R(definition="send_text all hi")],
+            (0, self.F1): [R(definition="launch --type=overlay sh -c shortcuts.sh")]})})
+        keys = types.ModuleType("kitty.keys")
+        keys.get_shortcut = lambda km, ev: km.get((ev.mods, ev.key))
+        sys.modules["kitty.keys"] = keys
+        sys.modules["kitty.boss"].Boss = Boss
+        self.tb._patch_field_keys()
+        self.kboss = Boss()
+
+    def conf(self, name, text=None):
+        path = self.kitty_path(name)
+        if text is None:
+            open(path, "a").close()
+        else:
+            with open(path, "w") as f:
+                f.write(text)
+
+    def read(self, name):
+        try:
+            with open(self.kitty_path(name)) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
+    def open_menu(self):
+        tm, b, st = self.ready()
+        cx, cy = st["x"] + st["geom"]["px"] / 2, st["y"] + st["geom"]["px"] * 0.6
+        self.assertEqual(self.tb._region(tm, cx, cy), ("cat",))
+        self.assertTrue(self.tb._sidebar_click(tm, cx, cy, 1, 1))      # a right press on the cat
+        self.assertTrue(self.tb._sidebar_click(tm, cx, cy, 1, 0))      # and its release: still open
+        self.assertTrue(self.tb._menu)
+        self.draw(b)
+        return tm, b, st
+
+    def draw(self, b):
+        self.drawn.clear()
+        self.tb._menu_draw(b)
+        return self.tb._menu["drawn"]
+
+    def where(self, b, key):
+        """The pixel in the middle of an option, as drawn."""
+        r, c0, c1, _ = next(x for x in self.tb._menu["drawn"]["regions"] if x[3] == key)
+        return (c0 + c1 + 1) * b.cell_width / 2, r * b.cell_height + b.cell_height / 2
+
+    def click(self, tm, x, y, button=0):
+        a = self.tb._sidebar_click(tm, x, y, button, 1)
+        return self.tb._sidebar_click(tm, x, y, button, 0) and a
+
+    def key(self, key, text="", mods=0, action=1):
+        return self.kboss.dispatch_possible_special_key(R(key=key, text=text, mods=mods, action=action))
+
+    def text(self, lines):
+        return ["".join(t for _, t, _ in segs) for segs in lines]
+
+    def test_the_options_and_their_values_now(self):
+        tb = self.tb
+        rows = self.text(tb._menu_layout(tb._menu_entries(), 31, 99)[0])
+        self.assertEqual([r.split()[0] for r in rows if r.strip()][:-1],
+                         ["Say", "Talks", "Meows", "Eyes", "Size", "Nine", "Hide", "⚙", "her", "All"])
+        self.assertIn("✓on  events  off", rows[2])
+        self.assertTrue(rows[3].rstrip().endswith("✓on  off"))        # meows on, eyes follow
+        self.assertTrue(rows[5].rstrip().endswith("small  medium ✓large"))
+        self.assertTrue(rows[6].rstrip().endswith("✓she  he"))
+        self.assertIn("brings", rows[8])
+        self.conf("cat-talk", "events\n")
+        self.conf("cat-sounds-off")
+        self.conf("cat-eyes-off")
+        self.conf("cat-size", "small\n")
+        self.conf("cat-gender", "he\n")
+        rows = self.text(tb._menu_layout(tb._menu_entries(), 31, 99)[0])
+        self.assertIn(" on ✓events  off", rows[2])
+        self.assertTrue(rows[3].rstrip().endswith(" on ✓off"))
+        self.assertTrue(rows[4].rstrip().endswith(" on ✓off"))
+        self.assertTrue(rows[5].rstrip().endswith("✓small  medium  large"))
+        self.assertTrue(rows[6].rstrip().endswith(" she ✓he"))
+        self.assertIn("him back", rows[9])
+
+    def test_each_option_writes_its_setting(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        for key, check in ((("size", "small"), lambda: self.read("cat-size") == "small"),
+                           (("size", "large"), lambda: self.read("cat-size") is None),
+                           (("talk", "events only"), lambda: self.read("cat-talk") == "events"),
+                           (("talk", "off"), lambda: self.read("cat-talk") == "off"),
+                           (("talk", "on"), lambda: self.read("cat-talk") is None),
+                           (("sounds", False), lambda: self.read("cat-sounds-off") == ""),
+                           (("sounds", True), lambda: self.read("cat-sounds-off") is None),
+                           (("eyes", False), lambda: self.read("cat-eyes-off") == ""),
+                           (("eyes", True), lambda: self.read("cat-eyes-off") is None),
+                           (("gender", "he"), lambda: self.read("cat-gender") == "he"),
+                           (("gender", "she"), lambda: self.read("cat-gender") is None),
+                           (("size", None), lambda: self.read("cat-size") == "small"),      # its line: the next value
+                           (("hide", None), lambda: self.read("cat-off") == "")):
+            self.assertTrue(tb._menu_show(tm), key)
+            tb._menu_do(tm, key)
+            self.assertTrue(check(), key)
+            self.assertEqual(tb._menu, {}, key)                       # done: the menu closed
+        self.assertTrue(tb._cat_hidden())
+        os.remove(self.kitty_path("cat-off"))
+        self.assertEqual(tb._cat_prefs["size"], "small")             # looked at now, not a second later
+        self.assertTrue(tb._menu_show(tm))
+        tb._menu_do(tm, ("settings", None))
+        self.assertEqual(self.ran, [tb.ACTIONS["settings"]])         # the ⚙ list, as the ⚙ button
+        self.assertTrue(tb._menu_show(tm))
+        with mock.patch.object(tb, "_cat_clicked") as said:
+            tb._menu_do(tm, ("say", None))
+        said.assert_called_once_with(tm)                             # the left-click's bubble
+
+    def test_a_click_on_an_option_does_it_and_closes(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        d = tb._menu["drawn"]
+        self.assertLess(d["bottom"], int(st["y"] // 20))             # above the cat, never over it
+        self.assertGreaterEqual(d["top"], 0)
+        x, y = self.where(b, ("size", "small"))
+        self.assertTrue(self.click(tm, x, y))
+        self.assertEqual(self.read("cat-size"), "small")
+        self.assertEqual(tb._menu, {})
+        self.assertEqual(self.ran, [])                               # nothing under it was clicked
+
+    def test_esc_a_click_away_or_a_pause_close_it_doing_nothing(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.assertTrue(self.key(self.ESC))
+        self.assertEqual((tb._menu, self.orig_keys), ({}, []))       # Esc never reaches the terminal
+        tm, b, st = self.open_menu()
+        self.assertFalse(tb._sidebar_click(tm, 50, 50, 0, 1))        # a press on a tab: kitty's, and it closes
+        self.assertEqual(tb._menu, {})
+        tm, b, st = self.open_menu()
+        d = tb._menu["drawn"]
+        self.assertTrue(self.click(tm, 50, d["top"] * 20 + 10))      # its blank top line: closes, nothing else
+        self.assertEqual(tb._menu, {})
+        tm, b, st = self.open_menu()
+        cx, cy = st["x"] + st["geom"]["px"] / 2, st["y"] + st["geom"]["px"] * 0.6
+        self.assertTrue(self.click(tm, cx, cy))                      # a click on the cat: closes (no bubble)
+        self.assertEqual((tb._menu, st["bubble"]), ({}, None))
+        tm, b, st = self.open_menu()
+        x, y = self.where(b, ("size", "small"))
+        tb._sidebar_click(tm, x, y, 0, 1)
+        tb._sidebar_click(tm, 50, 50, 0, 0)                          # pressed on an option, let go elsewhere
+        self.assertEqual((tb._menu, self.read("cat-size")), ({}, None))
+        tm, b, st = self.open_menu()
+        tb._field_mouse(None, {"button": 0, "repeat_count": 1})      # a click in a terminal
+        self.assertEqual(tb._menu, {})
+        tm, b, st = self.open_menu()
+        tb._menu["at"] -= tb.MENU_SECONDS + 1
+        tb._menu_tick(time.monotonic())
+        self.assertEqual(tb._menu, {})
+        tm, b, st = self.open_menu()
+        self.focused = 2                                             # another kitty window has the focus
+        tb._menu_tick(time.monotonic())
+        self.assertEqual(tb._menu, {})
+        self.focused = 1
+        for name in ("cat-size", "cat-talk", "cat-off", "cat-gender", "cat-sounds-off", "cat-eyes-off"):
+            self.assertIsNone(self.read(name), name)                 # none of that changed a setting
+
+    def test_keys_choose_and_never_reach_the_terminal(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.assertTrue(self.key(57441))                             # Shift alone: waits
+        self.assertTrue(tb._menu)
+        self.assertTrue(self.key(self.DOWN))
+        self.assertEqual(tb._menu["sel"], ("say", None))
+        self.draw(b)
+        self.assertTrue(any(tb._menu_colours()["focus"] in t and "Say something" in t for _, t in self.drawn))
+        for k in (self.DOWN, self.DOWN, self.DOWN, self.DOWN):
+            self.key(k)
+        self.assertEqual(tb._menu["sel"], ("size", "large"))         # on Size: at its value now
+        self.key(self.LEFT)
+        self.key(self.LEFT)
+        self.key(self.LEFT)
+        self.assertEqual(tb._menu["sel"], ("size", "small"))
+        self.assertTrue(self.key(self.ENTER))
+        self.assertEqual((self.read("cat-size"), tb._menu), ("small", {}))
+        self.assertEqual(self.orig_keys, [])
+        tm, b, st = self.open_menu()
+        self.key(self.UP)
+        self.assertEqual(tb._menu["sel"], ("settings", None))        # up from nothing: the last line
+        self.click(tm, *self.where(b, ("size", "medium")), button=1)  # a right-click on it only closes it
+        self.assertEqual((tb._menu, self.read("cat-size")), ({}, "small"))
+        tm, b, st = self.open_menu()
+        self.assertTrue(self.key(ord("y"), "y"))                     # typing: the menu goes, the key with it
+        self.assertEqual((tb._menu, self.orig_keys), ({}, []))
+        self.assertFalse(self.key(ord("y"), "y"))                    # then keys go on as usual
+        self.assertEqual(len(self.orig_keys), 1)
+        tm, b, st = self.open_menu()
+        self.assertTrue(self.key(ord("x"), "", self.CTRL | self.SHIFT))   # a shortcut that types: dropped
+        self.assertEqual((tb._menu, len(self.orig_keys)), ({}, 1))
+        tm, b, st = self.open_menu()
+        self.shortcut = True
+        self.assertTrue(self.key(9, "", self.CTRL))                  # Ctrl+Tab: kitty runs it, the menu goes
+        self.assertEqual((tb._menu, len(self.orig_keys)), ({}, 2))
+        tm, b, st = self.open_menu()
+        self.shortcut = False
+        self.focused = 2                                             # another kitty window: let kitty have it
+        self.assertFalse(self.key(ord("a"), "a"))
+        self.assertEqual((tb._menu, len(self.orig_keys)), ({}, 3))
+        self.focused = 1
+        tm, b, st = self.open_menu()
+        with mock.patch.object(tb, "_menu_side", side_effect=RuntimeError):
+            self.key(self.DOWN)
+            self.key(self.DOWN)
+            self.assertFalse(self.key(self.LEFT))                    # a failing menu never holds the keys
+        self.assertEqual(tb._menu, {})
+
+    def test_a_held_key_that_closed_it_repeats_nowhere(self):
+        tb = self.tb
+        for close in ((self.ESC, ""), (ord("y"), "y")):
+            tm, b, st = self.open_menu()
+            self.assertTrue(self.key(*close))
+            for _ in range(3):
+                self.assertTrue(self.key(*close, action=2))           # its auto-repeats: dropped
+            self.assertEqual(self.orig_keys, [])
+        tm, b, st = self.open_menu()
+        self.key(self.UP)                                            # All cat settings…
+        self.assertTrue(self.key(self.ENTER))
+        self.assertEqual(self.ran, [tb.ACTIONS["settings"]])
+        self.assertTrue(self.key(self.ENTER, action=2))              # held Enter: never into the shell
+        self.assertTrue(self.key(self.ENTER, action=2))
+        self.assertEqual(self.orig_keys, [])
+        self.assertFalse(self.key(self.ENTER))                       # a fresh press: on as usual
+        self.assertFalse(self.key(self.ENTER, action=2))             # and its repeats too
+        self.assertEqual(len(self.orig_keys), 2)
+
+    def test_a_mapped_key_without_modifiers_still_runs(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.shortcut = True
+        self.assertTrue(self.key(self.F1))                           # F1: the shortcut sheet opens
+        self.assertEqual((tb._menu, len(self.orig_keys)), ({}, 1))
+
+    def test_enter_never_does_a_line_the_menu_no_longer_shows(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.key(self.DOWN)
+        self.assertEqual(tb._menu["sel"], ("say", None))
+        layout = tb._menu_layout
+        with mock.patch.object(tb, "_menu_layout", lambda e, w, room, keys=True: layout(e, w, min(room, 4), keys)):
+            d = self.draw(b)                                         # a shorter sidebar: Say something left out
+        self.assertNotIn("say", [tb._menu["entries"][i]["id"] for i in d["shown"]])
+        self.assertIsNone(tb._menu["sel"])
+        with mock.patch.object(tb, "_cat_clicked") as said:
+            self.assertTrue(self.key(self.ENTER))
+        said.assert_not_called()
+        self.assertEqual(tb._menu, {})
+
+    def test_right_clicked_mid_walk_it_waits_by_the_menu(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        floor_y = st["y"]
+        st["path"] = [(st["x"], 40.0)]                               # on its way up to a tab
+        tb._cat_walk_tick()
+        tb._cat_walk_tick.last -= 0.1
+        tb._cat_walk_tick()                                          # a step or two up
+        x, y = st["x"], st["y"]
+        self.assertLess(y, floor_y)
+        self.assertTrue(tb._menu_show(tm))
+        d = self.draw(b)
+        top, bottom, _ = tb._cat_anchor(b, st, here=True)
+        self.assertIsNotNone(d)                                      # drawn by where it is, not where it goes
+        self.assertTrue(d["bottom"] < top or d["top"] > bottom)
+        for _ in range(3):
+            tb._cat_walk_tick.last -= 0.1
+            tb._cat_walk_tick()
+        self.assertEqual((st["x"], st["y"]), (x, y))                 # it waits while the menu is open
+        self.assertIsNotNone(st.get("paused"))
+        start = (st.get("climb") or {}).get("start")
+        st["paused"] -= 5.0                                          # the menu was open 5 s
+        tb._menu_hide()
+        tb._cat_walk_tick()
+        self.assertIsNone(st.get("paused"))
+        self.assertIsNotNone(start)
+        self.assertAlmostEqual(st["climb"]["start"] - start, 5.0, delta=0.5)   # its hop goes on from there
+        for _ in range(20):
+            if st.get("climb"):
+                st["climb"]["start"] -= 30.0                         # (time passes: the climb's clock)
+            tb._cat_walk_tick()
+            if not st["path"]:
+                break
+        self.assertEqual((st["path"], st["y"]), ([], 40.0))          # and it gets there
+
+    def test_a_failed_note_is_written_at_the_next_tick(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        tb._menu_show(tm)
+        self.draw(b)
+        path = os.path.join(self.tmp.name, "state", "menu.txt")
+        with mock.patch.object(tb, "_write_atomic", side_effect=OSError):
+            tb._menu_tick(time.monotonic())
+        self.assertFalse(os.path.exists(path))
+        tb._menu_tick(time.monotonic())
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("menu: open"))
+        tb._tip_note["text"] = "tab: none\n"
+        with mock.patch.object(tb, "_write_atomic", side_effect=OSError):
+            tb._tip_tick(time.monotonic())
+        tb._tip_tick(time.monotonic())
+        with open(os.path.join(self.tmp.name, "state", "tip.txt")) as f:
+            self.assertEqual(f.read(), "tab: none\n")
+
+    def test_it_holds_the_cat_and_its_news(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        seen = st["seen"]
+        tb._cat["waits"] += 1                                        # a tab starts waiting meanwhile
+        tb._cat_tick_one(tm, b, st, time.monotonic())
+        self.assertEqual((st["seen"], st["bubble"], st["path"]), (seen, None, []))   # no bubble, no walk yet
+        tb._menu_hide()
+        tb._cat_talk["tip_at"] = time.monotonic() + 1e6
+        tb._cat_tick_one(tm, b, st, time.monotonic())
+        self.assertNotEqual(st["seen"], seen)                        # after: its news
+
+    def test_fits_every_sidebar_and_keeps_settings(self):
+        tb = self.tb
+        entries = tb._menu_entries()
+        for width in range(5, 41):
+            for room in (1, 3, 6, 9, 14, 40):
+                lines, shown = tb._menu_layout(entries, width, room)
+                where = (width, room)
+                self.assertLessEqual(len(lines), room, where)
+                for segs in lines:
+                    self.assertEqual(sum(tb._cells(t) for _, t, _ in segs), width, where)
+                if room >= 3:
+                    self.assertIn("settings", [entries[i]["id"] for i in shown], where)
+        lines, shown = tb._menu_layout(entries, 31, 99)
+        self.assertEqual(len(shown), len(entries))
+        self.assertIn("Esc", self.text(lines)[-1])
+
+    def test_readable_in_both_themes(self):
+        tb = self.tb
+        from test_tab_bar import rgb_pairs
+        for theme in (tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(tb, "_theme", lambda t=theme: dict(t)):
+                for name, sgr in tb._menu_colours().items():
+                    bg, fg = rgb_pairs(sgr)
+                    self.assertGreaterEqual(tb._contrast(fg, bg), 4.5, name)
+
+    def test_menu_txt_is_written_by_the_timer_not_while_drawing(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        tb._menu_show(tm)
+        with mock.patch.object(tb, "_write_atomic") as write:
+            self.draw(b)
+            write.assert_not_called()                                # no file I/O in a redraw
+        self.assertTrue(self.drawn)
+        tb._menu_tick(time.monotonic())
+        with open(os.path.join(self.tmp.name, "state", "menu.txt")) as f:
+            note = f.read()
+        self.assertTrue(note.startswith("menu: open above\n"))
+        self.assertRegex(note, r"\nclick size small: \d+ \d+\n")
+        tb._menu_hide()
+        tb._menu_tick(time.monotonic())
+        with open(os.path.join(self.tmp.name, "state", "menu.txt")) as f:
+            self.assertEqual(f.read(), "menu: closed\n")
+
+    def test_the_cat_face_opens_it_too_and_a_tooltip_closes_it(self):
+        tb = self.tb
+        b = sidebar(5)
+        tm = FakeTabManager([FakeTab()])
+        tm.tab_bar = b
+        self.boss.all_tab_managers = [tm]
+        self.boss.active_tab_manager = tm
+        st = tb._cat_state(b)
+        st["mode"] = "text"
+        tb._buttons.setdefault("cat_by", {})[1] = (20, 24)            # the face at the end of "+ New tab"
+        new = b.tab_extents[-1]
+        y = new.y.start * 20 + 10
+        self.assertTrue(self.click(tm, 220, y, 1))
+        self.assertTrue(tb._menu)
+        d = self.draw(b)
+        self.assertTrue(d["top"] > new.y.start or d["bottom"] < new.y.start)   # not over the face
+        tb._tip_show(tm, tm.tabs[0].id)                              # a right-click on a tab: one popup at a time
+        self.assertEqual(tb._menu, {})
+        tb._cat_hidden = lambda: True                                # kitty-cat off: nothing to right-click
+        self.assertFalse(tb._menu_show(tm))
 
 
 if __name__ == "__main__":

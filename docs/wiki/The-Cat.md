@@ -38,16 +38,26 @@ its sidebar) the cat face below is back. A new size takes effect at once, withou
 disappearing for a moment. While the experimental floating cat (`cat-float.py`) is out
 on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.
 
-**Click it** and its speech bubble floats above it (and moves with it, clear of the sidebar's
-edges, as big as its words need). Once Nine sits by a tab it points at, the bubble never covers
-that tab, and covers as few other tabs as it can: above or below the cat, or slid a little further off past the
-next tab with its tail reaching across, over empty rows or **+ New tab** rather than your tabs.
+**Click it** and its speech bubble floats above it (and moves with it along the floor, clear of the
+sidebar's edges, as big as its words need). When Nine goes up to a tab it talks about, the bubble
+opens where it will be once Nine sits there and stays put while the cat walks and hops up to it (Nine
+passes in front of it on the way), and its tail comes when the cat arrives: nothing bobs. There it
+touches the cat, above or below it: never over the tab it points at, never over the tab you're in
+(where its **×** is) when a side keeps off it, and over as few other tabs' names as it can (a
+neighbour's folder line, empty rows or **+ New tab** rather than your tabs). It is never slid away from the cat,
+so its tail never reaches across a tab. Where no side keeps off the first row of the tab you're in
+(by a tab near the top, or in a cramped sidebar), the bubble is made narrower, so that tab's **×**
+stays in sight and clickable.
 In it: what needs you first, then
 today's quest, a tip, a joke and a word of the day. **Go there ↵** goes to the tab it's about,
 **Next tip ›** (named after what comes next) moves on, **×** in the top right corner closes it, and a
-click anywhere else in the sidebar does too. The words come out letter by letter while its mouth
-moves. It walks forward through new lines and never repeats one it just said; at the end it says
-"That's all I've got for now".
+click anywhere else in the sidebar does too. The words come out a word at a time, the way it says
+them (a short line a little quicker, a short breath after a full stop or a comma), while its mouth
+moves with the syllables; the bubble keeps its size from the first word, so nothing jumps. The title
+is in the line's colour (amber needs you, red an error, green done…), deepened where needed so it
+reads at 5.5:1 or more on the bubble in both themes; the words are the terminal's own text colour, the
+count and × a quieter grey (still 4.5:1 or more). It walks forward through new lines and never repeats
+one it just said; at the end it says "That's all for now".
 
 **It speaks up** by itself too, briefly: when a tab starts waiting or finishes, when you earn a badge,
 and now and then with a tip of the day. Each thing once (it remembers the last lines it said, a tip
@@ -68,6 +78,32 @@ kitty-cat off | on                 # hide the cat, or bring it back (at once, no
 
 The settings list (**Ctrl+Shift+F2**) has the same six rows: **The cat**, **Cat size**, **Cat is**,
 **The cat talks**, **Cat sounds**, **Eyes follow the mouse**.
+
+**Right-click it** for a menu of its own, next to it (above it on the floor; it never covers the cat),
+each line showing what is set now with a ✓:
+
+| Line | Does |
+| --- | --- |
+| Say something | opens its bubble, as a click on it does |
+| Talks ✓on events off | how much it says by itself (`kitty-cat talk`) |
+| Meows ✓on off | its meows (`kitty-cat sounds`) |
+| Eyes follow mouse ✓on off | `kitty-cat eyes` |
+| Size small medium ✓large | `kitty-cat size` |
+| Nine is ✓she he | `kitty-cat gender` |
+| Hide Nine | `kitty-cat off`; **⚙** (The cat) or `kitty-cat on` brings it back |
+| All cat settings… | the settings list, as **⚙** does |
+
+Click a value (or an action) and it's done, and the menu closes; a click on a setting's name takes
+its next value. The keys work too while it's open: **↑/↓** choose a line, **←/→** a value on it,
+**Enter** does it. **Esc**, a click anywhere else, another window or 20 seconds close it without
+changing anything. A kitty shortcut (**F1**, **Ctrl+Tab**…) still runs, and closes the menu.
+Any other key closes it too and is dropped, held down or not (ordinary typing doesn't reach the
+terminal); what you type after that goes to the terminal as usual. Text from an input method (IME:
+Chinese, Japanese, compose sequences) is written to the terminal by kitty before NineLives sees it,
+so it can still get there while the menu is open. It writes the same files as `kitty-cat` and the settings list, so all three always agree.
+In a short or narrow sidebar the menu leaves out the hints, uses shorter names and puts the values
+on a line of their own; with even less room it drops the lines you need least (**All cat
+settings…** always stays). The cat face at the end of **+ New tab** has the same menu.
 
 How the eyes know where the pointer is: kitty tells the sidebar nothing about the pointer over it
 (except while you drag a tab or the cat), but every terminal window remembers the cell the pointer
@@ -138,13 +174,19 @@ the current tab, drawn, with a speech bubble. It says what needs you first, then
 
 | It says | When | Enter |
 | --- | --- | --- |
-| *Tab 7 "Migrate database schema to v2" is waiting for you. Go there?* | a tab waits for you (*Two tabs are waiting…* for more; the one that started waiting last is named first) | opens the tab named in the bubble |
-| *Tab 8 "Deploy to staging" stopped with an error. Go there?* | a tab failed | goes there |
-| *Two tabs finished: tab 6 "Write release notes" and 9. Go to tab 6?* | tabs finished and you haven't looked yet | goes to the first |
-| *Good afternoon! It's Thursday, November 26. Nothing needs you right now. Two tabs are working.* | nothing waits, failed or finished | the next line |
-| *You earned the Zoom Lens badge today: ★ 5 of 16, rank House Cat.* | you earned a badge today | the F1 sheet |
-| *Ctrl+Alt+Z zooms one pane to full size (again to go back). Use it once to earn the Zoom Lens badge.* | today's quest | the F1 sheet |
-| a **tip**, a **joke** and a **word of the day** | last, each while there is one you haven't dismissed | the next line |
+| *Tab 7 "Migrate database schema to v2" needs you. Go there?* | a tab waits for you (*Two tabs need you…* for more; the one that started waiting last is named first) | opens the tab named in the bubble |
+| *Tab 8 "Deploy to staging" hit an error. Go there?* | a tab failed | goes there |
+| *Two tabs are done: tab 6 "Write release notes" and 9. Go to tab 6?* | tabs finished and you haven't looked yet | goes to the first |
+| *Good afternoon! Nothing needs you right now. Two tabs are working.* | nothing waits, failed or finished | the next line |
+| *You earned the Zoom Lens badge! ★ 5 of 16, rank House Cat.* | you earned a badge today | the F1 sheet |
+| *Ctrl+Alt+Z zooms one pane to full size (again to go back). Try it once for the Zoom Lens badge.* | today's quest | the F1 sheet |
+| a **tip**, a **joke** and a **word** of the day | last, each while there is one you haven't dismissed | the next line |
+
+A long tab name is cut after a word (*"Refactor the authentication…"*), so a line stays a quick read.
+Here it always says it the plainest way; the sidebar's cat, speaking up by itself, takes turns with a
+few livelier ones (*Psst, tab 7 "Migrate…" has a question.*, *Ta-da! Tab 6 "Write release notes"
+finished.*, *Hiss! Tab 8 "Deploy to staging" stopped with an error.*), never the same words twice in a
+row, always naming the tab and what happened.
 
 The tip comes from the same pool as the tips under your shell prompt; the joke and the word (a
 terminal word explained plainly, like *socket* or *scrollback*) are the cat's own. Each is picked by the
@@ -159,7 +201,7 @@ dismissed. Dismiss every tip (or joke, or word) with **d** and that card no long
 | **d** | don't suggest this one again (tips, jokes, words, the quest, a badge; not news about your tabs). Kept in `~/.local/state/ninelives/cat-helper-hidden`: delete a line there to get it back |
 | **Esc**, **q** | close (so does Ctrl+Alt+C, or the × in the bubble's corner) |
 
-The buttons in the bubble are filled chips (the action in the accent colour, Next in the selection colour, × in the corner) and work with a click, and clicking the drawn cat gets the next line (it winks).
+The buttons in the bubble are filled chips (the action in the accent colour, Next in the selection colour, × in the corner; in the sidebar's bubble the Next chip is a shade deeper so its edge shows on the card) and work with a click, and clicking the drawn cat gets the next line (it winks).
 In a narrow bubble the buttons take shorter words (`Close ×` becomes `×`, then `Go ↵`, `Shortcuts ↵`,
 `›`), so none of them drops off; in a very short window the text gets shorter and the buttons stay.
 
@@ -175,7 +217,7 @@ needs installing. The helper shows the smallest that is at least as big as the c
 only ever scales it down and it stays sharp with big text or on a 2× screen. The bubble's tail points
 at the cat: from its left side when the cat sits beside it; in a narrow window the cat sits above its
 bubble and the tail comes up from the bubble's top; in a very small one the bubble shows alone.
-`kitty-cat off` hides the sidebar's cat, so there is nothing to click; Ctrl+Alt+C still calls it.
+`kitty-cat off` (or **Hide Nine** in its right-click menu) hides the sidebar's cat, so there is nothing to click; Ctrl+Alt+C still calls it.
 
 ```bash
 kitty-cat          # show this list
