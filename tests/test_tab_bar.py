@@ -810,6 +810,25 @@ class SpaceBetweenTabs(TabBarCase):
         for y in (0, 9, 10, 11):                             # the search row, "+ New tab", the floor
             self.assertEqual(str(self.Line(grid[y])), "x" * 31)
 
+    def test_a_drags_drop_marker_is_drawn_again_after_folding(self):
+        """kitty draws a tab drag's drop marker as it lays the sidebar out; with no blank row free it
+        goes on the last tab's last row, which folding then clears: it's drawn again after."""
+        b, grid = self.bar([(-2, 0, 0), (1, 1, 2), (2, 3, 4), (3, 5, 6), (-1, 7, 8)])
+        calls = []
+        b.tab_drop_insert_before = 99                       # (dropped after the last tab)
+        b.window_drop_insert_before = None
+        b.draw_drop_insert_marker = lambda: calls.append(list(map(list, grid[6])))
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(all(c[0] == " " for c in calls[0]))  # drawn after the row was folded
+        calls.clear()
+        b.tab_drop_insert_before = None                     # no drag: not drawn
+        b2, grid2 = self.bar([(-2, 0, 0), (1, 1, 2), (2, 3, 4), (3, 5, 6), (-1, 7, 8)])
+        b2.tab_drop_insert_before = b2.window_drop_insert_before = None
+        b2.draw_drop_insert_marker = lambda: calls.append(1)
+        self.tb._space_tabs(b2, b2.last_laid_out_tabs)
+        self.assertEqual(calls, [])
+
     def test_one_line_tabs_and_a_lone_entry_are_left_alone(self):
         b, grid = self.bar([(1, 0, 0), (2, 1, 1), (3, 2, 2)])
         self.tb._space_tabs(b, b.last_laid_out_tabs)

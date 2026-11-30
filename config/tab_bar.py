@@ -1475,6 +1475,9 @@ def _space_tabs(bar, data=()) -> None:
             c.bg = kt.as_rgb(bg)
             line.apply_cursor(c, 0, s.columns, True)   # every column, the last one too; no text left
             folded.append(e.y.end)
+        if folded and (getattr(bar, "tab_drop_insert_before", None) is not None
+                       or getattr(bar, "window_drop_insert_before", None) is not None):
+            bar.draw_drop_insert_marker()           # kitty drew a drag's drop marker before this: again
     except Exception:
         return
     try:
