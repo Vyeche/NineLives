@@ -28,12 +28,13 @@ plain collar (only the drawing changes: the cat talks as "I", and these pages sa
 - naps from 23:00 to 06:00 when nothing needs you, and after 3 quiet minutes;
 - can be dragged: put it anywhere in the sidebar; it sits there a while, then walks home.
 
-![Nine on the sidebar: tab 4 waits for you with an amber ⚠ block and ⚠1 shows in the search row; Nine has hopped up the sidebar's right edge to tab 4 and points at it with its paw from the right edge, and its speech bubble below it says Tab 4 “Migrate database schema” has a question for you. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
+![Nine on the sidebar: tab 4 waits for you with an amber ⚠ block and ⚠1 shows in the search row; Nine has hopped up the sidebar's right edge to tab 4 and points at it with its paw from the right edge, and its speech bubble below it says Psst, tab 4 “Migrate database schema” has a question. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
 
 It is as big as the floating cat (128 px, as near as whole rows of text get: 6 rows at 20 px), or
 medium or small if you like (`kitty-cat size`, or **Cat size** in the settings list). It stays inside
-the sidebar. A busy sidebar makes it smaller first; when the tabs fill the sidebar it sits small at
-the end of **+ New tab**, and with no room even for that (or on a kitty that can't show pictures in
+the sidebar. A busy sidebar makes it smaller first; it never takes the blank rows between tabs for
+the floor while they fit (only when kitty drops them anyway: [Space between tabs](The-Sidebar#space-between-tabs)), and
+when the tabs fill the sidebar it sits small at the end of **+ New tab**, and with no room even for that (or on a kitty that can't show pictures in
 its sidebar) the cat face below is back. A new size takes effect at once, without the cat
 disappearing for a moment. While the experimental floating cat (`cat-float.py`) is out
 on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.

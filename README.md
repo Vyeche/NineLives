@@ -91,8 +91,9 @@ Waiting, Working or Done tabs, **Enter** to go there.
 **Enter** opens the search box already filtered by what you typed; **+** opens a tab, **⚙** opens the
 settings, **⚠1** (while a tab waits for you) goes to it, **×** closes the tab you're on, and a click on
 a tab goes there. **Right-click** a tab to see what its marks mean, and right-click Nine for its own
-menu (say something, how much it talks, its meows, its size…). A thin line under each tab keeps
-them apart, even in a long list.
+menu (say something, how much it talks, its meows, its size…). A gap in the sidebar's colour keeps
+the tabs apart, even in a long list (when kitty has no room left for its blank rows, each tab but
+yours gives its folder line to the gap).
 
 ![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here; Nine sits on the floor below](docs/images/gifs/buttons.gif)
 

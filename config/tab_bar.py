@@ -812,30 +812,10 @@ def _draw_title(data) -> str:
         "bell": bool(data.get("bell_symbol")), "folder": folder, "branch": branch if tail.startswith(" ⌥") else "",
         "took": took}
     line2 = f"{lead}{folder}{tail}"
-    if not active:
-        # a thin line under each tab (an underline in the border colour, across the whole row), so
-        # the tabs read as tabs even when kitty has no room left for a blank row between them
-        used = INDENT + _cells(_visible(f"{folder}{tail}"))
-        line2 = f"{_border_sgr()}{line2}{' ' * max(0, width - used)}\x1b[24m\x1b[59m"
     return f"{line1}\n{fmt.nobold}{line2}"
 
 
 _shown_marks: dict = {}      # tab id -> what its row shows (for its tooltip: _tip_lines)
-BORDER_CONTRAST = 3.0        # the line under each tab against the sidebar (AGENTS.md: icons 3:1)
-
-
-def _border_rgb() -> tuple:
-    """The line under each tab: the tab text's colour turned down to just above BORDER_CONTRAST
-    on the sidebar (so it shows in both themes, but stays quieter than any text)."""
-    t = _theme()
-    return _quiet(t["inactive_tab_foreground"], t["inactive_tab_background"], BORDER_CONTRAST + 0.1)
-
-
-def _border_sgr() -> str:
-    """Underline on, in the border colour (SGR 58: kitty's underline colour)."""
-    return "\x1b[4m\x1b[58;2;%d;%d;%dm" % _border_rgb()
-
-
 ACTIVITY_DOTS = ("●", "•")   # kitty's "new output" symbol (tab_activity_symbol), old and new
 BRANCH_TTL = 5.0             # seconds a folder's branch is cached (drawing happens many times a second)
 _branches: dict = {}         # folder -> (checked at, branch or "")
@@ -1425,12 +1405,14 @@ def _lay_out(bar, orig, data, mode, pad, a, k) -> tuple:
         if len(bar.tab_extents) < len(padded):
             return r, 0, False
         _unpad(bar)
+        _space_tabs(bar, data)
         _note_close_row(bar, data)
         _note_layout(bar, data, {e.tab_id for e in bar.tab_extents}, [])
         return r, 0, True
     r = orig(bar, data, *a, **k)
     shown = len(bar.tab_extents)                    # kitty kept a line for its red … under these
     if shown >= len(data) or shown < 1:
+        _space_tabs(bar, data)
         _note_close_row(bar, data)
         _note_layout(bar, data, {e.tab_id for e in bar.tab_extents}, [])
         return r, 0, True
@@ -1459,9 +1441,76 @@ def _lay_out(bar, orig, data, mode, pad, a, k) -> tuple:
             bar._vye_hidden = (row, next(t for t, n in nums.items() if n == hidden[0]))
         except Exception:
             pass
+    _space_tabs(bar, data)
     _note_close_row(bar, data)
     _note_layout(bar, data, shown_ids, hidden)
     return r, (len(hidden) if bar._vye_hidden else 0), True
+
+
+def _space_tabs(bar, data=()) -> None:
+    """Space between tabs when kitty has no room left for its blank rows between them (it keeps
+    them while every entry fits with them, else drops them all). Without them the tabs ran
+    together into one block, so each tab other than the current one gives up its folder line to
+    a blank row in the sidebar's own colour, across the sidebar's whole width: every tab is then
+    its name row and a gap again, in the same rows (its click area, the cat's spot by it and the
+    hidden-tabs line stay where they were). The current tab keeps its folder line: its accent
+    colour already sets it apart, and it says where you are. A tab's folder, agent and branch are
+    on its tooltip (right-click). Not while kitty's blank rows are there: they space the tabs."""
+    try:
+        import kitty.tab_bar as kt
+        s = bar.screen
+        ext = sorted((e for e in bar.tab_extents if e.tab_id > PAD_ID), key=lambda e: e.y.start)
+        bar._vye_folded = None
+        if len(ext) < 2 or any(n.y.start > e.y.end + 1 for e, n in zip(ext, ext[1:])):
+            return                                  # kitty's blank rows are there (or one entry)
+        folded = bar._vye_folded = []
+        active = {t.tab_id for t in data if getattr(t, "is_active", False)}
+        bg = kt.color_as_int(bar.draw_data.default_bg)
+        for e in ext:
+            if e.tab_id <= 0 or e.tab_id in active or e.y.end <= e.y.start or not 0 <= e.y.end < s.lines:
+                continue                            # our own rows, the current tab, one-line tabs
+            line = s.line(e.y.end)
+            c = line.cursor_from(0)
+            c.reset_display_attrs()
+            c.bg = kt.as_rgb(bg)
+            line.apply_cursor(c, 0, s.columns, True)   # every column, the last one too; no text left
+            folded.append(e.y.end)
+    except Exception:
+        return
+    try:
+        _space_search_row(bar, ext, bg)
+    except Exception:
+        pass
+
+
+def _space_search_row(bar, ext, bg: int) -> None:
+    """The search row on the sidebar's own colour instead of a tab's (its buttons and field keep
+    theirs), so with kitty's blank rows gone the first tab doesn't run into it: the half row under
+    the buttons is the gap. Only when every half block's fill stands 2:1 from the sidebar's colour:
+    kitty would recolour one that stood out less (text_fg_override_threshold)."""
+    import kitty.tab_bar as kt
+    top = next((e for e in ext if e.tab_id == SEARCH_ROW_ID), None)
+    s = bar.screen
+    if top is None or top.y.end <= top.y.start or not 0 <= top.y.start <= top.y.end < s.lines:
+        return                                      # (no half rows: a one-line search row)
+    side = ((bg >> 16) & 255, (bg >> 8) & 255, bg & 255)
+    card = kt.as_rgb(kt.color_as_int(bar.draw_data.inactive_bg))
+    # (s.line(y) hands back one shared Line object, pointed at row y: use it before the next call)
+    for y in range(top.y.start, top.y.end + 1):
+        line = s.line(y)
+        text = str(line)
+        for x in range(min(len(text), s.columns)):
+            if text[x] in "▄▀":
+                fg = int(line.cursor_from(x).fg)
+                if fg & 255 != 2 or _contrast(((fg >> 24) & 255, (fg >> 16) & 255, (fg >> 8) & 255), side) < 2.05:
+                    return
+    for y in range(top.y.start, top.y.end + 1):
+        line = s.line(y)
+        for x in range(s.columns):
+            c = line.cursor_from(x)
+            if int(c.bg) == card:                   # the row's own colour, not a button's fill
+                c.bg = kt.as_rgb(bg)
+                line.apply_cursor(c, x, 1)
 
 
 def _fit_own_rows(bar, data, cat_mode=None):
@@ -1564,6 +1613,7 @@ THEME_FALLBACK = {
     "active_tab_background": (0xe6, 0x7e, 0x00), "active_tab_foreground": (0x17, 0x14, 0x1f),
     "selection_background": (0x4a, 0x3f, 0x5f), "selection_foreground": (0xf2, 0xef, 0xf7),
     "color3": (0xcf, 0xae, 0x7c), "color7": (0xc8, 0xc3, 0xd2),
+    "tab_bar_background": (0x11, 0x0e, 0x18),
 }
 
 
@@ -1691,14 +1741,12 @@ def _row_colours() -> dict:
         chip_bg, chip_fg = _edge_fill(chip_bg, row_bg, t["foreground"],
                                       (t["selection_foreground"], t["foreground"], t["background"]))
     warn_fg = max((t["background"], t["foreground"]), key=lambda c: _contrast(c, t["color3"]))
-    # typing in the field: the terminal's own pair (an input), a caret in the accent colour, the
-    # words "Search tabs" in a quieter shade while nothing is typed yet
-    ink, paper = t["foreground"], t["background"]
-    if _contrast(ink, paper) < 4.5:
-        ink = max(((0, 0, 0), (255, 255, 255)), key=lambda c: _contrast(c, paper))
-    accent = t["active_tab_background"]
-    if _contrast(accent, paper) < 3:                # the caret is an icon: 3:1 at least
-        accent = ink
+    # typing in the field: the same tall field, a shade nearer the row (so it reads as a field
+    # you're in, not a button), the words in the theme's text colour with a block caret after them,
+    # and a thin accent underline across the field. Its half rows above and below are in its own
+    # fill, never a slab of accent (kitty recolours a half block under 2:1, so the fill keeps EDGE_MIN)
+    paper, ink = _typing_fill(field, (row_bg, t.get("tab_bar_background", row_bg)), t["foreground"])
+    accent = _line_colour(t["active_tab_background"], paper, ink)
     return {
         "row": _sgr_bg(row_bg) + _sgr_fg(row_fg),
         "field": _sgr_bg(field) + _sgr_fg(hint),
@@ -1708,10 +1756,39 @@ def _row_colours() -> dict:
         "input": _sgr_bg(paper) + _sgr_fg(ink),
         "input_hint": _sgr_bg(paper) + _sgr_fg(_quiet(ink, paper, QUIET_TEXT)),
         "caret": _sgr_bg(ink) + _sgr_fg(paper),
+        "focus": "\x1b[4m\x1b[58;2;%d;%d;%dm" % accent, "focus_off": "\x1b[24m\x1b[59m",
         # the fills as (r, g, b), for the half-block rows above and below the buttons (_row_pads)
         "rgb": {"row": row_bg, "field": field, "chip": chip_bg, "warn": t["color3"],
-                "pressed": t["active_tab_background"], "input": accent},
+                "pressed": t["active_tab_background"], "input": paper, "focus": accent},
     }
+
+
+def _typing_fill(field, under, text) -> tuple:
+    """(fill, ink) of the field while you type in it: `field` moved toward the row (under[0]) as far
+    as it can go while it still stands EDGE_MIN apart from each colour in `under` (the row, and the
+    sidebar its lower half row may sit on: _space_search_row), so kitty draws its half rows as they
+    are, and the ink (the theme's text colour, else black or white) reads at 4.5:1 on it."""
+    best = None
+    for i in range(0, 41):
+        c = _mix(field, under[0], i / 40)
+        if min(_contrast(c, u) for u in under) < EDGE_MIN + 0.1:
+            break
+        ink = text if _contrast(text, c) >= 4.5 else max(((0, 0, 0), (255, 255, 255)), key=lambda k: _contrast(k, c))
+        if _contrast(ink, c) >= 4.5:
+            best = (c, ink)
+    if best is None:
+        best = (field, max((text, (0, 0, 0), (255, 255, 255)), key=lambda k: _contrast(k, field)))
+    return best
+
+
+def _line_colour(accent, fill, ink) -> tuple:
+    """The accent as a thin line on `fill`: moved toward `ink` until it stands 2.2:1 apart (kitty's
+    text_fg_override_threshold, 2:1, would recolour a fainter one), so it stays the accent's hue."""
+    for i in range(0, 41):
+        c = _mix(accent, ink, i / 40)
+        if _contrast(c, fill) >= 2.2:
+            return c
+    return ink
 
 
 def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=None, tall=False) -> tuple:
@@ -1791,13 +1868,17 @@ def _field_text(typing: str, label: str, field_w: int, c: dict) -> str:
     cut with …) and a caret after it; with nothing typed yet, the caret and the field's words in a
     quieter shade."""
     room = field_w - 2                             # a cell of margin, then the text, then the caret
+    on, off = c.get("focus", ""), c.get("focus_off", "")   # the accent line across the field
     if not typing:
         hint = label if _cells(label) <= room else ""
-        return c["input"] + " " + c["caret"] + " " + c["input_hint"] + hint + " " * (room - _cells(hint))
+        # (the words in italics too, so they don't read as typed: on the light theme the quieter
+        # shade can't be much quieter and stay 4.5:1)
+        return (on + c["input"] + " " + c["caret"] + " " + c["input_hint"] + "\x1b[3m" + hint + "\x1b[23m"
+                + " " * (room - _cells(hint)) + off)
     shown = typing if _cells(typing) <= room else "…" + typing[-(room - 1):]
     while _cells(shown) > room:                    # wide letters: drop more from the start
         shown = "…" + shown[2:]
-    return c["input"] + " " + shown + c["caret"] + " " + c["input"] + " " * (room - _cells(shown))
+    return on + c["input"] + " " + shown + c["caret"] + " " + c["input"] + " " * (room - _cells(shown)) + off
 
 
 def _row_pads(width: int, fills, rgb: dict, half: str) -> str:
@@ -3008,7 +3089,13 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
                 text += f"drawn name: {_screen_text(bar, crow).strip()}\n"
         if top is not None and mid > top.y.start:  # the half rows above and below the buttons
             text += f"drawn pads: {_screen_text(bar, top.y.start).count('▄')} {_screen_text(bar, mid + 1).count('▀')}\n"
-        text += "border: %d %d %d\n" % _border_rgb()     # the line under each tab (check.sh counts it)
+        # how the tabs are spaced: kitty's blank rows between them, or (no room for those) the rows
+        # each tab gave up to a gap (_space_tabs), and the sidebar's colour they are drawn in
+        import kitty.tab_bar as kt
+        folded = getattr(bar, "_vye_folded", None)
+        text += "spacing: " + ("gaps" if folded is None else " ".join(["folded"] + [str(r) for r in folded])) + "\n"
+        sb = kt.color_as_int(bar.draw_data.default_bg)
+        text += "sidebar: %d %d %d\n" % ((sb >> 16) & 255, (sb >> 8) & 255, sb & 255)
         for row, glyphs in ((mid, "⚠⚙+"), (crow, "×")):
             line = _screen_text(bar, row)
             for ch in glyphs:
@@ -4266,9 +4353,9 @@ def _cat_possible() -> bool:
 
 def _cat_choose(bar, st, hidden: int) -> tuple:
     """(where the cat goes, how many rows to keep free for it) from the sidebar just laid out:
-    "floor" when the tabs leave it FLOOR_ROWS rows at the bottom (kitty's blank lines between the
-    tabs go first if that's what it takes: then the second number says how many rows to keep),
-    "small" at the end of "+ New tab", "text" (the cat face) or "off"."""
+    "floor" when the tabs leave it FLOOR_ROWS rows at the bottom with kitty's blank lines between
+    them, or without those when kitty would drop them anyway (then the second number says how many
+    rows to keep), "small" at the end of "+ New tab", "text" (the cat face) or "off"."""
     if _cat_hidden():
         return "off", 0
     if st.get("failed") or not _cat_possible():
@@ -4280,12 +4367,15 @@ def _cat_choose(bar, st, hidden: int) -> tuple:
     if (not hidden and real and getattr(bar, "tab_bar_align", "start") == "start"
             and real[0].y.start == 0):
         h = sum(e.y.end - e.y.start + 1 for e in real)
-        for rows in _cat_rows_wanted(ch):             # its size, smaller if that's what fits
-            if rows * ch * 1.5 > cols * cw or rows < 2:
-                continue
-            if h + len(real) - 1 + rows <= lines:
+        gaps = len(real) - 1                          # kitty's blank rows between the entries
+        sizes = [r for r in _cat_rows_wanted(ch) if r >= 2 and r * ch * 1.5 <= cols * cw]
+        for rows in sizes:                            # its size, smaller if that's what fits
+            if h + gaps + rows <= lines:
                 st["rows"] = rows
                 return "floor", 0
+        # the floor never costs the blank rows between tabs while they fit (without them the tabs
+        # run together: The Sidebar, "Space between tabs"); only when kitty drops them anyway
+        for rows in (sizes if h + gaps > lines else ()):
             if h + rows <= lines:
                 st["rows"] = rows
                 return "floor", rows

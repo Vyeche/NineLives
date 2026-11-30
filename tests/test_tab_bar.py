@@ -116,10 +116,10 @@ class Fmt:
 
 LIGHT_THEME = {          # cosmic-light.conf's
     "background": (0xf7, 0xf6, 0xf9), "foreground": (0x1c, 0x1a, 0x21),
-    "inactive_tab_background": (0xe2, 0xe1, 0xe6), "inactive_tab_foreground": (0x55, 0x51, 0x5c),
+    "inactive_tab_background": (0xee, 0xed, 0xf1), "inactive_tab_foreground": (0x55, 0x51, 0x5c),
     "active_tab_background": (0x00, 0x52, 0x5a), "active_tab_foreground": (0xff, 0xff, 0xff),
     "selection_background": (0xa9, 0xd0, 0xd4), "selection_foreground": (0x1a, 0x18, 0x1e),
-    "color3": (0x80, 0x62, 0x2a), "color7": (0x5b, 0x57, 0x63),
+    "color3": (0x80, 0x62, 0x2a), "color7": (0x5b, 0x57, 0x63), "tab_bar_background": (0xd4, 0xd3, 0xda),
 }
 
 
@@ -690,6 +690,36 @@ class SearchField(TabBarCase):
             caret, field = rgb_pairs(c["caret"])[0], rgb_pairs(c["input"])[0]
             self.assertGreaterEqual(self.tb._contrast(caret, field), 3)
 
+    def test_typing_keeps_the_tall_field_without_accent_slabs(self):
+        """While you type, the half rows above and below the field are in the field's own fill
+        (never the accent: the owner saw heavy orange bars), the fill stands EDGE_MIN from the row
+        and from the sidebar (so kitty draws the half blocks as they are), and a thin accent
+        underline across the field shows where the keys go."""
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(self.tb, "_theme", lambda t=theme: dict(t)):
+                c = self.tb._row_colours()
+                text, _ = self.tb._row_layout(30, 0, typing="api", tall=True)
+            top, mid, bottom = text.split("\n")
+            fill = rgb_pairs(c["input"])[0]
+            accent = theme["active_tab_background"]
+            self.assertEqual(c["rgb"]["input"], fill)
+            self.assertIn(self.tb._sgr_fg(fill) + "▄", top)
+            self.assertIn(self.tb._sgr_fg(fill) + "▀", bottom)
+            self.assertNotIn(self.tb._sgr_fg(accent), top + bottom)
+            for under in (theme["inactive_tab_background"], theme["tab_bar_background"]):
+                self.assertGreaterEqual(self.tb._contrast(fill, under), self.tb.EDGE_MIN)
+            if theme is self.tb.THEME_FALLBACK:                # (dark: a shade nearer the row than idle)
+                self.assertNotEqual(fill, rgb_pairs(c["field"])[0])
+            # the focus line: an underline in the accent's hue, 2:1 at least on the field (kitty would
+            # recolour a fainter one), from the field's first cell to its last, then off again
+            self.assertTrue(mid.count(c["focus"]) == 1 and c["focus_off"] in mid)
+            line = c["rgb"]["focus"]
+            self.assertGreaterEqual(self.tb._contrast(line, fill), 2.2)
+            inside = mid[mid.index(c["focus"]):mid.index(c["focus_off"])]
+            field_w = len(self.tb._visible(top)[1:].split(" ")[0])          # the half blocks over the field
+            self.assertEqual(self.tb._cells(self.tb._visible(inside)), field_w)   # the whole field
+            self.assertIn("api", self.tb._visible(inside))
+
 
 class TallButtons(TabBarCase):
     """The search row's buttons stand on a half row above and below (▄ / ▀ in their fill)."""
@@ -718,6 +748,106 @@ class TallButtons(TabBarCase):
         self.assertTrue(self.tb._buttons["tall_by"][7])
         self.tb._search_row(30, 7)
         self.assertFalse(self.tb._buttons["tall_by"][7])
+
+
+class SpaceBetweenTabs(TabBarCase):
+    """kitty keeps a blank row between the sidebar's tabs while they all fit and drops them all when
+    they don't. With the blank rows there nothing is drawn between tabs; without them each tab but
+    the current one gives its folder line to a gap in the sidebar's colour, edge to edge."""
+    SIDEBAR, CARD = 0x110e18, 0x26212f
+
+    class Line:
+        """One row of a fake kitty screen: cells of [char, bg, fg]; kitty's Line calls."""
+        def __init__(self, row):
+            self.row = row
+
+        def __str__(self):
+            return "".join(c[0] for c in self.row)
+
+        def cursor_from(self, x):
+            ch, bg, fg = self.row[x]
+            return types.SimpleNamespace(bg=bg, fg=fg, reset_display_attrs=lambda: None)
+
+        def apply_cursor(self, c, at=0, num=1, clear=False):
+            for x in range(at, min(len(self.row), at + num)):
+                self.row[x] = [" " if clear else self.row[x][0], c.bg, c.fg]
+
+    def setUp(self):
+        super().setUp()
+        kt = sys.modules["kitty.tab_bar"]
+        kt.color_as_int = lambda c: c
+        kt.as_rgb = lambda v: (v << 8) | 2
+
+    def bar(self, extents, active=2, lines=30, columns=31, search=None):
+        rgb = lambda v: (v << 8) | 2
+        grid = [[["x", rgb(self.CARD), rgb(0xa59fb3)] for _ in range(columns)] for _ in range(lines)]
+        for y, text, fill in search or ():               # the search row's half rows: ▄/▀ in a fill
+            grid[y] = [[ch, rgb(self.CARD), rgb(fill if ch != " " else self.CARD)] for ch in text.ljust(columns)]
+        R = types.SimpleNamespace
+        screen = R(lines=lines, columns=columns, line=lambda y: self.Line(grid[y]))
+        tabs = [R(tab_id=i, is_active=i == active) for i, _, _ in extents]
+        return R(screen=screen, tab_extents=[R(tab_id=i, y=R(start=a, end=b)) for i, a, b in extents],
+                 last_laid_out_tabs=tabs, draw_data=R(default_bg=self.SIDEBAR, inactive_bg=self.CARD)), grid
+
+    def gap_rows(self, grid):
+        side = (self.SIDEBAR << 8) | 2
+        return [y for y, row in enumerate(grid) if all(c[1] == side and c[0] == " " for c in row)]
+
+    def test_nothing_drawn_while_kittys_blank_rows_are_there(self):
+        b, grid = self.bar([(-2, 0, 0), (1, 2, 3), (2, 5, 6), (3, 8, 9), (-1, 11, 12)])
+        before = [list(map(list, row)) for row in grid]
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(grid, before)
+        self.assertIsNone(b._vye_folded)
+
+    def test_without_them_each_tab_but_the_current_one_gives_its_folder_line_to_a_gap(self):
+        b, grid = self.bar([(-2, 0, 0), (1, 1, 2), (2, 3, 4), (3, 5, 6), (4, 7, 8), (-1, 9, 10),
+                            (self.tb.PAD_ID - 1, 11, 14)])
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(b._vye_folded, [2, 6, 8])          # tabs 1, 3 and 4; not 2 (current)
+        self.assertEqual(self.gap_rows(grid), [2, 6, 8])    # every column, the last one too
+        self.assertEqual(str(self.Line(grid[4])), "x" * 31)  # the current tab keeps its folder line
+        for y in (0, 9, 10, 11):                             # the search row, "+ New tab", the floor
+            self.assertEqual(str(self.Line(grid[y])), "x" * 31)
+
+    def test_one_line_tabs_and_a_lone_entry_are_left_alone(self):
+        b, grid = self.bar([(1, 0, 0), (2, 1, 1), (3, 2, 2)])
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(self.gap_rows(grid), [])
+        b, grid = self.bar([(1, 0, 1)], active=0)
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(self.gap_rows(grid), [])
+        self.assertIsNone(b._vye_folded)
+
+    def test_the_search_row_goes_onto_the_sidebar_colour_with_its_buttons(self):
+        side, card = (self.SIDEBAR << 8) | 2, (self.CARD << 8) | 2
+        pads = [(0, " " + "▄" * 16 + " ▄▄▄", 0x6a6571), (2, " " + "▀" * 16 + " ▀▀▀", 0x6a6571)]
+        b, grid = self.bar([(-2, 0, 2), (1, 3, 4), (2, 5, 6), (-1, 7, 8)], search=pads)
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        for y in (0, 1, 2):
+            self.assertTrue(all(c[1] == side for c in grid[y]), y)   # the row's colour, every column
+        self.assertEqual(grid[0][1][0], "▄")                         # the half blocks stay
+        self.assertEqual(grid[3][0][1], card)                        # tab 1's name row: still a card
+        # a fill kitty would recolour on the sidebar (under 2:1) leaves the row as it was
+        pads = [(0, " ▄▄▄", 0x1a1622), (2, " ▀▀▀", 0x1a1622)]
+        b, grid = self.bar([(-2, 0, 2), (1, 3, 4), (2, 5, 6), (-1, 7, 8)], search=pads)
+        self.tb._space_tabs(b, b.last_laid_out_tabs)
+        self.assertEqual(grid[0][0][1], card)
+
+
+    def test_cards_stand_out_from_the_gaps_in_both_themes(self):
+        """The tabs' colour against the sidebar's (the gaps): enough to read as cards (the light
+        theme's was 1.14:1, too faint), with the tabs' text still 4.5:1 on them."""
+        for name in ("cosmic-dark.conf", "cosmic-light.conf", "dark-theme.auto.conf", "light-theme.auto.conf"):
+            conf = {}
+            with open(os.path.join(HERE, "..", "config", name), encoding="utf-8") as f:
+                for line in f:
+                    k, _, v = line.partition(" ")
+                    if v.strip().startswith("#"):
+                        conf[k] = tuple(int(v.strip()[i:i + 2], 16) for i in (1, 3, 5))
+            card, side = conf["inactive_tab_background"], conf["tab_bar_background"]
+            self.assertGreaterEqual(self.tb._contrast(card, side), 1.2, name)
+            self.assertGreaterEqual(self.tb._contrast(conf["inactive_tab_foreground"], card), 4.5, name)
 
 
 class TabTooltip(TabBarCase):
@@ -758,8 +888,6 @@ class TabTooltip(TabBarCase):
                 for sgr in self.tb._tip_colours():
                     bg, fg = rgb_pairs(sgr)
                     self.assertGreaterEqual(self.tb._contrast(fg, bg), 4.5)
-                t = dict(theme)
-                self.assertGreaterEqual(self.tb._contrast(self.tb._border_rgb(), t["inactive_tab_background"]), 3)
 
     def test_right_click_shows_it_and_any_click_or_key_hides_it(self):
         fdt = sys.modules["kitty.fast_data_types"]
@@ -1085,7 +1213,7 @@ class CatColour(TabBarCase):
         h = lambda x: tuple(int(x[i:i + 2], 16) for i in (1, 3, 5))
         steps = (0, 95, 135, 175, 215, 255)                 # xterm's 256-colour cube (16-231)
         cube = lambda n: (steps[(n - 16) // 36], steps[(n - 16) // 6 % 6], steps[(n - 16) % 6])
-        for pal, bg in ((dark, (0x26, 0x21, 0x2f)), (light, (0xe2, 0xe1, 0xe6))):
+        for pal, bg in ((dark, (0x26, 0x21, 0x2f)), (light, (0xee, 0xed, 0xf1))):
             for sgr in set(self.tb.CAT_COLOUR.values()) - {""}:
                 if sgr.startswith("\x1b[38;5;"):
                     n = int(sgr[7:-1])
@@ -1811,11 +1939,9 @@ class Draw(TabBarCase):
         plain1 = self.strip(line1)
         self.assertTrue(plain1.startswith(" 12   Write release notes"), plain1)
         self.assertEqual(self.strip(line2).rstrip(), "      work/beta")
-        # a thin line under the tab: underlined in the border colour across the whole row, and off
-        # again at the end (kitty fills the next tab's rows with what's left on)
-        self.assertIn(self.tb._border_sgr(), line2)
-        self.assertTrue(line2.endswith("\x1b[24m\x1b[59m"), line2)
-        self.assertEqual(self.tb._cells(self.strip(line2)), 30)
+        # no line under the tab any more (the gaps between tabs, or _space_tabs, set them apart)
+        self.assertNotIn("\x1b[4m", out)
+        self.assertNotIn("\x1b[58", out)
 
     def test_long_names_fit_the_sidebar(self):
         a = FakeTab()

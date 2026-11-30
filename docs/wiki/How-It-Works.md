@@ -81,7 +81,7 @@ if not.
 | Patch | Why |
 | --- | --- |
 | `TabManager.handle_tab_bar_mouse` | drag tabs inside the sidebar on Wayland (COSMIC ignores kitty's compositor drag); clicks on our buttons, the cat and its bubble; carrying the cat (a press on it tells kitty a drag started, so the mouse's moves come) |
-| `TabBar.update_vertical` | the gap row under a tab belongs to that tab, for clicks and drags; after each sidebar layout, the drawn cat's place (the floor, small by "+ New tab", or its face) and its pictures put back |
+| `TabBar.update_vertical` | the gap row under a tab belongs to that tab, for clicks and drags; after each sidebar layout, the drawn cat's place (the floor, small by "+ New tab", or its face) and its pictures put back; when kitty dropped its blank rows between tabs, `_space_tabs` clears each other tab's folder line to the sidebar's colour in kitty's cells (`Line.apply_cursor`, every column), and puts the search row on that colour |
 | `TabManager.tab_bar_data` | the search field and buttons on top; "+ New tab" label, the cat (a click on it opens the helper cat), the quest line |
 | `Boss.dispatch_action` | notice shortcuts for quests |
 | `Boss.dispatch_possible_special_key` | typing in the search field: kitty offers every key press here before the window gets it (`keys.c`, `on_key_input`; a True answer keeps the key, and its release, from the window). While the field is on, the keys go into it; a kitty shortcut still runs (and puts the button back), anything else is dropped. Off at once when the tab, window or focus changes, after 30 s without a key, or if the hook fails |
