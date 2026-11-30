@@ -22,7 +22,7 @@ skip() { printf '  \e[2mskip  %s\e[0m\n' "$1"; }
 echo "Syntax"
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 - <<'EOF' 2>&1
 import ast, sys
-for f in ("config/tab_bar.py", "config/tab-finder.py", "config/settings.py", "config/command_title.py", "config/cat-helper.py", "scripts/make-sounds.py", "scripts/make-cat.py", "scripts/vmouse.py", "tests/live_agent_lookup.py"):
+for f in ("config/tab_bar.py", "config/tab-finder.py", "config/settings.py", "config/command_title.py", "config/cat-helper.py", "scripts/make-sounds.py", "scripts/make-cat.py", "scripts/vmouse.py", "tests/live_agent_lookup.py", "tools/cat-mcp/server.py"):
     ast.parse(open(f, encoding="utf-8").read(), f)
 EOF
 )"; then ok "python parses"; else fail "python: $out"; fi
