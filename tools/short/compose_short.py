@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """compose_short.py — put the takes from capture.sh together into a vertical YouTube Short.
 
-    python3 tools/short/compose_short.py WORK_DIR OUT.mp4 [--thumb THUMB.png] [--no-music] [--preview T ...]
+    python3 tools/short/compose_short.py WORK_DIR [OUT.mp4] [--cut v16|v15] [--thumb THUMB.png]
+        [--thumb-wide WIDE.png] [--srt CAPTIONS.srt] [--no-music] [--preview T ...]
 
 Reads WORK_DIR/take*.meta.json and the takes' .mkv (see capture.sh) and writes a 1080x1920 H.264 +
 AAC MP4 at 30 fps: captions on top, the test kitty's window in the middle (1:1, no scaling), and
@@ -12,7 +13,10 @@ kitty's stubs logged them, at the volume it asked for, over an original music be
 same synth as the sounds; --no-music leaves it out) that ducks under each sound. The mix is raised
 with one static gain (and, only if the peaks need it, a light limiter) to about -14 LUFS with true
 peak <= -1 dBTP.
---preview T writes WORK_DIR/preview-T.png (one composed frame at T seconds) and exits.
+--preview T writes WORK_DIR/preview-T.png (one composed frame at T seconds) and exits. --thumb writes
+a 9:16 cover, --thumb-wide a 16:9 one, --srt the captions as SubRip (without OUT.mp4: only those).
+Clicks logged by capture.sh's clickat show as a ring that spreads from the pointer (two for a
+right-click), on the window and in the close-up.
 Needs ffmpeg, numpy and pycairo (python3-cairo)."""
 import argparse
 import json
@@ -33,14 +37,30 @@ RATE = 48000
 FONT = "DejaVu Sans"
 MONO = "DejaVu Sans Mono"
 
-# The cut: which part of each take to keep (seconds; "end" is the take's end event).
-EDIT = [
-    {"take": "take1", "start": 0.0, "end_before": 0.5},
-    {"take": "take2", "start": 0.0, "end_before": 0.4},
-    {"take": "take3", "start": 0.0, "end_before": 0.4},
-]
+# The cuts: which takes, and which part of each to keep (seconds; "end" is the take's end event), and
+# the cover: a frame of one take (just before its first event of that kind, plus `shift` seconds)
+# under a headline. v16 (the default): what's new in v1.5.0–v1.6.1; v15: the first Short.
+CUTS = {
+    "v16": {"edit": [{"take": "search", "start": 0.0, "end_before": 0.4},
+                     {"take": "menu", "start": 0.0, "end_before": 0.4},
+                     {"take": "climb", "start": 0.0, "end_before": 0.4},
+                     {"take": "marks", "start": 0.0, "end_before": 0.4}],
+            "thumb": {"take": "climb", "event": "click", "shift": -0.8,
+                      "headline": ("NineLives 1.6:", "Nine's new tricks")},
+            # (only four sounds in 48 s: their loudness over the whole cut is low, so the bed goes
+            # further under it, or the quiet mrrp barely rises over the music)
+            "music_under": 10.0},
+    "v15": {"edit": [{"take": "take1", "start": 0.0, "end_before": 0.5},
+                     {"take": "take2", "start": 0.0, "end_before": 0.4},
+                     {"take": "take3", "start": 0.0, "end_before": 0.4}],
+            "thumb": {"take": "take1", "event": "key", "shift": -0.25,
+                      "headline": ("Meet Nine, the cat", "that watches your tabs."), "accent": False,
+                      "footer": False}},
+}
+EDIT = CUTS["v16"]["edit"]
+CLICK_RING = 0.6         # how long a click's ring spreads and fades (s)
 END_CARD = 3.6           # seconds
-MUSIC_UNDER = 6.0        # the music bed's loudness under the sounds' (dB)
+MUSIC_UNDER = 6.0        # the music bed's loudness under the sounds' (dB; a cut may say otherwise)
 DUCK = 8.0               # and how far it dips around each sound (dB)
 GITHUB = "github.com/Vyeche/NineLives"
 NINE = os.path.join(REPO, "config", "cat", "384", "wave.png")   # Nine waving, for the end card
@@ -139,7 +159,7 @@ def restart_hold(seg, local: float, frame: np.ndarray) -> np.ndarray:
 
 def timeline(segs: list) -> dict:
     """Captions, key presses, close-up targets and sounds on the Short's clock."""
-    caps, keys, focus, sounds, pointer = [], [], [], [], []
+    caps, keys, focus, sounds, pointer, clicks = [], [], [], [], [], []
     for s in segs:
         m, off = s["meta"], s["at"] - s["t0"]
         for ev in m["events"]:
@@ -157,6 +177,9 @@ def timeline(segs: list) -> dict:
                 x0, y0, x1, y1, dur = (float(v) for v in a[:5])
                 pointer.append({"t": t, "from": (x0, y0), "to": (x1, y1), "dur": dur, "seg": s,
                                 "linear": a[5:6] == ["linear"]})
+            elif ev["kind"] == "click" and len(ev["args"].split()) >= 2:   # clickat: x y [left|right]
+                a = ev["args"].split()
+                clicks.append({"t": t, "at": (float(a[0]), float(a[1])), "right": a[2:3] == ["right"], "seg": s})
             elif ev["kind"] == "focus":
                 old = m.get("crop", [400, 300])         # (the first Short's takes: a width at most)
                 box = (ev["x"], ev["y"], ev.get("w", old[0]), ev.get("h", old[1]), ev.get("zoom", ZOOM))
@@ -167,8 +190,28 @@ def timeline(segs: list) -> dict:
                 sounds.append({"t": t, "file": snd["file"], "volume": snd["volume"]})
     total = segs[-1]["at"] + segs[-1]["t1"] - segs[-1]["t0"]
     caps.append({"t": total, "text": "", "keys": "", "end": True})
-    return {"caps": caps, "keys": keys, "focus": focus, "sounds": sounds, "pointer": pointer, "total": total,
-            "duration": total + END_CARD}
+    return {"caps": caps, "keys": keys, "focus": focus, "sounds": sounds, "pointer": pointer, "clicks": clicks,
+            "total": total, "duration": total + END_CARD}
+
+
+def clicks_at(tl: dict, t: float, seg) -> list:
+    """The clicks whose ring shows at t: (x, y, k from 0 to 1, right-click?)."""
+    return [(c["at"][0], c["at"][1], (t - c["t"]) / CLICK_RING, c["right"]) for c in tl.get("clicks", [])
+            if c["seg"] is seg and 0 <= t - c["t"] < CLICK_RING]
+
+
+def draw_click(cr, x: float, y: float, k: float, right: bool, scale: float = 1.0):
+    """A click: a dot that lands and a ring that spreads and fades; a right-click two rings."""
+    a = 1 - ease(k)
+    if k < 0.25:
+        cr.set_source_rgba(*ORANGE, 0.85 * (1 - k / 0.25))
+        cr.arc(x, y, 9 * scale, 0, 2 * math.pi)
+        cr.fill()
+    cr.set_source_rgba(*ORANGE, a)
+    cr.set_line_width(4.5 * scale)
+    for r in ((12, 40), (6, 26)) if right else ((12, 40),):
+        cr.arc(x, y, (r[0] + (r[1] - r[0]) * ease(k)) * scale, 0, 2 * math.pi)
+        cr.stroke()
 
 
 def pointer_at(tl: dict, t: float, seg):
@@ -289,9 +332,13 @@ def draw_caption(cr, tl: dict, t: float):
         if len(lines) <= 2:
             break
     y = CAPTION_TOP + 62 + rise + (0 if len(lines) > 1 or c["keys"] else 34)
+    step = 80
+    if c["keys"] and len(lines) > 1:            # two lines and keycaps: smaller and higher, so the
+        font(cr, min(size, 58))                 # keycaps stay clear of the window
+        y, step = CAPTION_TOP + 16 + rise, 70
     for line in lines:
         centered(cr, line, y, alpha=a)
-        y += 80
+        y += step
     if c["keys"]:
         pressed = 0.0
         for k in tl["keys"]:
@@ -444,11 +491,32 @@ def compose(canvas: np.ndarray, surf, frame: np.ndarray, box: tuple, tl, t, extr
     cr.line_to(close_x + ow, close_y)
     cr.stroke()
     p = pointer_at(tl, t, seg) if seg is not None else None
-    if p:                                       # a ring round the pointer on the window
+    sx, sy = ow / cw, oh / ch                   # the window's px → the close-up's
+
+    def inside(x, y):
+        return x0 <= x < x0 + cw and y0 <= y < y0 + ch
+    if p:                                       # a ring round the pointer on the window, and in the close-up
         cr.set_source_rgba(*ORANGE, 0.9 * p[2])
         cr.set_line_width(4)
         cr.arc(p[0], APP_Y + p[1], 22, 0, 2 * math.pi)
         cr.stroke()
+        if inside(p[0], p[1]):
+            cr.save()
+            rounded(cr, close_x, close_y, ow, oh, 18)
+            cr.clip()
+            cr.set_source_rgba(*ORANGE, 0.9 * p[2])
+            cr.set_line_width(4)
+            cr.arc(close_x + (p[0] - x0) * sx, close_y + (p[1] - y0) * sy, 22 * min(2.0, sx), 0, 2 * math.pi)
+            cr.stroke()
+            cr.restore()
+    for x, y, k, right in (clicks_at(tl, t, seg) if seg is not None else []):   # each click, both places
+        draw_click(cr, x, APP_Y + y, k, right)
+        if inside(x, y):
+            cr.save()
+            rounded(cr, close_x, close_y, ow, oh, 18)
+            cr.clip()
+            draw_click(cr, close_x + (x - x0) * sx, close_y + (y - y0) * sy, k, right, min(2.0, sx))
+            cr.restore()
     draw_brand(cr)
     if extra:
         extra(cr)
@@ -589,9 +657,15 @@ def mix(tl: dict, work: str, music: bool = True) -> str:
 
 # ---------- main ----------
 
-def render(work: str, out: str, thumb: str = "", preview=None, music: bool = True):
+def render(work: str, out: str, thumb: str = "", preview=None, music: bool = True, cut=None,
+           thumb_wide: str = "", srt: str = ""):
+    cut = cut or CUTS["v16"]
     segs = load_takes(work)
     tl = timeline(segs)
+    if srt:
+        write_srt(tl, srt)
+    if thumb_wide:
+        make_wide_thumb(segs, thumb_wide, cut["thumb"])
     bg = background()
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     canvas = np.ndarray((H, W, 4), np.uint8, surf.get_data())
@@ -609,7 +683,9 @@ def render(work: str, out: str, thumb: str = "", preview=None, music: bool = Tru
             surf.write_to_png(os.path.join(work, f"preview-{t:05.2f}.png"))
         return
     if thumb:
-        make_thumb(segs, tl, bg, surf, canvas, thumb)
+        make_thumb(segs, tl, bg, surf, canvas, thumb, cut["thumb"])
+    if not out:
+        return
     audio = mix(tl, work, music)
     n_frames = int(round(tl["duration"] * FPS))
     enc = subprocess.Popen(
@@ -652,18 +728,22 @@ def render(work: str, out: str, thumb: str = "", preview=None, music: bool = Tru
         print(f"  sound {s['t']:6.2f}  {s['file']}")
 
 
-def make_thumb(segs, tl, bg, surf, canvas, path):
-    """A still for the video's cover: Nine pointing at the tab that needs you, its bubble said in
-    full (take1, just before Ctrl+Alt+U), with a bigger headline."""
-    s = segs[0]
-    m = s["meta"]
-    key = next(ev["t"] for ev in m["events"] if ev["kind"] == "key")
-    local = max(s["t0"], key - 0.25)
-    frame = take_frame(s, local)
+def thumb_frame(segs, spec):
+    """The cover's take, the moment in it and that frame (CUTS' "thumb")."""
+    s = next(g for g in segs if g["meta"]["take"] == spec["take"])
+    at = next(ev["t"] for ev in s["meta"]["events"] if ev["kind"] == spec["event"])
+    local = max(s["t0"], at + spec["shift"])
+    return s, local, take_frame(s, local)
+
+
+def make_thumb(segs, tl, bg, surf, canvas, path, spec):
+    """A 9:16 still for the Short's cover (YouTube takes one, 9:16 recommended): the cut's chosen
+    moment (v16: Nine by the tab that needs you, its bubble said in full) under a bigger headline."""
+    s, local, frame = thumb_frame(segs, spec)
     canvas[:] = bg
 
     def headline(cr):
-        lines = ("Meet Nine, the cat", "that watches your tabs.")
+        lines = spec["headline"]
         size = 84
         while size > 50:                        # as big as fits across
             font(cr, size)
@@ -671,25 +751,149 @@ def make_thumb(segs, tl, bg, surf, canvas, path):
                 break
             size -= 4
         y = CAPTION_TOP + 70
-        for line in lines:
-            centered(cr, line, y)
+        for i, line in enumerate(lines):
+            centered(cr, line, y, colour=ORANGE if i == 0 and spec.get("accent", True) else TEXT)
             y += size + 16
     compose(canvas, surf, frame, focus_at(tl, s["at"] + local - s["t0"], s), tl, 0, extra=headline, seg=s)
+    if spec.get("footer", True):                # under the close-up: Nine waving and where to get it
+        cr = cairo.Context(surf)
+        nine = cairo.ImageSurface.create_from_png(NINE)
+        size = 250
+        cr.save()
+        cr.translate((W - size) / 2, CLOSE_BOTTOM + 10)
+        cr.scale(size / nine.get_width(), size / nine.get_height())
+        cr.set_source_surface(nine, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+        font(cr, 44, mono=True)
+        centered(cr, GITHUB, H - 90, colour=TEXT)
+        surf.flush()
     surf.write_to_png(path)
     print(f"wrote {path}")
+
+
+def make_wide_thumb(segs, path, spec):
+    """A 16:9 still (1280x720) for where a wide picture is wanted (a post, a link preview): the same
+    moment's whole sidebar (about 1.5x, smoothly scaled), the headline, the link and Nine waving."""
+    tw, th = 1280, 720
+    s, local, frame = thumb_frame(segs, spec)
+    cells = s["meta"]["cells"]
+    sw, sh = cells["cols"] * cells["w"], frame.shape[0]
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, tw, th)
+    cr = cairo.Context(surf)
+    glow = cairo.RadialGradient(tw * 0.62, th * 0.5, 40, tw * 0.62, th * 0.5, 700)
+    glow.add_color_stop_rgb(0, *(BG[j] + 0.07 * ORANGE[j] for j in range(3)))
+    glow.add_color_stop_rgb(1, *BG)
+    cr.set_source(glow)
+    cr.paint()
+    src = np.empty((sh, sw, 4), np.uint8)
+    src[..., :3] = frame[:, :sw, ::-1]
+    src[..., 3] = 255
+    img = cairo.ImageSurface.create_for_data(memoryview(src), cairo.FORMAT_RGB24, sw, sh, sw * 4)
+    zoom = (th - 48) / sh
+    x, y = 40, 24
+    cr.save()
+    rounded(cr, x, y, sw * zoom, sh * zoom, 16)
+    cr.clip()
+    cr.translate(x, y)
+    cr.scale(zoom, zoom)
+    cr.set_source_surface(img, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_BEST)
+    cr.paint()
+    cr.restore()
+    cr.set_source_rgba(*ORANGE, 0.95)
+    cr.set_line_width(3)
+    rounded(cr, x, y, sw * zoom, sh * zoom, 16)
+    cr.stroke()
+    left = x + sw * zoom + 50
+    room = tw - left - 40
+    nine = cairo.ImageSurface.create_from_png(NINE)
+    size = 250
+    cr.save()
+    cr.translate(left + (room - size) / 2, 400)
+    cr.scale(size / nine.get_width(), size / nine.get_height())
+    cr.set_source_surface(nine, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_BEST)
+    cr.paint()
+    cr.restore()
+    yy = 120
+    for i, line in enumerate(spec["headline"]):
+        size = 76
+        while size > 36:
+            font(cr, size)
+            if cr.text_extents(line).x_advance <= room:
+                break
+            size -= 2
+        ext = cr.text_extents(line)
+        cr.set_source_rgba(0, 0, 0, 0.55)
+        cr.move_to(left + (room - ext.x_advance) / 2 + 2, yy + 3)
+        cr.show_text(line)
+        cr.set_source_rgb(*(ORANGE if i == 0 else TEXT))
+        cr.move_to(left + (room - ext.x_advance) / 2, yy)
+        cr.show_text(line)
+        yy += size + 22
+    font(cr, 30, mono=True)
+    ext = cr.text_extents(GITHUB)
+    cr.set_source_rgb(*SOFT)
+    cr.move_to(left + (room - ext.x_advance) / 2, yy + 26)
+    cr.show_text(GITHUB)
+    surf.write_to_png(path)
+    print(f"wrote {path}")
+
+
+def srt_time(t: float) -> str:
+    ms = int(round(max(0.0, t) * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+SOUND_WORDS = {"done": "[soft chime]", "needs-you": "[alert chime]", "error": "[low chime]",
+               "badge": "[badge chime]", "rank": "[rank chime]", "drop": "[soft thud]",
+               "meow": "[Nine: meow]", "mrrp": "[Nine: mrrp]", "purr": "[Nine purrs]"}
+
+
+def write_srt(tl: dict, path: str):
+    """English captions (.srt) timed to the on-screen ones (a "|" break becomes a line break; a key
+    shown as keycaps is added in brackets, and the sounds heard meanwhile on a line of their own),
+    then the end card's lines."""
+    caps = [c for c in tl["caps"] if not c.get("end")]
+    out = []
+    for i, c in enumerate(caps):
+        a = max(0.0, c["t"])
+        b = caps[i + 1]["t"] if i + 1 < len(caps) else tl["total"]
+        text = "\n".join(part.strip() for part in c["text"].split("|"))
+        if c["keys"]:
+            text += f" [{c['keys']}]"
+        heard = [SOUND_WORDS.get(s["file"].split(".")[0].rstrip("-23"), "[a chime]")
+                 for s in tl["sounds"] if a <= s["t"] < b]
+        if heard:                               # what you hear, for anyone who can't
+            text += "\n" + " ".join(dict.fromkeys(heard))
+        out.append((a, b - 0.05, text))
+    out.append((tl["total"], tl["duration"], "NineLives: free & open source,\nfor the kitty terminal. " + GITHUB))
+    with open(path, "w", encoding="utf-8") as f:
+        for n, (a, b, text) in enumerate(out, 1):
+            f.write(f"{n}\n{srt_time(a)} --> {srt_time(b)}\n{text}\n\n")
+    print(f"wrote {path}: {len(out)} captions")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work")
     ap.add_argument("out", nargs="?", default="")
-    ap.add_argument("--thumb", default="")
+    ap.add_argument("--cut", default="v16", choices=sorted(CUTS), help="which Short (default v16)")
+    ap.add_argument("--thumb", default="", help="a 9:16 cover PNG (1080x1920)")
+    ap.add_argument("--thumb-wide", default="", help="a 16:9 cover PNG (1280x720)")
+    ap.add_argument("--srt", default="", help="English captions as SubRip, timed to the on-screen ones")
     ap.add_argument("--preview", type=float, nargs="+")
     ap.add_argument("--no-music", action="store_true", help="only NineLives' sounds, no music bed")
     a = ap.parse_args()
-    if not a.out and a.preview is None:
-        ap.error("OUT.mp4 (or --preview T)")
-    render(a.work, a.out, a.thumb, a.preview, music=not a.no_music)
+    if not (a.out or a.thumb or a.thumb_wide or a.srt) and a.preview is None:
+        ap.error("OUT.mp4 (or --preview T, --thumb, --thumb-wide, --srt)")
+    global EDIT, MUSIC_UNDER
+    EDIT = CUTS[a.cut]["edit"]
+    MUSIC_UNDER = CUTS[a.cut].get("music_under", MUSIC_UNDER)
+    render(a.work, a.out, a.thumb, a.preview, music=not a.no_music, cut=CUTS[a.cut],
+           thumb_wide=a.thumb_wide, srt=a.srt)
 
 
 if __name__ == "__main__":

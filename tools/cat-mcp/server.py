@@ -17,18 +17,23 @@ config and state), and the rules are enforced in code, not left to the caller:
   :97 written here, after checking that an Xvfb of this user serves :97 and that :97 isn't the
   desktop's own $DISPLAY; points outside the hidden screen are refused (never a fallback 0,0);
 - one user of the test kitty at a time: while check.sh, record.sh or tools/short/capture.sh runs
-  (one that isn't driving this server), every tool that touches the test kitty is refused;
+  (other than the run driving this server: its parent processes and what runs under them), every
+  tool that touches the test kitty is refused; and one server session at a time: the first takes a
+  lease (a flock in $XDG_RUNTIME_DIR), held until it stops the kitty or exits;
+- start replaces only a verified leftover test instance (and only when told), never anything else
+  on the socket or :97, and a start that fails part way stops only what it recorded starting;
 - settings are written only in the test kitty's own config folder, never ~/.config/kitty;
 - text typed into a test shell (tab titles, folders, typed text) is limited to a safe set of
   characters, and folders stay under the test kitty's made-up code folder.
 No sound reaches the speakers (test-kitty.sh's stubs log them), nothing takes the desktop's focus.
 
 Files (the test kitty's folder, screenshots, clips) go to $NL_CAT_MCP_DIR (default: a folder under
-$XDG_RUNTIME_DIR, else a fresh private one from mkdtemp), never into the repo; a folder that isn't
-this user's alone (owner, mode 0700) is refused. The test kitty this server started is stopped when
-it exits. Needs kitty, Xvfb and ffmpeg (as test-kitty.sh does).
+$XDG_RUNTIME_DIR, else a fresh private one from mkdtemp); one inside the checkout, or one that isn't
+this user's alone (owner, mode 0700), is refused. The test kitty this session started is stopped when
+it exits (stdin closed, SIGTERM or SIGHUP). Needs kitty, Xvfb and ffmpeg (as test-kitty.sh does).
 """
 import base64
+import fcntl
 import importlib.util
 import json
 import os
@@ -54,6 +59,8 @@ PROC = "/proc"
 SHELLS = ("bash", "sh", "dash", "zsh")
 CAT_CTL = os.path.join(REPO, "tests", "cat_ctl.py")
 _started = {"by_us": False}
+_lease = {"fd": None}           # this session's lease on the test socket and display (take_lease)
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")   # MCP versions this server speaks
 
 
 class Refused(Exception):
@@ -74,12 +81,17 @@ def _json(obj) -> dict:
 
 # ---- folders ------------------------------------------------------------------------------------
 def out_dir() -> str:
-    """The output folder, private to this user: made with mode 0700, and an existing one is used only
-    if it's a real folder (not a link) owned by this user that nobody else can read or write."""
+    """The output folder, private to this user and outside the checkout: made with mode 0700, and an
+    existing one is used only if it's a real folder (not a link) owned by this user that nobody else
+    can read or write."""
     global OUT_DIR
     if not OUT_DIR:
         OUT_DIR = tempfile.mkdtemp(prefix="ninelives-cat-mcp-")
         return OUT_DIR
+    repo = os.path.realpath(REPO)
+    real = os.path.realpath(OUT_DIR)
+    if real == repo or real.startswith(repo + os.sep):
+        raise Refused(f"{OUT_DIR} is inside the checkout; choose a folder outside it (NL_CAT_MCP_DIR)")
     os.makedirs(OUT_DIR, mode=0o700, exist_ok=True)
     st = os.lstat(OUT_DIR)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
@@ -234,17 +246,19 @@ def _script_of(cmd: list):
 
 
 def busy_users() -> list:
-    """Other users of the test kitty running now: [(pid, script)]. A script that is one of this
-    server's own ancestors is the one driving it, so it (and its other processes) don't count."""
+    """Other users of the test kitty running now: [(pid, script)]. A script among this server's own
+    ancestors is the one driving it: it and the processes under it (its subshells) don't count; the
+    same script run separately does."""
     me = os.getpid()
-    mine = set(ancestors(me)) | {me}
-    drivers = {s for s in (_script_of(proc_cmdline(p)) for p in mine) if s}
+    anc = ancestors(me)
+    mine = set(anc) | {me}
+    drivers = {p for p in anc if _script_of(proc_cmdline(p))}
     out = []
     for pid in proc_pids():
         if pid in mine:
             continue
         s = _script_of(proc_cmdline(pid))
-        if s and s not in drivers:
+        if s and not (drivers and drivers & set(ancestors(pid))):
             out.append((pid, s))
     return out
 
@@ -296,6 +310,44 @@ def xvfb_status() -> dict:
     return {"ok": False, "pid": None, "why": f"no Xvfb of this user serves {DISP}"}
 
 
+def lease_path() -> str:
+    """One lease file per user for the test socket and display (they are fixed, so one session at a time)."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    return os.path.join(base, f"ninelives-test-kitty-{os.getuid()}.lease")
+
+
+def take_lease() -> None:
+    """Take this session's lease on the test kitty (an exclusive flock, held until stop or exit), or
+    refuse when another ninelives-cat session holds it. Only the holder may drive, restart or stop it."""
+    if _lease["fd"] is not None:
+        return
+    fd = os.open(lease_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        if os.fstat(fd).st_uid != os.getuid():
+            raise Refused(f"{lease_path()} isn't this user's")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            holder = os.pread(fd, 32, 0).decode(errors="replace").strip() or "?"
+            raise Refused(f"another ninelives-cat session (pid {holder}) holds the test kitty; "
+                          "only one session at a time") from None
+    except BaseException:
+        os.close(fd)
+        raise
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
+    _lease["fd"] = fd
+
+
+def drop_lease() -> None:
+    fd, _lease["fd"] = _lease["fd"], None
+    if fd is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def guard(display: bool = False) -> dict:
     """Refuse unless the test kitty is this server's, nobody else is using it, and (display) the
     hidden display is an Xvfb. Run before every kitty command, click, key and screen grab."""
@@ -306,6 +358,7 @@ def guard(display: bool = False) -> dict:
     if busy:
         raise Refused("the test kitty is busy: " + ", ".join(f"{s} (pid {pid})" for pid, s in busy)
                       + " is running; only one user of the test kitty at a time")
+    take_lease()
     k = kitty_status()
     if k["kind"] != "ours":
         raise Refused(k["why"] + ("; start one with the start tool" if k["kind"] == "none" else ""))
@@ -581,7 +634,12 @@ def _menu_now_after(t0: float, want_open: bool, timeout: float = 4.0) -> dict:
 
 # ---- tools -----------------------------------------------------------------------------------------
 def _arg(args, name, kind, default=None, choices=None, lo=None, hi=None, pattern=None, required=False):
-    v = args.get(name, default)
+    if name in args:
+        v = args[name]
+        if v is None:
+            raise BadArg(f"{name}: a value, not null (leave it out for the default)")
+    else:
+        v = default
     if v is None:
         if required:
             raise BadArg(f"{name} is required")
@@ -655,35 +713,104 @@ def t_start(args) -> list:
     busy = busy_users()
     if busy:
         raise Refused("the test kitty is busy: " + ", ".join(f"{s} (pid {pid})" for pid, s in busy))
-    k = kitty_status()
-    if k["kind"] == "foreign" and not replace:
-        raise Refused(k["why"] + "; if it's a leftover nobody uses, pass replace: true (it will be stopped)")
-    x = xvfb_status()
-    if x["pid"] and k["kind"] == "none" and not replace and not _started["by_us"]:
-        raise Refused(f"an Xvfb already serves {DISP} (pid {x['pid']}) without a test kitty; if it's a leftover "
-                      "nobody uses, pass replace: true")
+    take_lease()
     out_dir()
+    preflight(replace)
     extra = {}
     if scene == "empty":
         extra["NL_TEST_SCENE"] = "none"
     if seed is not None:
         extra["NL_TEST_CAT_DICE"] = str(seed)
     cmd = ["start", theme, size] + ([("%g" % font)] if font else [])
-    r = test_kitty_sh(*cmd, extra=extra)
-    if r.returncode != 0:
-        raise RuntimeError(f"start failed ({r.returncode}): {(r.stderr or r.stdout).strip()[-800:]}")
+    for name in ("kitty.pid", "xvfb.pid"):      # (what this start records is what a rollback stops)
+        try:
+            os.remove(os.path.join(test_dir(), name))
+        except OSError:
+            pass
     _started["by_us"] = True
-    guard(display=True)
-    wait_for(lambda: read_state("sidebar.txt"), 15)
-    notes = []
-    if calm:          # as check.sh: no words of its own, no wandering, no night nap
-        settings_mod().set_talk(conf_dir(), "off")
-        for c in ("day", "freeze", "home"):
-            cat_ctl(c)
-        notes.append("calm: cat-talk off, day, freeze, home")
-    wait_for(lambda: cat_info().get("mode"), 10)
+    try:
+        r = test_kitty_sh(*cmd, extra=extra)
+        if r.returncode != 0:
+            raise RuntimeError(f"start failed ({r.returncode}): {(r.stderr or r.stdout).strip()[-800:]}")
+        guard(display=True)
+        wait_for(lambda: read_state("sidebar.txt"), 15)
+        notes = []
+        if calm:          # as check.sh: no words of its own, no wandering, no night nap
+            settings_mod().set_talk(conf_dir(), "off")
+            for c in ("day", "freeze", "home"):
+                cat_ctl(c)
+            notes.append("calm: cat-talk off, day, freeze, home")
+        wait_for(lambda: cat_info().get("mode"), 10)
+    except BaseException:
+        rollback()
+        raise
     log_mark()
     return [_text(r.stdout.strip() + ("\n" + "; ".join(notes) if notes else "")), *t_status({})]
+
+
+def _pid_file(folder: str, name: str):
+    try:
+        with open(os.path.join(folder, name)) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _test_folder_of(pid: int):
+    """The test-kitty.sh folder a kitty on the test socket runs from, when its environment says it is
+    one (state and config both inside that folder, on the hidden display, with its screen file), else None."""
+    env = proc_environ(pid)
+    state, conf = env.get("NINELIVES_STATE", ""), env.get("KITTY_CONFIG_DIRECTORY", "")
+    t = os.path.dirname(os.path.realpath(state)) if state else ""
+    if (not t or env.get("DISPLAY") != DISP or os.path.basename(state.rstrip("/")) != "state"
+            or os.path.realpath(conf) != os.path.join(t, "home", ".config", "kitty")
+            or not os.path.exists(os.path.join(t, "screen"))):
+        return None
+    return t
+
+
+def preflight(replace: bool) -> None:
+    """Before start: test-kitty.sh's start stops any kitty on the test socket and any Xvfb on :97, so
+    whatever is there must be this server's own leftover, or (replace) another test instance's
+    verified leftover: a test-kitty.sh kitty and the Xvfb its folder recorded. Anything else on :97
+    (an X server that isn't such an Xvfb) is refused, replace or not."""
+    k = kitty_status()
+    mine = test_dir()
+    allowed_xvfb = {_pid_file(mine, "xvfb.pid")} - {None}
+    if k["kind"] == "foreign":
+        t = _test_folder_of(k["pid"]) if k["pid"] else None
+        if not replace:
+            raise Refused(k["why"] + "; if it's a leftover nobody uses, pass replace: true (it will be stopped)")
+        if t is None:
+            raise Refused(k["why"] + "; it isn't a test-kitty.sh instance, so not replacing it")
+        allowed_xvfb |= {_pid_file(t, "xvfb.pid")} - {None}
+    inodes = set()
+    for path in X_SOCKETS:
+        inodes |= unix_inodes(path)
+    holders = [p for p in proc_pids() if inodes and proc_holds(p, inodes)]
+    xvfbs = [p for p in proc_pids() if (lambda c: c and os.path.basename(c[0]) == "Xvfb" and c[1:2] == [DISP])(proc_cmdline(p))]
+    if inodes and not holders:
+        raise Refused(f"something that isn't this user's serves {DISP}; not starting there")
+    for pid in set(holders) | set(xvfbs):
+        cmd = proc_cmdline(pid)
+        if not (cmd and os.path.basename(cmd[0]) == "Xvfb" and pid in allowed_xvfb):
+            raise Refused(f"{DISP} is served by pid {pid} ({' '.join(cmd[:2]) or '?'}), not a test instance's "
+                          "Xvfb this server may stop" + ("" if replace else "; if it's a leftover test Xvfb whose "
+                                                          "kitty is gone, stop it yourself"))
+
+
+def rollback() -> None:
+    """A start that failed part way: stop only what this start recorded (its kitty.pid and xvfb.pid),
+    and only if they still are a kitty on the test socket and an Xvfb on :97."""
+    for name, ok in (("kitty.pid", _listens_on_sock),
+                     ("xvfb.pid", lambda c: bool(c) and os.path.basename(c[0]) == "Xvfb" and c[1:2] == [DISP])):
+        pid = _pid_file(test_dir(), name)
+        if pid and ok(proc_cmdline(pid)):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    _started["by_us"] = False
 
 
 def t_stop(args) -> list:
@@ -693,6 +820,7 @@ def t_stop(args) -> list:
     busy = busy_users()
     if busy:
         raise Refused("the test kitty is busy: " + ", ".join(f"{s} (pid {pid})" for pid, s in busy))
+    take_lease()
     k = kitty_status()
     if k["kind"] == "foreign":
         raise Refused(k["why"] + "; not stopping someone else's test kitty")
@@ -700,9 +828,11 @@ def t_stop(args) -> list:
         x = xvfb_status()                   # (test-kitty.sh stop would kill any Xvfb on :97)
         if x["pid"]:
             raise Refused(f"no test kitty, and the Xvfb on {DISP} (pid {x['pid']}) isn't this server's; not stopping it")
+        drop_lease()
         return [_text("nothing was running")]
     r = test_kitty_sh("stop", timeout=30)
     _started["by_us"] = False
+    drop_lease()
     return [_text(f"stopped ({'was running' if k['kind'] == 'ours' else 'nothing was running'})"
                   + (f": {r.stderr.strip()[:200]}" if r.returncode else ""))]
 
@@ -711,8 +841,11 @@ def _ls_tabs() -> list:
     return json.loads(kitty_at("ls"))[0]["tabs"]
 
 
-def _tab_number(args, tabs) -> int:
-    n = _arg(args, "tab", int, required=True, lo=1, hi=999)
+def _tab_arg(args) -> int:
+    return _arg(args, "tab", int, required=True, lo=1, hi=999)
+
+
+def _tab_number(n: int, tabs) -> int:
     if n > len(tabs):
         raise BadArg(f"tab: 1 to {len(tabs)}")
     return n
@@ -739,37 +872,54 @@ FOLDER_RE = r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,3}"
 TITLE_RE = r"[A-Za-z0-9 .,:!?#()_-]{0,60}"
 
 
-def _window_tty(wid: int, kitty_pid: int) -> str:
-    """The terminal of one of the test kitty's windows: a /dev/pts of this user, whose process
-    descends from the test kitty."""
+def _window_pid(wid: int):
     for t in _ls_tabs():
         for w in t["windows"]:
             if w["id"] == wid:
-                pid = int(w["pid"])
-                if kitty_pid not in ancestors(pid)[:8]:
-                    raise Refused(f"window {wid}'s process doesn't descend from the test kitty")
-                tty = os.readlink(f"{PROC}/{pid}/fd/0")
-                if not re.fullmatch(r"/dev/pts/\d+", tty) or os.stat(tty).st_uid != os.getuid():
-                    raise Refused(f"window {wid}'s terminal {tty} isn't a pty of this user")
-                return tty
-    raise BadArg(f"no window {wid} in the test kitty")
+                return int(w["pid"])
+    return None
+
+
+def open_window_tty(wid: int, kitty_pid: int) -> tuple:
+    """(fd, pid): the terminal of one of the test kitty's windows, opened once through its process's
+    own fd 0 (not a /dev/pts path that could name another terminal later): a pty of this user, whose
+    process descends from the test kitty."""
+    pid = _window_pid(wid)
+    if pid is None:
+        raise BadArg(f"no window {wid} in the test kitty")
+    if kitty_pid not in ancestors(pid)[:8]:
+        raise Refused(f"window {wid}'s process doesn't descend from the test kitty")
+    link = os.readlink(f"{PROC}/{pid}/fd/0")
+    if not re.fullmatch(r"/dev/pts/\d+", link):
+        raise Refused(f"window {wid}'s terminal {link} isn't a pty")
+    fd = os.open(f"{PROC}/{pid}/fd/0", os.O_WRONLY | os.O_NOCTTY | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISCHR(st.st_mode) or st.st_uid != os.getuid() or not os.isatty(fd):
+            raise Refused(f"window {wid}'s terminal isn't a pty of this user")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, pid
 
 
 def write_state(wid: int, state: str) -> None:
-    """What Claude Code reports to kitty (OSC 7501), written to the window's terminal (record.sh)."""
+    """What Claude Code reports to kitty (OSC 7501), written to the window's terminal (record.sh),
+    through one descriptor for both writes of done; a window gone in between fails."""
     k = guard()
-    tty = _window_tty(wid, k["pid"])
-
-    def put(s):
-        with open(tty, "w") as f:
-            f.write(s)
-    if state == "output":
-        put("new output\r\n")
-        return
-    if state == "done":                                  # (as st done: working first, then done)
-        put("\x1b]7501;id=a:state=working\x07")
-        time.sleep(1.5)
-    put(f"\x1b]7501;id=a:state={STATES[state]}\x07")
+    fd, pid = open_window_tty(wid, k["pid"])
+    try:
+        if state == "output":
+            os.write(fd, b"new output\r\n")
+            return
+        if state == "done":                              # (as st done: working first, then done)
+            os.write(fd, b"\x1b]7501;id=a:state=working\x07")
+            time.sleep(1.5)
+            if _window_pid(wid) != pid:
+                raise RuntimeError(f"window {wid} is gone (or runs something else now); done not written")
+        os.write(fd, f"\x1b]7501;id=a:state={STATES[state]}\x07".encode())
+    finally:
+        os.close(fd)
 
 
 def t_tab_new(args) -> list:
@@ -803,9 +953,10 @@ def t_tab_new(args) -> list:
 
 
 def t_tab_state(args) -> list:
-    tabs = _ls_tabs()
-    n = _tab_number(args, tabs)
+    n = _tab_arg(args)
     state = _arg(args, "state", str, required=True, choices=("working", "waiting", "done", "error", "output"))
+    tabs = _ls_tabs()
+    n = _tab_number(n, tabs)
     wid = tabs[n - 1]["windows"][0]["id"]
     write_state(wid, state)
     time.sleep(0.8)
@@ -813,19 +964,21 @@ def t_tab_state(args) -> list:
 
 
 def t_tab_focus(args) -> list:
+    n = _tab_arg(args)
     tabs = _ls_tabs()
-    n = _tab_number(args, tabs)
-    kitty_at("focus-tab", "--match", f"index:{n - 1}")
+    n = _tab_number(n, tabs)
+    kitty_at("focus-tab", "--match", f"id:{int(tabs[n - 1]['id'])}")       # (the listed tab, not an index)
     time.sleep(0.5)
     return [_text(f"active tab: {_active_tab()}")]
 
 
 def t_tab_close(args) -> list:
+    n = _tab_arg(args)
     tabs = _ls_tabs()
-    n = _tab_number(args, tabs)
+    n = _tab_number(n, tabs)
     if len(tabs) < 2:
         raise Refused("not closing the last tab (the test kitty would quit)")
-    kitty_at("close-tab", "--match", f"index:{n - 1}")
+    kitty_at("close-tab", "--match", f"id:{int(tabs[n - 1]['id'])}")
     time.sleep(0.6)
     return [_text(f"closed tab {n}; {len(_ls_tabs())} tabs left")]
 
@@ -1124,19 +1277,26 @@ def log_mark() -> int:
 
 
 def log_since_mark() -> list:
+    return log_read()[0]
+
+
+def log_read() -> tuple:
+    """(lines since the mark, the byte offset this read reached)."""
     try:
         with open(os.path.join(test_dir(), "kitty.log"), "rb") as f:
             f.seek(_log["mark"])
-            return f.read().decode(errors="replace").splitlines()
+            data = f.read()
     except OSError:
-        return []
+        return [], _log["mark"]
+    return data.decode(errors="replace").splitlines(), _log["mark"] + len(data)
 
 
 def t_log(args) -> list:
-    lines = log_since_mark()
+    mark = _arg(args, "mark", bool, False)
+    lines, end = log_read()
     bad = [ln for ln in lines if LOG_BAD.search(ln)]
-    if _arg(args, "mark", bool, False):
-        log_mark()
+    if mark:
+        _log["mark"] = end          # (what's written after this read shows next time)
     return [_text(f"{len(bad)} error line(s) in kitty.log since the mark ({len(lines)} lines):\n" +
                   "\n".join((bad or lines[-20:])[-40:]))]
 
@@ -1234,30 +1394,59 @@ def chip_top(mask: bytes, w: int, h: int, x0: int, x1: int):
     return None
 
 
-def analyse_frames(raw_frames, w: int, h: int, cat_end: dict, chip_rgb=None, cat_boxes=()) -> list:
-    """Per frame: Nine's fur box (from pixels) and the bubble's button top row (when a bubble with a
-    button was open at the end). Pixels of the fur's grey outside the cat's own
-    boxes (cat_boxes: where cat.txt saw it) in most frames are the sidebar's, not the cat's: left out."""
+def static_mask(samples, w: int, h: int, cat_boxes=()) -> int:
+    """The fur's grey that is the sidebar's, not the cat's: in most of the sample frames (up to 15,
+    spread over the clip), outside the cat's own boxes (where cat.txt saw it)."""
+    samples = list(samples)
+    if not samples:
+        return 0
+    n = w * h
+    votes = sum(colour_bits(f, FUR) for f in samples).to_bytes(n, "big")    # (each byte counts, < 256)
+    most = bytes(1 if v * 2 > len(samples) else 0 for v in range(256))
+    return int.from_bytes(votes.translate(most), "big") & ~box_mask(cat_boxes, w, h)
+
+
+def _pick(count: int) -> list:
+    return sorted({round(i * (count - 1) / 14) for i in range(15)}) if count > 0 else []
+
+
+def analyse_frames(frames, w: int, h: int, cat_end: dict, chip_rgb=None, cat_boxes=(), static=None) -> list:
+    """Per frame: Nine's fur box (from pixels, the sidebar's own grey left out: static_mask) and the
+    bubble's button top row (when a bubble with a button was open at the end). frames may be a
+    stream when static is given; else it is read into a list to find it."""
     bub = cat_end.get("bubble") or {}
     box = bub.get("box")
     tables = tuple(_band(c, 24) for c in chip_rgb) if chip_rgb and box else None
     n = w * h
-    furs = [colour_bits(f, FUR) for f in raw_frames]
-    static = 0
-    if furs:          # the grey in most of up to 15 frames spread over the clip (each byte counts)
-        pick = sorted({round(i * (len(furs) - 1) / 14) for i in range(15)})
-        votes = sum(furs[i] for i in pick).to_bytes(n, "big")
-        most = bytes(1 if v * 2 > len(pick) else 0 for v in range(256))
-        static = int.from_bytes(votes.translate(most), "big") & ~box_mask(cat_boxes, w, h)
+    if static is None:
+        frames = list(frames)
+        static = static_mask([frames[i] for i in _pick(len(frames))], w, h, cat_boxes)
     out = []
-    for i, f in enumerate(raw_frames):
-        m = furs[i] & ~static if furs else 0
+    for i, f in enumerate(frames):
+        m = colour_bits(f, FUR) & ~static
         fur = mask_box(m.to_bytes(n, "big") if m else bytes(n), w, h)
         row = {"frame": i, "cat_box": list(fur[:4]) if fur else None, "fur_px": fur[4] if fur else 0}
         if tables:
             row["button_top"] = chip_top(colour_mask(f, tables), w, h, box[0], box[2])
         out.append(row)
     return out
+
+
+def decode_frames(video: str, size: int):
+    """The clip's frames one at a time (rgb24), from an ffmpeg that can't read the MCP's stdin."""
+    p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", video, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    try:
+        while True:
+            buf = p.stdout.read(size)
+            if len(buf) < size:
+                break
+            yield buf
+    finally:
+        p.stdout.close()
+        if p.poll() is None:
+            p.kill()
+        p.wait()
 
 
 def chip_colour(frame: bytes, w: int, h: int, cat_end: dict):
@@ -1291,6 +1480,7 @@ def button_summary(per: list, cat_end: dict):
             "moves": sum(1 for a, b in zip(tops, tops[1:]) if a != b)}
 
 
+CLIP_BUDGET = 300 * 10 ** 6     # pixel-frames a clip may film (the window at 1100x760, 30 fps, 10 s fits)
 CLIP_DURING = ("none", "say", "visit", "home", "walk", "pace", "click_cat", "bubble_go", "bubble_next", "bubble_close")
 
 
@@ -1303,12 +1493,17 @@ def t_clip(args) -> list:
     delay = _arg(args, "delay", float, 0.5, lo=0, hi=5)
     sheet_frames = _arg(args, "sheet_frames", int, 24, lo=1, hi=60)
     poll_cat = _arg(args, "poll_cat", bool, False)
+    if during != "none" and delay >= seconds:
+        raise BadArg(f"delay: less than seconds ({seconds:g}), so the action is filmed")
     guard(display=True)
     w, h = screen_size()
     sb = parse_sidebar(read_state("sidebar.txt"))
     c = sb.get("cells")
     cw = min(w, (c["left"] + c["cw"] * c["cols"]) if c else 330) if area == "sidebar" else w
     cw -= cw % 2
+    if cw * h * fps * seconds > CLIP_BUDGET:
+        raise BadArg(f"too much to film: {cw}x{h} at {fps} fps for {seconds:g} s is over {CLIP_BUDGET // 10 ** 6}M "
+                     "pixel-frames; film the sidebar, or fewer seconds or frames")
     # where a click in the action goes: resolved before filming (cat.txt may change meanwhile)
     act = None
     if during == "click_cat":
@@ -1366,6 +1561,8 @@ def t_clip(args) -> list:
     try:
         if act:
             time.sleep(delay)
+            if rec.poll() is not None:
+                raise RuntimeError(f"the recording ended before the action (ffmpeg exit {rec.returncode})")
             acted = round(time.monotonic() - t0, 2)
             act()
         rec.wait(timeout=seconds + 20)
@@ -1378,21 +1575,28 @@ def t_clip(args) -> list:
     if rec.returncode != 0:
         return [_text(f"recording failed: {rec.stderr.read().decode(errors='replace')[:300]}")]
     cat_end = cat_info()
-    # frames, decoded once into memory (sidebar-sized rgb24)
-    dec = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", video, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                         capture_output=True, timeout=120)
+    # the frames, streamed twice (never all in memory): first the samples that tell the sidebar's own
+    # grey from the cat's and the last frame (the button's colour), then each frame in turn
     size = cw * h * 3
-    frames = [dec.stdout[i:i + size] for i in range(0, len(dec.stdout) - size + 1, size)]
-    chip = chip_colour(frames[-1], cw, h, cat_end) if frames else None
+    want = set(_pick(int(round(seconds * fps))))
+    picks, last, nf = [], None, 0          # (samples: cat.txt's, from the sampler above)
+    for i, f in enumerate(decode_frames(video, size)):
+        if i in want:
+            picks.append(f)
+        last, nf = f, i + 1
+    if last is not None and nf - 1 not in want:
+        picks.append(last)
+    chip = chip_colour(last, cw, h, cat_end) if last is not None else None
     seen_at = [[c[0], c[1], c[0] + c[2], c[1] + c[2]] for c in (x.get("cat") for x in samples) if c]
     if "cat" in cat_end:
         e = cat_end["cat"]
         seen_at.append([e["x"], e["y"], e["x"] + e["w"], e["y"] + e["h"]])
-    per = analyse_frames(frames, cw, h, cat_end, chip, seen_at)
+    per = analyse_frames(decode_frames(video, size), cw, h, cat_end, chip, seen_at,
+                         static=static_mask(picks, cw, h, seen_at))
+    del picks, last
     for row in per:
         row["t"] = round(row["frame"] / fps, 3)
     # contact sheet: up to sheet_frames frames evenly spread, tiled
-    nf = len(frames)
     step = max(1, -(-nf // sheet_frames))
     picked = list(range(0, nf, step))
     cols = min(len(picked), 8 if area == "sidebar" else 4) or 1
@@ -1401,11 +1605,13 @@ def t_clip(args) -> list:
     sheet = stem + "-sheet.png"
     r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", video, "-vf",
                         f"select='not(mod(n\\,{step}))',scale=iw*{tile_scale}:-2,tile={cols}x{rows}:padding=4:color=white",
-                        "-frames:v", "1", "-fps_mode", "passthrough", sheet], capture_output=True, text=True, timeout=60)
+                        "-frames:v", "1", "-fps_mode", "passthrough", sheet], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
     if r.returncode != 0:      # (an older ffmpeg without -fps_mode)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", video, "-vf",
                         f"select='not(mod(n\\,{step}))',scale=iw*{tile_scale}:-2,tile={cols}x{rows}:padding=4:color=white",
-                        "-frames:v", "1", "-vsync", "0", sheet], capture_output=True, text=True, timeout=60)
+                        "-frames:v", "1", "-vsync", "0", sheet], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
     # summary: how the cat moved, and whether the bubble's button kept still
     boxes = [(r_["frame"], r_["cat_box"]) for r_ in per if r_["cat_box"]]
     steps = [abs(b[1] - a[1]) + abs(b[0] - a[0]) for (_, a), (_, b) in zip(boxes, boxes[1:])]
@@ -1500,12 +1706,12 @@ def t_smoke_test(args) -> list:
     except Exception as e:
         check("smoke test ran to the end", False, f"{type(e).__name__}: {e}")
     finally:
-        if not keep and kitty_status()["kind"] == "ours":
+        if not keep:
             try:
-                t_stop({})
-                report.append("      (test kitty stopped)")
+                said = t_stop({})[0]["text"]
+                check("the test kitty was stopped afterwards", True, said)
             except Exception as e:
-                report.append(f"      (stop failed: {e})")
+                check("the test kitty was stopped afterwards", False, f"{type(e).__name__}: {e}")
     fails = sum(1 for ln in report if ln.startswith("FAIL"))
     head = f"smoke test: {'PASS' if not fails else f'{fails} FAILED'}"
     content = [_text(head + "\n" + "\n".join(report) + ("\nscreenshots:\n" + "\n".join(shots) if shots else ""))]
@@ -1638,14 +1844,24 @@ def handle(msg: dict):
     mid, method = msg.get("id"), msg.get("method")
     if mid is None:
         return None
+    params = msg.get("params", {})
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "invalid params: an object"}}
     if method == "initialize":
-        result = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
+        want = params.get("protocolVersion")
+        result = {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                   "capabilities": {"tools": {}}, "serverInfo": {"name": "ninelives-cat", "version": "0.1"}}
     elif method == "tools/list":
         result = {"tools": TOOLS}
     elif method == "tools/call":
-        params = msg.get("params") or {}
-        result = call(params.get("name", ""), params.get("arguments") or {})
+        args = params.get("arguments", {})
+        if args is None:
+            args = {}
+        if not isinstance(params.get("name", ""), str) or not isinstance(args, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "invalid params: name and arguments"}}
+        result = call(params.get("name", ""), args)
     elif method == "ping":
         result = {}
     else:
@@ -1661,15 +1877,20 @@ def main() -> None:
             continue
         if not isinstance(msg, dict):
             continue
-        out = handle(msg)
+        try:
+            out = handle(msg)
+        except Exception as e:      # report, don't die
+            out = None if msg.get("id") is None else {
+                "jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32603, "message": f"internal error: {e}"}}
         if out is not None:
             sys.stdout.write(json.dumps(out) + "\n")
             sys.stdout.flush()
 
 
 def _stop_ours() -> None:
-    """At exit: stop the test kitty this server started (if it's still ours and nobody else uses it)."""
-    if _started["by_us"]:
+    """At exit: stop the test kitty this session started, while it holds the lease (if it's still
+    ours and nobody else uses it)."""
+    if _started["by_us"] and _lease["fd"] is not None:
         try:
             if kitty_status()["kind"] == "ours" and not busy_users():
                 test_kitty_sh("stop", timeout=30)

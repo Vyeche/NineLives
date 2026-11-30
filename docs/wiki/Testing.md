@@ -57,7 +57,7 @@ python3 -m unittest discover -s tests -v
 - **`tests/test_cat_helper.py`** loads `config/cat-helper.py` with a temp config and state folder, a pinned date and scripted dice: what the cat says and in which order (waiting, error, finished, hello, badge, quest, then the day's tip, joke and word), the counts and names in it, the day's lines staying the same all day and changing the next, "don't suggest this again" (never again, any day; tab news can't be hidden), badges and the next quest read from a `quests.txt` written by `tab_bar.py`'s own code, `quests-off`, the tip pool read exactly as bash reads `tips.sh`, the graphics protocol's chunks (at most 4096 base64 bytes, `m=1` but the last, `q=2`), every shipped frame (a PNG of its size, under 8 KB, the same list as `make-cat.py`), each frame sent once and swapped new-then-old, no `\e[2J`, the dice and the night nap, reacting to a tab that starts waiting or finishes, keys, clicks on the bubble's buttons and the cat, the layout at many window and cell sizes (nothing past the edge), the toggle, and the bubble alone without its frames. `tests/test_tab_bar.py`'s `HelperCat` checks the click on the sidebar's cat (per kitty window, only its first line, none with `kitty-cat off`) and that the key and the click run the same command and earn no badge.
 - **`tests/test_check_macos.py`** reads `scripts/check-macos.sh` (which only runs on a Mac) and checks what would otherwise break only there: the real kitty's environment is an array expanded quoted in both `env` calls, and its folder has a space in its name so every macOS run exercises that; the number of `.wav` sounds it expects follows `config/sounds` (and `make-sounds.py` makes each one). It also checks that `scripts/test-kitty.sh` grabs the whole hidden screen: without `-video_size`, the Gauntlet's ffmpeg 4 grabs only its top-left 640×480, below which the sidebar's cat sits.
 - **`tests/test_desktop_mcp.py`** covers `tools/desktop-mcp/server.py` without starting anything: its folder is private (made 0700, a folder others can open or a link refused, a fresh `mkdtemp` one without `$XDG_RUNTIME_DIR`), and a panel's command comes after `--` so it can't set panel options, while options that would take the keyboard or outlive the timeout (`--focus-policy`, `--grab-keyboard`, `--single-instance`/`-1`, `--instance-group`, `--detach`) are refused.
-- **`tests/test_cat_mcp.py`** covers `tools/cat-mcp/server.py` with a fake `/proc` and no kitty, display or processes started: the protocol (initialize, the tool list and its schemas, calls, unknown tools and arguments), argument checks (titles, folders and typed text that would reach a shell are refused), the safety refusals (no test kitty, a test kitty on the socket that is someone else's or not on `:97`, something else holding the socket, no Xvfb on `:97`, your own `DISPLAY` being `:97`, `NL_TEST_DISPLAY` elsewhere, points off the hidden screen or missing, a window whose terminal isn't the test kitty's, a config folder that could be the real one, the last tab), `check.sh`/`record.sh`/`capture.sh` making it busy (but not an editor naming them, `bash -c`, or the `check.sh` driving the server), kitty commands built with `--to` the test socket and a clean environment, clicks and keys sent to `:97`, its private folder, the state-file parsers, a menu option picked by name, and the clip's pixel tracking on made-up frames (Nine's box, the sidebar's grey that stays put left out, the bubble button's row).
+- **`tests/test_cat_mcp.py`** covers `tools/cat-mcp/server.py` with a fake `/proc` and no kitty, display or processes started: the protocol (initialize, the tool list and its schemas, calls, unknown tools and arguments), argument checks (titles, folders and typed text that would reach a shell are refused), the safety refusals (no test kitty, a test kitty on the socket that is someone else's or not on `:97`, something else holding the socket, no Xvfb on `:97`, your own `DISPLAY` being `:97`, `NL_TEST_DISPLAY` elsewhere, points off the hidden screen or missing, a window whose terminal isn't the test kitty's, a config folder that could be the real one, the last tab), `check.sh`/`record.sh`/`capture.sh` making it busy (but not an editor naming them, `bash -c`, or the `check.sh` driving the server and its subshells, while a separate `check.sh` still counts), one session at a time (a second session is refused while the first holds the lease, and a session without it stops nothing on exit), `start` (an Xvfb or kitty that isn't a verified leftover test instance is never replaced, an X server that isn't Xvfb on `:97` is refused, a start failing part way stops only the kitty and Xvfb it recorded), kitty commands built with `--to` the test socket and a clean environment, tabs focused and closed by their id, `done` written through one descriptor (and not written once the window is gone), the log's mark at what was read, a clip's action inside it and its size budget, every `subprocess` call kept off the server's stdin, a failed smoke-test cleanup counted as a failure, clicks and keys sent to `:97`, explicit `null` arguments, the protocol version and a `params` that isn't an object, its private folder (never inside the checkout), the state-file parsers, a menu option picked by name, and the clip's pixel tracking on made-up frames (Nine's box, the sidebar's grey that stays put left out, the bubble button's row), streamed from ffmpeg.
 - **`tests/test_tips.py`** sources `config/tips.sh` in bash with a temp config folder and a stub `paplay` (and `afplay` for the macOS path), and again in zsh where there is one. It covers:
   - `kitty-sounds`: volume, off/on, classic, and the preview playing each sound at the set volume
   - `kitty-cat`, `kitty-quests` and `kitty-tips` switches
@@ -159,11 +159,12 @@ climbs are the biggest). Like the test kitty, it uses the hidden display only, s
 (`check.sh` included) is using the test kitty.
 
 ## The YouTube Short
-`tools/short/` makes the vertical Short the same way: `capture.sh` records three takes from the hidden
+`tools/short/` makes the vertical Shorts the same way: `capture.sh` records the takes from the hidden
 test kitty (real shortcuts pressed with `scripts/xkey.py`, states written to the fake agents, Nine
-driven with `tests/cat_ctl.py`, the pointer moved with XTest) with a meta file of captions and event times, and
-`compose_short.py` puts them together with the sounds the stubs logged, over a music bed
-(`music.py`) synthesized with the same timbres as the sounds. See
+driven with `tests/cat_ctl.py`, the pointer moved and clicks made with XTest) with a meta file of
+captions and event times, and `compose_short.py` puts them together with the sounds the stubs logged,
+over a music bed (`music.py`) synthesized with the same timbres as the sounds, and writes the cover
+pictures and the captions file. `capture.sh` won't start while someone else uses the test kitty. See
 [tools/short/README.md](https://github.com/Vyeche/NineLives/blob/main/tools/short/README.md).
 
 **Checks before committing a tab_bar.py change** (beyond `check.sh`)
@@ -211,19 +212,26 @@ It reaches only the hidden test kitty, and checks that in code before every acti
 - every kitty command is `kitty @ --to unix:@ninelives-test-kitty`, built by the server, and only after
   it finds the kitty holding that socket (in `/proc`) and reads that kitty's own environment: `DISPLAY=:97`,
   no Wayland, and the server's own state and config folders. A test kitty that `check.sh`, `record.sh` or a
-  manual `test-kitty.sh` started is someone else's, and the server leaves it alone (`start` won't replace
-  it unless told it's a leftover);
+  manual `test-kitty.sh` started is someone else's, and the server leaves it alone: `start` replaces only a
+  verified leftover test instance (a `test-kitty.sh` kitty and the Xvfb its folder recorded), and only when
+  told to, and never starts while anything else serves `:97`;
+- one server session at a time: the first one to use the test kitty takes a lease (a lock file in
+  `$XDG_RUNTIME_DIR`), and another session is refused until the first one stops it or exits; only the
+  holder may restart or stop it, and only its exit stops it;
 - clicks, keys and pointer moves go through `scripts/xclick.py` and `scripts/xkey.py` with `:97` written
   by the server, only while an Xvfb of yours serves `:97` and `:97` isn't your desktop's `$DISPLAY`; a point
   off the hidden screen, or a missing one in a state file, is refused rather than clicked at 0,0;
-- while `check.sh`, `record.sh` or `tools/short/capture.sh` runs (one that isn't driving the server), every
-  tool that touches the test kitty is refused: one user of the test kitty at a time;
+- while `check.sh`, `record.sh` or `tools/short/capture.sh` runs, every tool that touches the test kitty is
+  refused: one user of the test kitty at a time. The one script exempt is the run driving the server
+  (one of its parent processes) and the processes under it; the same script run separately still counts;
 - settings go only to the test kitty's config folder, never `~/.config/kitty`; tab titles, folders and typed
   text are limited to a safe set of characters, and folders stay under the test kitty's made-up `code/`.
 
 Sounds go to `test-kitty.sh`'s stubs, and nothing takes your desktop's focus. Its files (the test kitty's
-folder, screenshots, clips) go to `$NL_CAT_MCP_DIR`, by default a private folder under `$XDG_RUNTIME_DIR`,
-never the repo, and it stops the test kitty it started when it exits. `check.sh` uses the same display and
+folder, screenshots, clips) go to `$NL_CAT_MCP_DIR`, by default a private folder under `$XDG_RUNTIME_DIR`.
+Choose a folder outside the checkout: one inside it is refused. A start that fails part way stops what it
+started (its own recorded kitty and Xvfb, nothing else), and the server stops the test kitty it started
+when it exits. `check.sh` uses the same display and
 socket, so don't run both at once (the server refuses while `check.sh` runs; `check.sh` would stop the
 server's test kitty). Like the test kitty it runs on X11, so the Wayland tab drag isn't covered.
 

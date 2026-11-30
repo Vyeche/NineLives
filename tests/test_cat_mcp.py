@@ -63,8 +63,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = os.path.join(self.tmp.name, "out")
+        self.runtime = os.path.join(self.tmp.name, "run")          # (the lease lives here, not in the real one)
+        os.mkdir(self.runtime, 0o700)
         clean = {k: "" for k in ("NL_TEST_DISPLAY", "KITTY_LISTEN_ON", "KITTY_CONFIG_DIRECTORY")}
-        self.env = mock.patch.dict(os.environ, {"NL_CAT_MCP_DIR": self.out, "DISPLAY": ":1", **clean})
+        self.env = mock.patch.dict(os.environ, {"NL_CAT_MCP_DIR": self.out, "DISPLAY": ":1",
+                                                "XDG_RUNTIME_DIR": self.runtime, **clean})
         self.env.start()
         for k in clean:
             os.environ.pop(k, None)
@@ -77,6 +80,7 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         mock.patch.stopall()
+        self.srv.drop_lease()
         self.env.stop()
         self.tmp.cleanup()
 
@@ -135,6 +139,37 @@ class Protocol(Base):
         self.assertTrue(r["isError"])
         self.assertIn("unknown argument", r["content"][0]["text"])
 
+    def test_protocol_version_from_the_supported_set(self):
+        def init(params):
+            return self.srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+        self.assertEqual(init({"protocolVersion": "2024-11-05"})["result"]["protocolVersion"], "2024-11-05")
+        self.assertEqual(init({"protocolVersion": "1999-01-01"})["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(init({})["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(init(None)["result"]["protocolVersion"], "2025-06-18")
+
+    def test_params_must_be_an_object(self):
+        for method in ("initialize", "tools/list", "tools/call"):
+            r = self.srv.handle({"jsonrpc": "2.0", "id": 5, "method": method, "params": [1]})
+            self.assertEqual(r["error"]["code"], -32602, method)
+        r = self.srv.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "status", "arguments": [1]}})
+        self.assertEqual(r["error"]["code"], -32602)
+        r = self.srv.handle({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": 3}})
+        self.assertEqual(r["error"]["code"], -32602)
+
+    def test_an_internal_error_is_answered_and_the_loop_goes_on(self):
+        import io
+        lines = [json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
+                 json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"})]
+        out = io.StringIO()
+        real = self.srv.handle
+        with mock.patch.object(self.srv, "handle", side_effect=[RuntimeError("boom"), real(json.loads(lines[1]))]), \
+                mock.patch.object(self.srv.sys, "stdin", io.StringIO("\n".join(lines) + "\n")), \
+                mock.patch.object(self.srv.sys, "stdout", out):
+            self.srv.main()
+        replies = [json.loads(ln) for ln in out.getvalue().splitlines()]
+        self.assertEqual(replies[0]["error"]["code"], -32603)
+        self.assertEqual(replies[1]["result"], {})
+
     def test_main_loop_over_stdio(self):
         import io
         lines = [json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), "not json", "[1]",
@@ -167,6 +202,13 @@ class Arguments(Base):
         self.bad("settings", "size", size="huge")
         self.bad("settings", "talk", talk="loud")
         self.bad("bubble_button", "button", button="maybe")
+
+    def test_an_explicit_null_is_refused_and_omitting_keeps_the_default(self):
+        self.bad("start", "not null", size=None)
+        self.bad("start", "not null", theme=None)
+        self.bad("tab_focus", "not null", tab=None)
+        self.bad("clip", "not null", fps=None)
+        self.assertEqual(self.srv._arg({}, "size", str, "1100x760"), "1100x760")
 
     def test_text_that_reaches_a_shell_is_limited(self):
         self.our_kitty()
@@ -330,13 +372,13 @@ class Safety(Base):
         ls = json.dumps([{"tabs": [{"windows": [{"id": 3, "pid": 800}]}]}])
         with mock.patch.object(self.srv, "kitty_at", return_value=ls):
             with self.assertRaises(self.srv.Refused):
-                self.srv._window_tty(3, 500)
+                self.srv.open_window_tty(3, 500)
             self.fp.proc(801, ["bash"], ppid=500)
             os.symlink("/etc/passwd", os.path.join(self.fp.root, "801", "fd", "0"))
             ls = json.dumps([{"tabs": [{"windows": [{"id": 4, "pid": 801}]}]}])
         with mock.patch.object(self.srv, "kitty_at", return_value=ls):
             with self.assertRaises(self.srv.Refused):                         # not a pty
-                self.srv._window_tty(4, 500)
+                self.srv.open_window_tty(4, 500)
 
     def test_stop_leaves_an_xvfb_it_didnt_start(self):
         self.fp.socket(2222, "/tmp/.X11-unix/X97")
@@ -387,6 +429,15 @@ class Busy(Base):
         self.fp.proc(930, ["bash", "scripts/record.sh"])                        # but record.sh still counts
         self.assertEqual(self.srv.busy_users(), [(930, "record.sh")])
 
+    def test_a_separate_check_sh_counts_while_another_drives_the_server(self):
+        me = os.getpid()
+        self.fp.proc(920, ["bash", "scripts/check.sh"])
+        self.fp.proc(me, ["python3", "tools/cat-mcp/server.py"], ppid=920)
+        self.fp.proc(921, ["bash", "scripts/check.sh"], ppid=920)               # the driver's subshell: no
+        self.fp.proc(940, ["bash", "scripts/check.sh"])                         # another check.sh: busy
+        self.fp.proc(941, ["bash", "scripts/check.sh"], ppid=940)
+        self.assertEqual(sorted(self.srv.busy_users()), [(940, "check.sh"), (941, "check.sh")])
+
 
 class Folders(Base):
     def test_made_private(self):
@@ -399,12 +450,272 @@ class Folders(Base):
         with self.assertRaises(self.srv.Refused):
             self.srv.out_dir()
 
+    def test_inside_the_checkout_is_refused(self):
+        repo = os.path.realpath(os.path.join(HERE, ".."))
+        for inside in (os.path.join(repo, "cat-mcp-out"), repo):
+            srv = load({"NL_CAT_MCP_DIR": inside})
+            with self.assertRaises(srv.Refused):
+                srv.out_dir()
+            self.assertFalse(os.path.exists(os.path.join(repo, "cat-mcp-out")))
+
     def test_a_link_is_refused(self):
         real = os.path.join(self.tmp.name, "real")
         os.mkdir(real, 0o700)
         os.symlink(real, self.out)
         with self.assertRaises(self.srv.Refused):
             self.srv.out_dir()
+
+
+class Lease(Base):
+    """Two server sessions share the default folders: only the one holding the lease drives the
+    test kitty, restarts it or stops it, and only its exit cleanup may stop it."""
+
+    def test_one_session_at_a_time(self):
+        self.our_kitty()
+        other = load({})
+        other.PROC = self.fp.root
+        try:
+            other.take_lease()
+            self.assertRefused(self.call("cat", command="state"), "another ninelives-cat session")
+            self.assertRefused(self.call("start"), "another ninelives-cat session")
+            self.assertRefused(self.call("stop"), "another ninelives-cat session")
+            self.srv._started["by_us"] = True
+            self.srv._stop_ours()                       # holds no lease: stops nothing
+            self.run.assert_not_called()
+        finally:
+            other.drop_lease()
+        self.srv.take_lease()                           # free again
+        self.assertIsNotNone(self.srv._lease["fd"])
+        self.assertEqual(stat.S_IMODE(os.stat(self.srv.lease_path()).st_mode), 0o600)
+        self.assertTrue(self.srv.lease_path().startswith(self.runtime))
+
+    def test_stop_gives_it_back(self):
+        self.srv.take_lease()
+        self.assertEqual(self.call("stop")["content"][0]["text"], "nothing was running")
+        self.assertIsNone(self.srv._lease["fd"])
+
+
+class Startup(Base):
+    """start: what's on the socket and :97 beforehand, and a start that fails part way."""
+
+    def leftover(self, folder, kitty_pid=600, xvfb_pid=601, xvfb_recorded=True):
+        """A test-kitty.sh instance in `folder` (its kitty on the socket, its Xvfb on :97)."""
+        os.makedirs(os.path.join(folder, "state"), exist_ok=True)
+        open(os.path.join(folder, "screen"), "w").close()
+        if xvfb_recorded:
+            with open(os.path.join(folder, "xvfb.pid"), "w") as f:
+                f.write(f"{xvfb_pid}\n")
+        self.fp.socket(1111, "@ninelives-test-kitty")
+        self.fp.proc(kitty_pid, ["kitty", "--listen-on", SOCK], {
+            "DISPLAY": ":97", "NINELIVES_STATE": os.path.join(folder, "state"),
+            "KITTY_CONFIG_DIRECTORY": os.path.join(folder, "home", ".config", "kitty")}, fds=[1111])
+        self.fp.socket(2222, "/tmp/.X11-unix/X97")
+        self.fp.proc(xvfb_pid, ["Xvfb", ":97", "-screen", "0", "1100x760x24"], fds=[2222])
+
+    def test_replace_never_stops_an_unrelated_xvfb(self):
+        self.fp.socket(2222, "/tmp/.X11-unix/X97")
+        self.fp.proc(400, ["Xvfb", ":97"], fds=[2222])                          # nobody's test instance
+        for replace in (False, True):
+            self.assertRefused(self.call("start", replace=replace), "pid 400")
+        self.run.assert_not_called()
+
+    def test_replace_only_a_verified_test_kitty(self):
+        self.fp.socket(1111, "@ninelives-test-kitty")
+        self.fp.proc(700, ["kitty", "--listen-on", SOCK], {"DISPLAY": ":97", "NINELIVES_STATE": "/w/x"}, fds=[1111])
+        self.assertRefused(self.call("start", replace=True), "isn't a test-kitty.sh instance")
+        self.run.assert_not_called()
+
+    def test_a_leftover_test_instance_may_be_replaced(self):
+        self.leftover(os.path.join(self.tmp.name, "old-test"))
+        self.assertRefused(self.call("start"), "replace")                       # not without being told
+        self.srv.preflight(True)                                                 # its kitty and its Xvfb: fine
+        os.remove(os.path.join(self.tmp.name, "old-test", "xvfb.pid"))           # an Xvfb it didn't record: no
+        with self.assertRaises(self.srv.Refused):
+            self.srv.preflight(True)
+
+    def test_this_servers_own_leftover_needs_no_replace(self):
+        self.leftover(self.srv.test_dir(), xvfb_pid=602)
+        self.assertEqual(self.srv.kitty_status()["kind"], "ours")
+        self.srv.preflight(False)
+
+    def test_a_display_served_by_something_else(self):
+        self.fp.socket(2222, "/tmp/.X11-unix/X97")
+        self.fp.proc(410, ["Xorg", ":97"], fds=[2222])                          # an X server, not Xvfb
+        self.assertRefused(self.call("start", replace=True), "Xorg")
+        self.fp.proc(410, ["Xorg", ":97"], fds=[])
+        os.remove(os.path.join(self.fp.root, "410", "fd", "10"))
+        self.assertRefused(self.call("start", replace=True), "isn't this user's")   # (another user's)
+        self.run.assert_not_called()
+
+    def started(self, rc, kitty_cmd=("kitty", "--listen-on", SOCK)):
+        """A test-kitty.sh start that records a kitty and an Xvfb, then returns rc."""
+        t = self.srv.test_dir()
+
+        def fake(*args, **kw):
+            os.makedirs(t, exist_ok=True)
+            for name, pid in (("kitty.pid", 650), ("xvfb.pid", 651)):
+                with open(os.path.join(t, name), "w") as f:
+                    f.write(f"{pid}\n")
+            self.fp.proc(650, list(kitty_cmd), {"DISPLAY": ":97"})
+            self.fp.proc(651, ["Xvfb", ":97"])
+            return mock.Mock(returncode=rc, stdout="", stderr="kitty did not start")
+        mock.patch.object(self.srv, "test_kitty_sh", side_effect=fake).start()
+        return mock.patch.object(self.srv.os, "kill").start()
+
+    def test_a_failed_start_stops_what_it_started(self):
+        kill = self.started(1)
+        r = self.call("start")
+        self.assertTrue(r["isError"])
+        self.assertIn("start failed", r["content"][0]["text"])
+        self.assertEqual(sorted(c.args for c in kill.call_args_list), [(650, 15), (651, 15)])
+        self.assertFalse(self.srv._started["by_us"])
+
+    def test_a_start_failing_after_the_helper_stops_it_too(self):
+        kill = self.started(0)                       # the helper says fine, but no kitty holds the socket
+        r = self.call("start")
+        self.assertTrue(r["isError"])
+        self.assertEqual(sorted(c.args for c in kill.call_args_list), [(650, 15), (651, 15)])
+
+    def test_rollback_leaves_a_pid_that_is_something_else_now(self):
+        kill = self.started(1, kitty_cmd=("vim", "notes.txt"))
+        self.call("start")
+        self.assertEqual([c.args for c in kill.call_args_list], [(651, 15)])
+
+    def test_failed_smoke_cleanup_fails_the_smoke_test(self):
+        mock.patch.object(self.srv, "t_start", side_effect=RuntimeError("no display")).start()
+        mock.patch.object(self.srv, "t_stop", side_effect=self.srv.Refused("someone else's")).start()
+        text = self.call("smoke_test")["content"][0]["text"]
+        self.assertIn("FAIL  the test kitty was stopped afterwards", text)
+        self.assertIn("FAILED", text.splitlines()[0])
+        self.srv.t_stop.reset_mock()
+        text = self.call("smoke_test", keep_running=True)["content"][0]["text"]
+        self.assertNotIn("stopped afterwards", text)
+        self.srv.t_stop.assert_not_called()
+
+
+class Actions(Base):
+    def test_tab_focus_and_close_by_the_listed_tabs_id(self):
+        self.our_kitty()
+        ls = json.dumps([{"tabs": [{"id": 7, "windows": [{"id": 1}]}, {"id": 9, "windows": [{"id": 2}]}]}])
+        sent = []
+        mock.patch.object(self.srv, "kitty_at", side_effect=lambda *a, **k: sent.append(a) or ls).start()
+        self.call("tab_focus", tab=2)
+        self.call("tab_close", tab=1)
+        acts = [a for a in sent if a[0] in ("focus-tab", "close-tab")]
+        self.assertEqual(acts, [("focus-tab", "--match", "id:9"), ("close-tab", "--match", "id:7")])
+
+    def test_done_is_written_through_one_descriptor_and_fails_if_the_window_goes(self):
+        self.our_kitty()
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        self.fp.proc(801, ["cat"], ppid=500)
+        os.symlink(os.ttyname(slave), os.path.join(self.fp.root, "801", "fd", "0"))
+        def read(want):            # (a pty may hand over the two writes in two reads)
+            import select
+            got = b""
+            while len(got) < len(want) and select.select([master], [], [], 2)[0]:
+                got += os.read(master, 200)
+            return got
+        pid = mock.patch.object(self.srv, "_window_pid", side_effect=[801, 801]).start()
+        self.srv.write_state(4, "done")
+        both = b"\x1b]7501;id=a:state=working\x07\x1b]7501;id=a:state=done\x07"
+        self.assertEqual(read(both), both)
+        pid.side_effect = [801, None]                    # the window closes during the pause
+        with self.assertRaises(RuntimeError):
+            self.srv.write_state(4, "done")
+        self.assertEqual(read(b"\x1b]7501;id=a:state=working\x07" + b"x"), b"\x1b]7501;id=a:state=working\x07")
+        pid.side_effect = [None]
+        with self.assertRaises(self.srv.BadArg):
+            self.srv.write_state(4, "error")
+
+    def test_log_mark_goes_to_what_was_read(self):
+        self.our_kitty()
+        log = os.path.join(self.srv.test_dir(), "kitty.log")
+        with open(log, "w") as f:
+            f.write("ok\nTraceback: one\n")
+        self.srv._log["mark"] = 0
+        with mock.patch.object(self.srv.os.path, "getsize", return_value=10 ** 6):   # (a later size must not count)
+            text = self.call("log", mark=True)["content"][0]["text"]
+        self.assertIn("1 error line", text)
+        self.assertEqual(self.srv._log["mark"], len("ok\nTraceback: one\n"))
+        with open(log, "a") as f:
+            f.write("Error: two\n")
+        self.assertIn("Error: two", self.call("log")["content"][0]["text"])
+
+    def test_clip_delay_inside_the_clip_and_its_budget(self):
+        self.our_kitty()
+        r = self.call("clip", seconds=1, delay=2, during="say")
+        self.assertIn("bad argument: delay", r["content"][0]["text"])
+        with open(os.path.join(self.srv.test_dir(), "screen"), "w") as f:
+            f.write("2400x1600\n")
+        r = self.call("clip", seconds=10, fps=30, area="window")
+        self.assertIn("too much to film", r["content"][0]["text"])
+        self.run.assert_not_called()
+        self.popen.assert_not_called()
+
+    def test_clip_action_not_run_once_recording_ended(self):
+        self.our_kitty()
+        self.popen.side_effect = None
+        self.popen.return_value = mock.Mock(returncode=0, poll=mock.Mock(return_value=0))
+        ctl = mock.patch.object(self.srv, "cat_ctl").start()
+        r = self.call("clip", seconds=2, delay=1, during="say")
+        self.assertTrue(r["isError"])
+        self.assertIn("recording ended before the action", r["content"][0]["text"])
+        ctl.assert_not_called()
+
+    def test_clip_end_to_end_on_made_up_frames(self):
+        """The whole clip path (recorder, cat.txt sampler, the two streamed passes, the summary)."""
+        self.our_kitty()
+        with open(os.path.join(self.srv.state_dir(), "sidebar.txt"), "w") as f:
+            f.write("cells: 0 0 10 20 8\n")                                 # an 80 px wide sidebar
+        with open(os.path.join(self.srv.state_dir(), "cat.txt"), "w") as f:
+            f.write("mode: floor\nspot: floor\ncat: 50 30 20 20 96\nbubble: closed\n")
+        with open(os.path.join(self.srv.test_dir(), "screen"), "w") as f:
+            f.write("80x100\n")
+        fur = (168, 176, 191)
+
+        def frame(y):
+            b = bytearray(b"\x10\x10\x10" * 8000)
+            for row in range(y, y + 15):
+                b[(row * 80 + 50) * 3:(row * 80 + 70) * 3] = bytes(fur) * 20
+            return bytes(b)
+        frames = [frame(80 - i * 5) for i in range(10)]
+        self.popen.side_effect = None
+        self.popen.return_value = mock.Mock(returncode=0, poll=mock.Mock(return_value=None), wait=mock.Mock(return_value=0))
+        self.run.side_effect = None
+        self.run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+        mock.patch.object(self.srv, "decode_frames", side_effect=lambda v, size: iter(frames)).start()
+        r = self.call("clip", seconds=1, fps=10)
+        self.assertFalse(r.get("isError"), r)
+        summary = json.loads(r["content"][0]["text"])
+        self.assertEqual(summary["frames"], 10)
+        self.assertEqual(summary["cat_first_box"][1], 80)
+        self.assertEqual(summary["cat_last_box"][1], 35)
+        self.assertIn("not tracked", summary["bubble_button"])
+        self.assertEqual(json.loads(r["content"][2]["text"])["cat_txt"][0]["spot"], "floor")
+        for c in self.run.call_args_list:                                     # (the contact sheet)
+            self.assertIs(c.kwargs["stdin"], self.srv.subprocess.DEVNULL)
+
+    def test_frames_are_streamed_from_an_ffmpeg_without_stdin(self):
+        import io
+        self.popen.side_effect = None
+        self.popen.return_value = mock.Mock(stdout=io.BytesIO(b"x" * 25), poll=mock.Mock(return_value=0))
+        frames = list(self.srv.decode_frames("/w/clip.mkv", 10))
+        self.assertEqual(frames, [b"x" * 10, b"x" * 10])
+        self.assertIs(self.popen.call_args.kwargs["stdin"], self.srv.subprocess.DEVNULL)
+
+    def test_every_subprocess_call_keeps_off_the_mcp_stdin(self):
+        import ast
+        with open(os.path.join(HERE, "..", "tools", "cat-mcp", "server.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr in ("run", "Popen") and getattr(n.func.value, "id", "") == "subprocess"]
+        self.assertGreaterEqual(len(calls), 9)
+        for c in calls:
+            kw = {k.arg: k.value for k in c.keywords}
+            self.assertIn("stdin", kw, f"line {c.lineno}")
+            self.assertEqual(getattr(kw["stdin"], "attr", ""), "DEVNULL", f"line {c.lineno}")
 
 
 CAT_TXT = """mode: floor
