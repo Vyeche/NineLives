@@ -131,6 +131,8 @@ The [wiki](https://github.com/Vyeche/NineLives/wiki) (source in [`docs/wiki/`](d
 ## Contributing
 Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Security problems: [SECURITY.md](SECURITY.md).
+New here? Try a [good first issue](https://github.com/Vyeche/NineLives/labels/good%20first%20issue):
+several need no code, like trying it on your desktop or teaching Nine new lines.
 
 ## Authoring
 NineLives was written with AI coding assistance, directed and reviewed by a human who decided its

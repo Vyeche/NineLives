@@ -4,6 +4,13 @@ Thanks for helping! Issues and pull requests are welcome. Everyone taking part f
 [Code of Conduct](CODE_OF_CONDUCT.md). Security problems go through [SECURITY.md](SECURITY.md),
 not a public issue.
 
+> **Start here.** `git clone https://github.com/Vyeche/NineLives.git && cd NineLives && bash scripts/check.sh --quick`
+> runs the syntax checks and every unit test, with no display and without touching your own kitty.
+> The sidebar is `config/tab_bar.py`, Nine is `config/nine.py` (her lines are in `config/cat-helper.py`),
+> the looks are `config/*.conf`, and the docs are `docs/wiki/`. New here? Try an issue labelled
+> [good first issue](https://github.com/Vyeche/NineLives/labels/good%20first%20issue) or
+> [help wanted](https://github.com/Vyeche/NineLives/labels/help%20wanted): several need no code.
+
 ## Before you start
 - What NineLives is for, and the promises every change keeps: [PRODUCT.md](PRODUCT.md).
 - How it works inside: [docs/wiki/How-It-Works.md](docs/wiki/How-It-Works.md).
