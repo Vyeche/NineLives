@@ -1719,6 +1719,79 @@ class NeverBlack(BubbleFollowsTheCat):
         self.assertIn(f"a=p,i={tb.BUB_BODY},p={tb.BUB_P}".encode(), b"".join(b.screen.fed))
 
 
+class TipKeepsOffTheCat(PicturesStay):
+    """The tab tooltip (a right-click on a tab) is drawn in the sidebar's cells, and the cat's
+    picture over them: by a tab near the floor it opens above that tab, never over the cat's rows
+    (a large cat on the floor used to hide its last lines); higher up it still opens below its tab."""
+    def setUp(self):
+        super().setUp()
+        self.drawn = []
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: self.drawn.append(s.cursor.y)
+        self.boss.active_tab_manager = None
+
+    def tip(self, b, tab_id):
+        tb = self.tb
+        tb._shown_marks[tab_id] = {"number": tab_id, "icon": "", "kind": "", "folder": "code/api",
+                                   "branch": "fix-parser"}     # 7 rows: below tab 9, rows 28-34
+        tb._tip.clear()
+        tb._tip.update(os=b.os_window_id, tab=tab_id, at=time.monotonic())
+        self.drawn.clear()
+        tb._tip_draw(b)
+        self.assertTrue(self.drawn, "nothing drawn")                 # (_tip_draw swallows its errors)
+        self.assertEqual(tb._tip["rows"], (min(self.drawn), max(self.drawn)))
+        return min(self.drawn), max(self.drawn)
+
+    def test_by_the_floor_it_opens_above_the_tab(self):
+        tb = self.tb
+        tm, b, st = self.ready(sidebar(9))
+        g = st["geom"]
+        self.assertEqual(g["rows"], 6)                               # the large cat: rows 32-37
+        floor = g["floor_y"] // g["ch"]
+        last = next(e for e in b.tab_extents if e.tab_id == 9)       # rows 26-27: below it runs into her
+        top, bottom = self.tip(b, 9)
+        self.assertLess(bottom, floor, (top, bottom, floor))         # every line clear of the cat
+        self.assertEqual(bottom, last.y.start - 1)                   # right above its tab
+        top, bottom = self.tip(b, 2)                                 # higher up: below its tab, as before
+        self.assertEqual(top, next(e for e in b.tab_extents if e.tab_id == 2).y.end + 1)
+        self.assertLess(bottom, floor)
+
+    def test_where_it_goes(self):
+        spot = self.tb._tip_spot
+        self.assertEqual(spot(6, 10, 11, 38, (32, 37)), 12)          # below: room
+        self.assertEqual(spot(6, 26, 27, 38, (32, 37)), 20)          # below runs into the cat: above
+        self.assertEqual(spot(6, 26, 27, 38, None), 28)              # no cat: below, as before
+        self.assertEqual(spot(6, 2, 3, 12, (6, 11)), 0)              # no room either side: over its tab,
+        self.assertLess(spot(6, 2, 3, 12, (6, 11)) + 6 - 1, 6)       # still clear of the cat
+        up = [(20, 25), (32, 37)]                                    # up at a tab, and the floor
+        self.assertEqual(spot(7, 26, 27, 38, up), 13)                # neither side clear: above her
+        self.assertEqual(spot(7, 10, 11, 38, up), 12)                # below its tab, clear of both
+        self.assertEqual(spot(6, 26, 27, 38, []), 28)                # no cat
+
+    def test_up_at_a_tab_it_keeps_off_her_too(self):
+        tb = self.tb
+        tm, b, st = self.ready(sidebar(9))
+        g = st["geom"]
+        floor = g["floor_y"] // g["ch"]
+        st["y"] = 20.0 * g["ch"]                                     # perched at rows 20-25, still "floor"
+        self.assertEqual(st["mode"], "floor")
+        self.assertEqual(tb._tip_cat_rows(b), [(20, 25), (floor, g["lines"] - 1)])
+        top, bottom = self.tip(b, 9)                                 # tab 9 on rows 26-27
+        self.assertTrue(bottom < 20 or top > 25, (top, bottom))      # not over her
+        self.assertTrue(bottom < floor, (top, bottom, floor))        # nor the floor
+        st["y"] = 0.0                                                # at the very top: still her rows
+        self.assertEqual(tb._tip_cat_rows(b)[0], (0, 5))
+
+    def test_the_small_cats_rows(self):
+        tb = self.tb
+        b = sidebar(16)                                              # no floor: small at the end of "+ New tab"
+        st = tb._cat_state(b)
+        st["mode"], st["pad"] = tb._cat_choose(b, st, 0)
+        self.assertEqual(st["mode"], "small")
+        tb._cat_settle(b, st)
+        new = next(e for e in b.tab_extents if e.tab_id == -1)
+        self.assertEqual(tb._tip_cat_rows(b), [(new.y.start, new.y.start + 1)])
+
+
 class CatMenu(PicturesStay):
     """A right-click on Nine opens a menu of its own settings next to it (drawn like the tab
     tooltip): each option shows its value now, a click does it (in the same files kitty-cat and the
