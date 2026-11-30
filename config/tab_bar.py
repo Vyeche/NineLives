@@ -5399,7 +5399,19 @@ def _bubble_fit(bar, st):
     g = st.get("geom")
     if st.get("mode") not in DRAWN or g is None or st.get("loaded") != _cat_loaded(bar.screen, g):
         return None
-    return (id(bar.screen), g["size"], g["width"], g["height"])
+    return (id(bar.screen), g["size"], g["width"], g["height"], _active_close(bar))
+
+
+def _active_close(bar):
+    """The tab you're in, its × column and its first row: a bubble is made narrower to keep off that
+    × (_bubble_x_clear), so another tab or another row means the picture is made again."""
+    try:
+        tm = next((t for t in get_boss().all_tab_managers if getattr(t, "tab_bar", None) is bar), None)
+        at = getattr(getattr(tm, "active_tab", None), "id", None)
+        e = next((e for e in getattr(bar, "tab_extents", ()) if e.tab_id == at), None)
+        return (at, _buttons.get("close_cols", {}).get(at), e.y.start if e is not None else None)
+    except Exception:
+        return None
 
 
 def _bubble_refit(tm, bar, st, now: float) -> None:

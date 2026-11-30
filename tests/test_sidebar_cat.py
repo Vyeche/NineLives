@@ -1188,6 +1188,41 @@ class PointsWithoutHidingTheTab(PicturesStay):
         for col in (27, 28):                                                    # a click there closes the tab
             self.assertIsNone(tb._bubble_hit(b, st, col * g["cw"] + 5, a0 + g["ch"] / 2))
 
+    def test_switching_to_a_tab_under_it_makes_it_narrower(self):
+        """The bubble was made while another tab was the one you're in; switching to the tab it sits
+        over makes the picture again, narrower and left of that tab's ×."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), -1: (13, 14)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=2)
+        tb._buttons.setdefault("close_cols", {}).update({3: 28, 2: 28})
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "done", "key": "done:1", "title": "Finished",
+                "text": "Tab 1 \u201cFix the login bug\u201d is done. Go there?", "action": ("focus", 1)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            tb._cat_place(b, st, force=True)
+            g = st["geom"]
+            wide = st["bubble"]["spec"]["w"]
+            self.assertGreater(wide, (28 - 1) * g["cw"] - 8)                    # (tab 2 far off: full width)
+            tm.active_tab = R(id=3)                                             # now in the tab under it
+            tb._bubble_refit(tm, b, st, clock[0])
+            tb._cat_place(b, st, force=True)
+        x, y = st["bubble"]["at"]
+        w, h = st["bubble"]["spec"]["w"], st["bubble"]["spec"]["h"]
+        a0 = rows[3][0] * g["ch"]
+        self.assertGreater(min(y + h, a0 + g["ch"]) - max(y, a0), 1)            # over tab 3's name row,
+        self.assertLess(w, wide)                                                # made again, narrower,
+        self.assertLessEqual(x + w, (28 - 1) * g["cw"])                         # left of its ×
+
 
 class BubbleStaysPut(PicturesStay):
     """While Nine walks and hops up to the tab it talks about, the bubble waits where it will sit and
