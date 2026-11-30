@@ -290,41 +290,179 @@ def hop_at(y0: float, y1: float, px: float, el: float) -> tuple:
     return y, frame, False
 
 
-# ---- talking: the words come out at a steady pace ---------------------------------------------------------
+# ---- talking: the words come out the way it says them ----------------------------------------------------
+def _syllables(word: str) -> list:
+    """The mouth shapes for a word, one a syllable (a run of vowels; y too, but not at the start:
+    you, yes): lip() of its first vowel. A word with no vowels (3m, Ctrl+C) is one little-open syllable."""
+    out, prev = [], False
+    for i, c in enumerate(word.lower()):
+        vowel = c in "aeiou" or (c == "y" and i > 0)
+        if vowel and not prev:
+            out.append(lip(c) if c != "y" else "small")
+        prev = vowel
+    return out or ["small"]
+
+
 class Reveal:
-    """How much of a line is said at time t: `cps` characters a second, a short pause after . , ! ?
-    and the mouth for the letter being said (lip())."""
-    PAUSE = {".": 0.28, "!": 0.28, "?": 0.28, ",": 0.14, ":": 0.14, ";": 0.14, "—": 0.14}
+    """How much of a line is said at time t, and the mouth while it's said.
+
+    Word by word, not letter by letter: each word appears whole as the cat starts to say it (its
+    picture cropped at a word's end, so nothing half-drawn shows and the bubble changes a few times
+    a second, not on every tick). A word takes as long as its letters at `cps` characters a second,
+    a short line a little quicker (up to BOOST times at SHORT characters or fewer), never less than
+    MIN_WORD. A short breath after a sentence or a comma, only where a space follows (kitty.conf,
+    1h05 and e.g. run on), none after the last word. The mouth has a clock of its own: a shape for
+    each syllable of the word being said (lip()), held MOUTH_HOLD at least, shut in the breaths and
+    once it's said."""
+    PAUSE = {".": 0.2, "!": 0.2, "?": 0.2, "…": 0.2, ",": 0.1, ":": 0.1, ";": 0.1, "—": 0.1}
+    CLOSERS = "”’\"')]»"     # a pause looks through these: “Done.” and (see below). pause too
+    LEAD = 0.05              # a breath before the first word
+    MOUTH_HOLD = 0.07        # no mouth shape shorter than this (two frames of the talk timer; a
+                             # change of shape is a placement)
+    MIN_WORD = MOUTH_HOLD    # no word quicker than this ("a" and "I" don't flash by)
+    SHORT, LONG, BOOST = 30, 110, 1.3   # SHORT characters or fewer: BOOST × cps; LONG or more: cps
 
     def __init__(self, text: str, start: float, cps: float = 50.0):
         self.text, self.start = text, start
-        self.times, t = [], 0.0
-        for c in text:
-            t += 1.0 / cps
-            self.times.append(t)
-            t += self.PAUSE.get(c, 0.0)
-        self.length = t
+        n = len(text)
+        k = min(1.0, max(0.0, (self.LONG - n) / (self.LONG - self.SHORT)))
+        self.cps = max(1.0, cps) * (1.0 + (self.BOOST - 1.0) * k)
+        self.starts, self.ends, self.spoken, self.shapes = [], [], [], []
+        t = self.LEAD
+        i = 0
+        while i < n:
+            while i < n and text[i].isspace():
+                i += 1
+            if i >= n:
+                break
+            j = i
+            while j < n and not text[j].isspace():
+                j += 1
+            word = text[i:j]
+            dur = max(self.MIN_WORD, (len(word) + 1) / self.cps)
+            self.starts.append(t)
+            self.ends.append(j)
+            self.spoken.append(t + dur)
+            shapes = _syllables(word)
+            fit = max(1, min(len(shapes), int(dur / self.MOUTH_HOLD)))
+            self.shapes.append([shapes[s * len(shapes) // fit] for s in range(fit)])
+            t += dur
+            if j < n:                                 # (a space follows: not the last word)
+                end = word.rstrip(self.CLOSERS) or word
+                t += self.PAUSE.get(end[-1], 0.0)
+            i = j
+        self.length = self.spoken[-1] if self.spoken else 0.0
 
-    def count(self, now: float) -> int:
-        """Characters said by now."""
-        el = now - self.start
-        lo, hi = 0, len(self.times)
-        while lo < hi:                                # (bisect: how many times are <= el)
+    def _word(self, el: float) -> int:
+        """How many words have started by el seconds in."""
+        lo, hi = 0, len(self.starts)
+        while lo < hi:                                # (bisect: how many starts are <= el)
             mid = (lo + hi) // 2
-            if self.times[mid] <= el:
+            if self.starts[mid] <= el:
                 lo = mid + 1
             else:
                 hi = mid
         return lo
 
+    def count(self, now: float) -> int:
+        """Characters said by now: always the end of a word (0 before the first)."""
+        k = self._word(now - self.start)
+        return self.ends[k - 1] if k else 0
+
     def done(self, now: float) -> bool:
-        return self.count(now) >= len(self.text)
+        return now - self.start >= self.length - 1e-9
 
     def mouth(self, now: float) -> str:
-        n = self.count(now)
-        if n >= len(self.text) or n == 0:
-            return "w"
-        return lip(self.text[n - 1])
+        el = now - self.start
+        k = self._word(el)
+        if k == 0 or el >= self.length - 1e-9 or el >= self.spoken[k - 1]:
+            return "w"                                # not started, said, or a breath
+        t0, t1, shapes = self.starts[k - 1], self.spoken[k - 1], self.shapes[k - 1]
+        return shapes[min(len(shapes) - 1, int((el - t0) / (t1 - t0) * len(shapes)))]
+
+
+# ---- the bubble's colours: the theme's own, each text at least 4.5:1 on what it's on ---------------------
+TEXT_MIN = 4.5               # AGENTS.md: text 4.5:1
+TITLE_CONTRAST = 5.5         # a title in its line's colour, deepened toward the text colour to this
+MUTED_CONTRAST = 5.5         # the count, the ×: quieter than the words, still easy to read
+BORDER_CONTRAST = 3.0        # the card's edge (a line, not text: 3:1)
+CHIP_EDGE = 2.0              # a chip's fill against the card, so the button's edge shows
+
+
+def lum(rgb) -> float:
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2])
+
+
+def contrast(a, b) -> float:
+    la, lb = lum(a), lum(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _mix(a, b, t: float) -> tuple:
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def _toward(c, goal, bg, target: float, closer: bool) -> tuple:
+    """c moved toward goal, just as far as it takes: closer True, until it stands `target` apart
+    from bg (c itself if it already does; goal if nothing short of it does); closer False, as far
+    as it can while it still stands `target` apart (c itself if it doesn't)."""
+    if closer and contrast(c, bg) >= target:
+        return tuple(c)
+    if not closer and contrast(c, bg) <= target:
+        return tuple(c)
+    lo, hi = 0.0, 1.0
+    for _ in range(20):
+        mid = (lo + hi) / 2
+        ok = contrast(_mix(c, goal, mid), bg) >= target
+        if ok == closer:
+            hi = mid
+        else:
+            lo = mid
+    return _mix(c, goal, hi if closer else lo)
+
+
+def bubble_colours(t: dict) -> dict:
+    """The speech bubble's colours from the theme's (t: background, foreground, color7, and the
+    active tab's and the selection's pairs, as (r, g, b)): the card is the terminal's background with
+    its text, a quiet border; the count and × a quieter grey (color7 turned down to MUTED_CONTRAST);
+    the action chip in the accent pair, Next in the selection pair with its fill pushed toward the
+    text colour until its edge shows on the card (CHIP_EDGE). Every text colour at least 4.5:1 on
+    what it's on: a pair that falls short takes the theme's text or background colour instead."""
+    bg, fg = tuple(t["background"]), tuple(t["foreground"])
+    if contrast(fg, bg) < TEXT_MIN:
+        fg = max(((0, 0, 0), (255, 255, 255)), key=lambda c: contrast(c, bg))
+    grey = tuple(t.get("color7") or fg)
+    muted = _toward(grey if contrast(grey, bg) >= MUTED_CONTRAST else fg, bg, bg, MUTED_CONTRAST, False)
+
+    def ink(fill, want):
+        if want and contrast(want, fill) >= TEXT_MIN:
+            return tuple(want)
+        return max((fg, bg), key=lambda c: contrast(c, fill))
+    do_fill = tuple(t["active_tab_background"])
+    do = (do_fill, ink(do_fill, t.get("active_tab_foreground")))
+    sel = tuple(t["selection_background"])
+    sel_ink = t.get("selection_foreground") or fg
+    nxt = (sel, ink(sel, sel_ink))
+    for i in range(1, 41):                            # pushed toward the text colour until it shows
+        if contrast(nxt[0], bg) >= CHIP_EDGE:
+            break
+        fill = _mix(sel, fg, i / 40)
+        best = max((tuple(sel_ink), fg, bg), key=lambda c: contrast(c, fill))
+        if contrast(best, fill) < TEXT_MIN:
+            break
+        nxt = (fill, tuple(sel_ink) if contrast(sel_ink, fill) >= TEXT_MIN else best)
+    return {"bg": bg, "fg": fg, "muted": muted, "close": muted,
+            "border": _toward(fg, bg, bg, BORDER_CONTRAST, False), "do": do, "next": nxt}
+
+
+def title_colour(rgb, colours: dict) -> tuple:
+    """A title in its line's colour (a palette colour) on the bubble: deepened toward the bubble's
+    text colour until it reads at TITLE_CONTRAST, so it keeps its hue (the text colour itself only
+    if nothing short of it gets there)."""
+    return _toward(tuple(rgb), colours["fg"], colours["bg"], TITLE_CONTRAST, True)
 
 
 # ---- the bubble, as a picture ------------------------------------------------------------------------------
@@ -446,8 +584,9 @@ class Bubble:
     def render(self, width: int, title: str, title_rgb, count: str, body: str, buttons, colours,
                most_lines: int = 5) -> dict:
         """Everything about one bubble `width` px wide: {"w", "h", "px" (RGBA bytes), "text": (w, h,
-        RGBA bytes) and where it goes ("tx", "ty"), "lines": [(chars, px wide)], "lh" (a line's
-        height), "regions": [(x0, y0, x1, y1, command)], "chars": the text as said}. buttons:
+        RGBA bytes) and where it goes ("tx", "ty"), "lines": [(chars, px wide)], "stops": [{chars:
+        px} where each of a line's words ends], "lh" (a line's height), "regions": [(x0, y0, x1, y1,
+        command)], "chars": the text as said}. buttons:
         [(words, command, "do" or "next")]; colours: bg, border, fg, muted, close, do (fill, text),
         next (fill, text)."""
         s = self.s
@@ -502,13 +641,21 @@ class Bubble:
         # the text, a picture of its own
         tw, th = max(1, inner), max(1, len(lines) * lh)
         t = Canvas(tw, th)
-        widths = []
+        widths, stops = [], []
         for i, line in enumerate(lines):
             px, w, hh = self.text(line, colours["fg"])
             t.paste(px, w, hh, 0, i * lh)
             widths.append((len(line), min(w, tw)))
+            # where each word ends, measured (wrap() measured most of these already): the words come
+            # out a word at a time (Reveal), cropped right there whatever the font's letters' widths
+            words = line.split(" ")
+            ends = {}
+            for k in range(1, len(words) + 1):
+                prefix = " ".join(words[:k])
+                ends[len(prefix)] = min(self.width_of(prefix), tw)
+            stops.append(ends)
         return {"w": width, "h": h, "px": bytes(c.px), "text": (tw, th, bytes(t.px)), "tx": pad, "ty": text_y,
-                "lines": widths, "lh": lh, "regions": regions, "chars": " ".join(lines)}
+                "lines": widths, "stops": stops, "lh": lh, "regions": regions, "chars": " ".join(lines)}
 
     def tail(self, colours, down: bool = True, length: int = 0) -> tuple:
         """(w, h, RGBA bytes): the pointer under the bubble (down) or over it (up), its open side
@@ -688,7 +835,7 @@ class Memory:
 
 
 ALL_SAID = {"kind": "hello", "key": "all-said", "title": "That's all", "action": None,
-            "text": "That's all I've got for now. I'll keep an eye on your tabs."}
+            "text": "That's all for now. I'll keep an eye on your tabs."}
 
 
 def next_line(items, sel: int, shown) -> int:

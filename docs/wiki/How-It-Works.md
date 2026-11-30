@@ -56,6 +56,20 @@ pointer's position over it, and `redirect_mouse_handling` would take every click
 tab's tooltip comes on a right-click (kitty ignores right-clicks on tabs): `_tip_draw` writes it over
 the rows below the tab after each layout, from what the tab's row last showed (`_shown_marks`).
 
+**The cat's menu.** A right-click on the cat (`_region` says `("cat",)`, checked before the tab under
+a visiting cat) opens `_menu`; `_menu_draw` writes it into the sidebar's cells after each layout with
+the tooltip's `_box_draw` and colours, next to the cat (`_cat_anchor`: above it on the floor, else
+below it or wherever it fits), never on the cat's rows, since its pictures would cover the words. Its
+values are read once when it opens (no file reads while kitty draws) and written with `settings.py`'s
+own functions (`set_talk`, `set_cat_size`, `set_on`…), so it changes exactly what `kitty-cat` and the
+settings list change; then the cat looks at its files at once instead of a second later. A click on
+an option is done on the release (`_sidebar_click`), like the buttons. While it's open the field's key
+hook hands it the keys (`_menu_key`): ↑/↓/←/→/Enter/Esc are its own, a kitty shortcut still runs and
+closes it, and any other key closes it and is dropped (that one key never reaches the terminal; the
+next ones do, as usual), so the keys are never held: it also closes when another kitty window has the focus, on a click in a terminal
+and after 20 s (`_menu_tick`, from the sidebar's timer, which also writes `menu.txt` for check.sh).
+Meanwhile the cat stays put and keeps its news (`st["seen"]` isn't moved on) until the menu closes.
+
 ## 3. Patches to kitty
 These are installed once per kitty process. Each checks that what it relies on exists, and skips itself
 if not.

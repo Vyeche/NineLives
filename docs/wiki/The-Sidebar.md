@@ -104,6 +104,11 @@ waiting). Only the marks that tab shows are listed. Any click or key, or 12 seco
 It's a right-click and not a hover because kitty 0.51 tells NineLives nothing while the pointer only
 moves over the sidebar (see above); kitty itself does nothing with a right-click on a tab.
 
+**Right-click Nine** (the cat, or its face at the end of **+ New tab**) for its menu, drawn the same
+way next to it: Say something, Talks, Meows, Eyes follow mouse, Size, Nine is she / he, Hide Nine and
+All cat settings…, each showing its value now with a ✓. A click on a value does it and closes the
+menu; ↑/↓, ←/→ and Enter work too; Esc or a click elsewhere closes it. See [The cat](The-Cat).
+
 ![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here; Nine sits on the floor below](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/buttons.gif)
 
 In a narrow window or with a big font kitty makes the sidebar narrower (it never takes more than a

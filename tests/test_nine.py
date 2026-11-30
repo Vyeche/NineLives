@@ -328,23 +328,68 @@ class Talking(unittest.TestCase):
     def setUp(self):
         self.n = load()
 
-    def test_the_words_come_at_a_steady_pace_with_pauses(self):
-        r = self.n.Reveal("Hi, you. Ok", 100.0, cps=50)
-        counts = [r.count(100.0 + t / 100) for t in range(0, 200)]
-        self.assertEqual(counts, sorted(counts))                          # never backwards
-        self.assertEqual(r.count(100.0), 0)
-        self.assertEqual(r.count(100.0 + 0.021), 1)                       # a letter every 1/50 s
-        self.assertTrue(r.done(100.0 + r.length))
-        # a comma and a full stop hold it a moment: longer than the letters alone
-        self.assertGreater(r.length, len("Hi, you. Ok") / 50 + 0.3)
+    def samples(self, r, step=0.001):
+        return [r.start + i * step for i in range(int((r.length + 0.5) / step))]
 
-    def test_the_mouth_follows_the_letters(self):
+    def test_word_by_word(self):
+        text = "Tab 3 “Fix the login bug” needs you. Go there?"
+        r = self.n.Reveal(text, 100.0, cps=50)
+        counts = [r.count(t) for t in self.samples(r)]
+        self.assertEqual(counts, sorted(counts))                          # never backwards
+        self.assertEqual(r.count(100.0), 0)                               # a breath first
+        ends = {i for i in range(1, len(text) + 1) if i == len(text) or text[i] == " "}
+        self.assertTrue(set(counts) - {0} <= ends, set(counts) - ends)   # always a whole word: no half-drawn one
+        self.assertEqual(len(set(counts) - {0}), len(text.split()))       # one step a word, not a letter
+        self.assertEqual(r.count(100.0 + r.length), len(text))
+        self.assertTrue(r.done(100.0 + r.length))
+        self.assertFalse(r.done(100.0 + r.length - 0.01))
+
+    def test_pauses_only_where_a_sentence_or_a_clause_ends(self):
+        R = self.n.Reveal
+        plain = R("Hi  you  Ok", 0.0).length
+        self.assertGreater(R("Hi, you. Ok", 0.0).length, plain + 0.25)   # a comma and a full stop: a breath
+        self.assertLess(R("Hi, you. Ok", 0.0).length, plain + 0.5)       # (short ones: no dead stops)
+        self.assertAlmostEqual(R("kitty.conf 1h05 e.g.x", 0.0).length,   # no space after: it runs on
+                               R("kittyxconf 1h05 egxxx", 0.0).length)
+        self.assertAlmostEqual(R("All done.", 0.0).length, R("All donex", 0.0).length)   # none at the end
+        self.assertAlmostEqual(R("“Done.” Go", 0.0).length, R("“Done!” Go", 0.0).length)  # through a quote
+        self.assertGreater(R("“Done.” Go", 0.0).length, R("“Donex” Go", 0.0).length)
+
+    def test_short_lines_a_little_quicker(self):
+        R = self.n.Reveal
+        short, long = R("abcdefg " * 3, 0.0), R("abcdefg " * 19, 0.0)
+        per_short, per_long = (short.length - R.LEAD) / 24, (long.length - R.LEAD) / 152
+        self.assertLess(per_short, per_long * 0.85)
+        self.assertGreater(per_short, per_long * 0.7)                    # a little: not a blur
+        self.assertGreaterEqual(R("I a I a", 0.0, cps=500).length, 4 * R.MIN_WORD)   # no word flashes by
+
+    def test_the_mouth_follows_the_syllables(self):
         lip = self.n.lip
         self.assertEqual([lip(c) for c in "ao xy ,."], ["open", "o", "w", "small", "small", "w", "w", "w"])
         r = self.n.Reveal("ab", 0.0, cps=10)
         self.assertEqual(r.mouth(0.0), "w")                                # not started: shut
         self.assertEqual(r.mouth(0.1), "open")                             # "a"
         self.assertEqual(r.mouth(5.0), "w")                                # said: shut
+        r = self.n.Reveal("Hi, you. Ok", 0.0, cps=50)
+        hi_said = r.spoken[0]
+        self.assertEqual(r.mouth(hi_said + 0.01), "w")                     # shut in the breath after "Hi,"
+        self.assertEqual(r.mouth(r.starts[1] + 0.01), "o")                 # "you"
+
+    def test_the_mouth_never_flickers(self):
+        """Every shape is held MOUTH_HOLD at least (each change is a placement kitty draws)."""
+        for text in ("Tab 3 “Fix the login bug” needs you. Go there?", "a I a I a I", "Ctrl+Shift+G shows it",
+                     "Good afternoon! Nothing needs you right now. Two tabs are working."):
+            r = self.n.Reveal(text, 0.0, cps=50)
+            shapes = [r.mouth(t) for t in self.samples(r)]
+            runs, n = [], 1
+            for a, b in zip(shapes, shapes[1:]):
+                if a == b:
+                    n += 1
+                else:
+                    runs.append(n)
+                    n = 1
+            self.assertTrue(all(x * 0.001 >= self.n.Reveal.MOUTH_HOLD - 0.002 for x in runs[1:]), (text, runs))
+            self.assertGreater(len(runs), len(text.split()) // 2)           # but it does move
 
 
 class BubblePicture(unittest.TestCase):
@@ -354,7 +399,7 @@ class BubblePicture(unittest.TestCase):
                         "border": (120, 115, 130), "do": ((230, 126, 0), (23, 20, 31)),
                         "next": ((74, 63, 95), (242, 239, 247))}
 
-    def render(self, text="Tab 7 “Migrate” is waiting for you. Go there?", buttons=None, width=300):
+    def render(self, text="Tab 7 “Migrate” needs you. Go there?", buttons=None, width=300):
         b = self.n.Bubble(fake_text)
         buttons = buttons if buttons is not None else [("Go there ↵", "do", "do"), ("Next tip ›", "next", "next")]
         return b.render(width, "Needs you", (207, 174, 124), "1/5", text, buttons, self.colours)
@@ -380,7 +425,7 @@ class BubblePicture(unittest.TestCase):
         self.assertEqual(spec["px"][3], 0)
         mid = (spec["h"] // 2 * spec["w"] + 3) * 4
         self.assertEqual(tuple(spec["px"][mid:mid + 3]), self.colours["bg"])
-        self.assertEqual(spec["chars"], "Tab 7 “Migrate” is waiting for you. Go there?")
+        self.assertEqual(spec["chars"], "Tab 7 “Migrate” needs you. Go there?")
 
     def test_buttons_fit_a_narrow_card(self):
         one = self.render(width=300)

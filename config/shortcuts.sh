@@ -54,6 +54,7 @@ k "Ctrl+Shift+Space"        "Search tabs: a name, folder or number (Tab: waiting
 k "Ctrl+Alt+U"              "Go to the tab waiting for you (⚠; then ✗ failed ones)" waiting
 k "Search tabs  ⚠2 ⚙ +"     "Top of the sidebar: click the field, type, Enter opens the search; ⚠2 goes to the tabs waiting for you, ⚙ settings, + a new tab"
 k "Right-click a tab"       "What its marks mean (status, agent, branch, time)"
+k "Right-click the cat"     "Its menu: talk, meows, eyes, size, she/he, hide (↑↓ ←→ Enter, Esc)"
 k "×"                       "Right end of the current tab: close it (kitty-buttons off hides these)"
 k "+ New tab"               "End of the sidebar: new tab (the line under it is your next quest)"
 h "Splits (several panes in one tab)"

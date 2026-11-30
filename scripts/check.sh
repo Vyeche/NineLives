@@ -254,7 +254,7 @@ PY
     w2="$(catval 'bubble said')"; b5="$(catval bubble)"; t1="$(catctl timing)"
     if [[ "$b5" == "open waiting said 1/1 waiting:"* ]] && [ "$w1" = talking ] && [ "$w2" = all ] \
         && grep -q "meow.oga" "$NL_TEST_DIR/stub.log"; then
-      ok "it speaks up by itself, letter by letter with a soft meow ($t1)"
+      ok "it speaks up by itself, word by word with a soft meow ($t1)"
     else fail "cat speaking: '$b5', said $w1 then $w2, sounds: $(tr '\n' ' ' < "$NL_TEST_DIR/stub.log")"; fi
     catctl home >/dev/null; sleep 1; waitcat spot '^floor$'
     # its eyes follow the pointer over the terminals (moved with XTest on the hidden display only); it
@@ -401,6 +401,34 @@ print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - c[0]) < 8 and abs(d[i
         && [ "$gone" = none ] && [ "$gone2" = none ] && [ "$act" = "[1]" ]; then
       ok "a right-click on a tab explains its marks; a key or a click on it puts it away (the tab under it isn't clicked)"
     else fail "tab tooltip: '$(tr '\n' ' ' <<< "$tip")', after a key: '$gone', after a click on it: '$gone2', active tab $act"; fi
+    # a right-click on Nine opens its menu, above it on the floor and never over it; a click on
+    # Size: small makes it small (the cat-size file kitty-cat size writes) and closes the menu; Esc
+    # and a click away close it without changing anything
+    menuval() { sed -n "s/^$1: //p" "$NL_TEST_DIR/state/menu.txt" 2>/dev/null; }
+    rclick() { python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${1:-0}" "${2:-0}" 3 >/dev/null 2>&1; }
+    still() {  # until the cat stands still on the floor (cat.txt isn't written while it walks)
+      for _ in $(seq 1 40); do catctl state | grep -q ' spot=floor .*path=0 ' && break; sleep 0.25; done; sleep 0.5; }
+    catctl home >/dev/null; sleep 0.5; still
+    read -r _ _ px0 _ <<< "$(catval cat)"; read -r cx cy <<< "$(catval click)"
+    rclick "$cx" "$cy"; sleep 0.8
+    m1="$(menuval menu)"; read -r _ mb <<< "$(menuval rows)"; read -r ct _ <<< "$(menuval 'cat rows')"
+    read -r sx sy <<< "$(menuval 'click size small')"
+    [ -n "$sx" ] && click "$sx" "$sy"; sleep 0.5; m2="$(menuval menu)"; size="$(cat "$NL_TEST_DIR/home/.config/kitty/cat-size" 2>/dev/null)"
+    for _ in $(seq 1 20); do read -r _ _ px1 _ <<< "$(catval cat)"; [ "${px1:-0}" -lt "${px0:-0}" ] && break; sleep 0.25; done
+    still; read -r cx cy <<< "$(catval click)"; rclick "$cx" "$cy"; sleep 0.8; m3="$(menuval menu)"
+    xkey Escape; sleep 0.6; m4="$(menuval menu)"
+    rclick "$cx" "$cy"; sleep 0.8; m5="$(menuval menu)"
+    t1="$(sed -n 's/^tabs: //p' "$NL_TEST_DIR/state/sidebar.txt" | tr ' ' '\n' | sed -n 's/^1://p')"
+    click 150 "$(( ${t1:-3} * ${ch:-20} + ${ch:-20} / 2 ))"; sleep 0.6; m6="$(menuval menu)"
+    size2="$(cat "$NL_TEST_DIR/home/.config/kitty/cat-size" 2>/dev/null)"
+    rm -f "$NL_TEST_DIR/home/.config/kitty/cat-size"
+    bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1
+    for _ in $(seq 1 20); do read -r _ _ px2 _ <<< "$(catval cat)"; [ "${px2:-0}" = "${px0:-x}" ] && break; sleep 0.25; done
+    if [ "$m1" = "open above" ] && [ "${mb:-99}" -lt "${ct:-0}" ] && [ "$m2" = closed ] && [ "$size" = small ] \
+        && [ "${px1:-0}" -lt "${px0:-0}" ] && [[ "$m3" == open* ]] && [ "$m4" = closed ] && [[ "$m5" == open* ]] \
+        && [ "$m6" = closed ] && [ "$size2" = small ] && [ "$px2" = "$px0" ]; then
+      ok "a right-click on the cat opens its menu above it; Size: small makes it small ($px0 → $px1 px); Esc or a click away closes it"
+    else fail "cat menu: '$m1' (rows to $mb, cat from row $ct); after Size: small '$m2', cat-size '$size', $px0 → ${px1:-?} px; again '$m3', Esc '$m4', again '$m5', click away '$m6' (cat-size '$size2'); back to ${px2:-?} px"; fi
     # A running command's tab is named after its program and subcommand, never its arguments (they
     # can hold a password): in the sidebar, the search box and relaunch --status, and nothing on
     # disk holds them. The second tab runs a bash builtin: its title comes a moment before bash

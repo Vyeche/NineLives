@@ -232,8 +232,8 @@ class Status(TipsCase):
         for f in ("cat-helper.py", "tab-finder.py", "command_title.py"):
             shutil.copy(os.path.join(HERE, "..", "config", f), self.conf)
         out = self.sh("ninelives cat")
-        self.assertRegex(out, r"Hello: Good (morning|afternoon|evening|night)! It's ")
-        self.assertIn("Joke of the day: ", out)
+        self.assertRegex(out, r"Hello: (Good (morning|afternoon|evening)|Hi, night owl)! ")
+        self.assertIn("Today's joke: ", out)
         self.assertIn("ninelives cat", self.sh("ninelives"))           # the summary says how
         self.assertIn("usage: ninelives [settings | cat]", self.sh("ninelives nope; true"))
 

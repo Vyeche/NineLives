@@ -1011,6 +1011,7 @@ def _tick(timer_id=None) -> None:
         _full["on"] = full
         _field_tick(now)
         _tip_tick(now)
+        _menu_tick(now)
         for wid in [w for w, t0 in _press_at.items() if now - t0 > PRESS_LIMIT]:
             _press_at.pop(wid, None)               # a release that never came: unlight the chip
             _pressed.pop(wid, None)
@@ -1401,6 +1402,7 @@ def _fit_vertical(bar, orig, data, *a, **k) -> tuple:
     except Exception:
         pass
     _tip_draw(bar)
+    _menu_draw(bar)
     return r, hidden
 
 
@@ -1935,7 +1937,26 @@ def _tip_colours() -> tuple:
     return _sgr_bg(paper) + _sgr_fg(ink), _sgr_bg(paper) + _sgr_fg(_quiet(ink, paper, QUIET_TEXT))
 
 
+def _box_draw(kt, s, top: int, lines: list, width: int) -> None:
+    """Draw a popup over the sidebar's cells (the tab tooltip, the cat's menu): each line is
+    [(SGR, text)], padded in its last colour to `width` cells and on to the sidebar's last column
+    (so the row under it doesn't show at the edge), from row `top` down."""
+    width = max(width, int(getattr(s, "columns", width) or width))
+    for i, parts in enumerate(lines):
+        row = top + i
+        if not 0 <= row < s.lines:
+            continue
+        s.cursor.x, s.cursor.y = 0, row
+        try:
+            s.cursor.reset_display_attrs()
+        except Exception:
+            pass
+        used = sum(_cells(text) for _, text in parts)
+        kt.draw_attributed_string("".join(sgr + text for sgr, text in parts) + " " * max(0, width - used), s)
+
+
 def _tip_show(tm, tab_id) -> None:
+    _menu_hide()                                    # one popup at a time
     _tip.clear()
     _tip.update(os=tm.os_window_id, tab=tab_id, at=time.monotonic())
     _redraw(tm)
@@ -1983,14 +2004,7 @@ def _tip_draw(bar) -> None:
         below = ext.y.end + 1
         top = below if below + len(rows) <= s.lines else max(0, ext.y.start - len(rows))
         words, quiet = _tip_colours()
-        for i, text in enumerate(rows[: s.lines - top]):
-            s.cursor.x, s.cursor.y = 0, top + i
-            try:
-                s.cursor.reset_display_attrs()
-            except Exception:
-                pass
-            sgr = quiet if i == len(rows) - 1 else words
-            kt.draw_attributed_string(sgr + text + " " * max(0, width - _cells(text)), s)
+        _box_draw(kt, s, top, [[(quiet if i == len(rows) - 1 else words, text)] for i, text in enumerate(rows)], width)
         _tip["rows"] = (top, top + len(rows) - 1)
         note = f"tab: {info.get('number')}\nrows: {top} {top + len(rows) - 1}\n" + "\n".join(r.strip() for r in rows[1:]) + "\n"
         atm = get_boss().active_tab_manager
@@ -1998,6 +2012,433 @@ def _tip_draw(bar) -> None:
             _tip_note["text"] = note                # the timer writes it (_tip_tick): no I/O while drawing
     except Exception:
         pass
+
+
+# ---- The cat's menu: a right-click on Nine --------------------------------------------------------
+# A right-click on the cat (drawn, or its face at the end of "+ New tab") opens a small menu next to
+# it, drawn like the tab tooltip (_box_draw, _tip_colours): above the cat on the floor, else below it
+# (above when there's more room there), never over its rows. Its options are the cat's own settings,
+# written with settings.py's functions (the same files kitty-cat and the settings list use), each
+# showing its value now (✓): Say something (the left-click's bubble), Talks, Meows, Eyes follow mouse,
+# Size, Nine is she / he, Hide Nine, All cat settings… (the ⚙ list). A left-click on an option does it
+# and closes the menu. Esc, a click anywhere else, another kitty window or MENU_SECONDS without a key
+# close it without doing anything. While it's open the key hook (_patch_field_keys) hands it the keys:
+# ↑/↓ choose a line, ←/→ a value on it, Enter or Space do it; a kitty shortcut still runs (and closes
+# the menu); any other key closes it and is dropped, never typed into the terminal. While it's open
+# the cat stays where it is and keeps its news (a tab that needs you…) until the menu closes. A
+# short sidebar leaves out the blank line, the hint, the note, then the options you need least;
+# a narrow one puts the values on a line of their own.
+MENU_SECONDS = 20.0
+MENU_DROP = ("say", "eyes", "gender", "sounds", "talk", "hide", "size")   # left out first when rows are short
+_menu: dict = {}             # while open: os (kitty window id), at, entries, sel, keys, mode, drawn
+_menu_note = {"text": None, "written": None}  # menu.txt waiting to be written (by the timer)
+
+
+def _settings_mod():
+    """settings.py (next to this file): its readers and writers of the switch files."""
+    return _load("ninelives_settings", "settings.py")
+
+
+def _menu_entries() -> list:
+    """The menu's options, with each setting's value now (read once, when the menu opens)."""
+    out = [{"id": "say", "label": "Say something"}]
+    sp = _settings_mod()
+    if sp is None:
+        return out
+    c = CONFIG_DIR
+    on_off = ((True, "on"), (False, "off"))
+    he = sp.cat_gender(c) == "he"
+    out += [
+        {"id": "talk", "label": "Talks", "now": sp.talk(c),
+         "choices": (("on", "on"), ("events only", "events"), ("off", "off"))},
+        {"id": "sounds", "label": "Meows", "now": sp.is_on("catsounds", c), "choices": on_off},
+        {"id": "eyes", "label": "Eyes follow mouse", "short": "Eyes", "now": sp.is_on("cateyes", c),
+         "choices": on_off},
+        {"id": "size", "label": "Size", "now": sp.cat_size(c),
+         "choices": (("small", "small"), ("medium", "medium"), ("large", "large"))},
+        {"id": "gender", "label": "Nine is", "now": "he" if he else "she", "choices": (("she", "she"), ("he", "he"))},
+        {"id": "hide", "label": "Hide Nine", "note": f"⚙ or kitty-cat on brings {'him' if he else 'her'} back"},
+        {"id": "settings", "label": "All cat settings…", "short": "Settings…"},
+    ]
+    return out
+
+
+def _wrap_words(text: str, room: int) -> list:
+    out, line = [], ""
+    for w in text.split():
+        w = _fit(w, room)
+        if line and _cells(line) + 1 + _cells(w) > room:
+            out.append(line)
+            line = w
+        else:
+            line = f"{line} {w}" if line else w
+    return out + [line] if line else out
+
+
+def _menu_lines(entries, keep, width: int, short: bool, blank: bool, hint: str, note: bool) -> list:
+    """The menu's lines, each [(style, text, key)] filling `width` cells; key: what a click there
+    does, (entry id, value), (entry id, None) for the line itself, None for nothing."""
+    lines = []
+
+    def pad(text):
+        return text + " " * max(0, width - _cells(text))
+    if blank:
+        lines.append([("words", " " * width, None)])
+    for i in keep:
+        e = entries[i]
+        label = e.get("short", e["label"]) if short or _cells(e["label"]) > width - 2 else e["label"]
+        head = " " + _fit(label, max(1, width - 2))
+        if "choices" not in e:
+            lines.append([("words", pad(head), (e["id"], None))])
+            if note and e.get("note") and width >= 12:     # (too narrow: no room for its words)
+                lines += [[("quiet", pad("   " + part), None)] for part in _wrap_words(e["note"], max(4, width - 4))]
+            continue
+        chips = [(("✓" if v == e["now"] else " ") + _fit(w, max(1, width - 3)), v) for v, w in e["choices"]]
+        room = width - 1                          # a cell kept clear on the right, as on the left
+        size = sum(_cells(c) for c, _ in chips) + len(chips) - 1
+        groups, cur = [], []
+        if _cells(head) + 1 + size <= room:
+            groups.append(chips)
+        else:
+            lines.append([("words", pad(head), (e["id"], None))])
+            for chip in chips:                    # the values on lines of their own, right-aligned
+                if cur and sum(_cells(c) for c, _ in cur) + len(cur) + _cells(chip[0]) > room - 1:
+                    groups.append(cur)
+                    cur = []
+                cur.append(chip)
+            groups.append(cur)
+            head = ""
+        for g in groups:
+            if not g:
+                continue
+            used = sum(_cells(c) for c, _ in g) + len(g) - 1
+            segs = [("words", head + " " * max(1 if head else 0, room - _cells(head) - used), (e["id"], None) if head else None)]
+            for n, (chip, v) in enumerate(g):
+                if n:
+                    segs.append(("words", " ", None))
+                segs.append(("now" if v == e["now"] else "words", chip, (e["id"], v)))
+            used_all = sum(_cells(t) for _, t, _ in segs)
+            segs.append(("words", " " * max(0, width - used_all), None))
+            lines.append(segs)
+            head = ""
+    if hint:
+        hint = next((h for h in hint.split("|") if _cells(h) <= width - 2), hint.split("|")[-1])
+        lines.append([("quiet", pad(" " + _fit(hint, max(1, width - 2))), None)])
+    return lines
+
+
+def _menu_layout(entries, width: int, room: int, keys: bool = True) -> tuple:
+    """(lines, shown): the menu fitted to `room` rows of `width` cells, and which entries it shows.
+    A short sidebar leaves out the blank line, the hint, short labels come next, then the note,
+    then options (MENU_DROP); All cat settings… stays (it has them all)."""
+    hint = "Esc or click away to close|Esc closes" if keys else "click away to close|click to close"
+    every = list(range(len(entries)))
+    lines = []
+    for short, blank, hint_, note in ((False, True, hint, True), (False, False, hint, True), (False, False, "", True),
+                                      (True, False, "", True), (True, False, "", False)):
+        lines = _menu_lines(entries, every, width, short, blank, hint_, note)
+        if len(lines) <= room:
+            return lines, every
+    keep = every
+    for eid in MENU_DROP:
+        keep = [i for i in keep if entries[i]["id"] != eid]
+        lines = _menu_lines(entries, keep, width, True, False, "", False)
+        if len(lines) <= room:
+            return lines, keep
+    return lines[:max(0, room)], keep
+
+
+def _menu_colours() -> dict:
+    """SGR for the menu: the tooltip's (the theme's text colour as the fill, its background as the
+    words), and the accent pair for the line or value the keys are on (4.5:1 at least)."""
+    words, quiet = _tip_colours()
+    t = _theme()
+    fill, ink = t["active_tab_background"], t["active_tab_foreground"]
+    if _contrast(ink, fill) < 4.5:
+        ink = max(((0, 0, 0), (255, 255, 255)), key=lambda c: _contrast(c, fill))
+    plain, bold = "\x1b[22m", "\x1b[1m"           # the value it has now: ✓ and bold
+    focus = _sgr_bg(fill) + _sgr_fg(ink)
+    return {"words": plain + words, "quiet": plain + quiet, "now": bold + words, "focus": plain + focus,
+            "focus now": bold + focus}
+
+
+def _tm_for(os_id):
+    try:
+        return next((m for m in get_boss().all_tab_managers if m.os_window_id == os_id), None)
+    except Exception:
+        return None
+
+
+def _menu_show(tm) -> bool:
+    """A right-click on the cat: open its menu (its bubble and the tooltip go). False if it can't."""
+    try:
+        st = _cat_state(tm.tab_bar)
+        if _cat_hidden() or st.get("mode") in (None, "off"):
+            return False
+        entries = _menu_entries()
+        _tip_hide()
+        _field_cancel()
+        if st.get("bubble") is not None:
+            _bubble_close(tm, st)
+        _menu.clear()
+        _menu.update(os=tm.os_window_id, at=time.monotonic(), entries=entries, sel=None, keys=_field_patched(),
+                     mode=st.get("mode"), drawn=None)
+        _redraw(tm)
+        return True
+    except Exception:
+        _menu.clear()
+        return False
+
+
+def _menu_hide() -> None:
+    if _menu:
+        _menu.clear()
+        _redraw()
+        _menu_note["text"] = "menu: closed\n"
+
+
+def _menu_ours(boss) -> bool:
+    """The menu's kitty window still has the focus (else it closes: keys are never held for long)."""
+    try:
+        from kitty.fast_data_types import current_focused_os_window_id
+        if current_focused_os_window_id() != _menu.get("os"):
+            return False
+    except ImportError:
+        pass
+    return _tm_for(_menu.get("os")) is not None
+
+
+def _menu_tick(now: float) -> None:
+    """From the sidebar's timer: close after MENU_SECONDS without a key, when another kitty window
+    has the focus, or the cat went (hidden, a new place: the text face, the floor, its bubble
+    opened); put it where the cat is now if that moved. Writes menu.txt (never from a redraw)."""
+    if _menu:
+        tm = _tm_for(_menu.get("os"))
+        st = getattr(getattr(tm, "tab_bar", None), "_vye_cat", None) if tm is not None else None
+        if (now - _menu.get("at", 0.0) > MENU_SECONDS or tm is None or not _menu_ours(get_boss())
+                or _cat_hidden() or not isinstance(st, dict) or st.get("mode") != _menu.get("mode")
+                or st.get("bubble") is not None):
+            _menu_hide()
+        else:
+            d = _menu.get("drawn")
+            try:
+                anchor = _cat_anchor(tm.tab_bar, st)
+            except Exception:
+                anchor = None
+            if d is None or d.get("anchor") != anchor:
+                _redraw(tm)
+    note = _menu_note["text"]
+    if note is not None and note != _menu_note["written"]:
+        _menu_note["text"], _menu_note["written"] = None, note
+        try:
+            _write_atomic(os.path.join(QUEST_DIR, "menu.txt"), note)
+        except Exception:
+            pass
+
+
+def _menu_draw(bar) -> None:
+    """Draw the menu next to the cat, after kitty laid the sidebar out (and the cat settled): above
+    the cat on the floor; else below it, or above when only that side fits it (or has more room).
+    Never over the cat's rows. What it shows goes to menu.txt (for check.sh), written by the timer."""
+    if not _menu or _menu.get("os") != getattr(bar, "os_window_id", None):
+        return
+    _menu["drawn"] = None
+    try:
+        import kitty.tab_bar as kt
+        st = getattr(bar, "_vye_cat", None)
+        if not isinstance(st, dict) or st.get("mode") in (None, "off"):
+            return
+        anchor = _cat_anchor(bar, st)
+        s = bar.screen
+        width = int(s.columns)                      # (all of it: a cell kept clear on each side)
+        if anchor is None or width < 4:
+            return
+        top_row, bottom_row, _ = anchor
+        above, below = max(0, top_row), max(0, s.lines - 1 - bottom_row)
+        entries, keys = _menu["entries"], _menu.get("keys", True)
+        full = len(_menu_layout(entries, width, 10 ** 6, keys)[0])
+        if st.get("mode") == "floor" and st.get("spot") == "floor":
+            up = True
+        elif below >= full or above >= full:
+            up = below < full
+        else:
+            up = above > below
+        room = above if up else below
+        if room < 1:
+            return
+        lines, shown = _menu_layout(entries, width, room, keys)
+        top = top_row - len(lines) if up else bottom_row + 1
+        c = _menu_colours()
+        sel = _menu.get("sel")
+        out, regions = [], []
+        for i, segs in enumerate(lines):
+            col, parts = 0, []
+            for style, text, key in segs:
+                if key is not None and key == sel:
+                    style = "focus now" if style == "now" else "focus"
+                parts.append((c[style], text))
+                if key is not None:
+                    regions.append((top + i, col, col + _cells(text) - 1, key))
+                col += _cells(text)
+            out.append(parts)
+        _box_draw(kt, s, top, out, width)
+        _menu["drawn"] = {"top": top, "bottom": top + len(lines) - 1, "regions": regions, "shown": shown,
+                          "anchor": anchor}
+        g, cw, ch = bar.window_geometry, bar.cell_width, bar.cell_height
+        words = {(e["id"], v): w for e in entries for v, w in e.get("choices", ())}
+        note = f"menu: open {'above' if up else 'below'}\nrows: {top} {top + len(lines) - 1}\ncat rows: {top_row} {bottom_row}\n"
+        note += "sel: " + (sel[0] + (" " + words[sel] if sel in words else "") if sel else "-") + "\n"
+        note +="".join("| " + "".join(t for _, t, _ in segs).rstrip() + "\n" for segs in lines)
+        seen = set()
+        for row, c0, c1, key in regions:
+            name = key[0] + (" " + words[key] if key[1] is not None else "")
+            if name not in seen:
+                seen.add(name)
+                note += f"click {name}: {g.left + ((c0 + c1 + 1) * cw) // 2} {g.top + row * ch + ch // 2}\n"
+        atm = get_boss().active_tab_manager
+        if atm is None or atm.os_window_id == bar.os_window_id:
+            _menu_note["text"] = note               # the timer writes it (_menu_tick): no I/O while drawing
+    except Exception:
+        pass
+
+
+def _menu_hit(tm, x, y):
+    """None when (x, y) isn't on the menu; else ("menu", what a click there does, or None)."""
+    d = _menu.get("drawn")
+    if not d or _menu.get("os") != tm.os_window_id:
+        return None
+    try:
+        bar = tm.tab_bar
+        g = bar.window_geometry
+        if not (g.left <= x < g.right and g.top <= y < g.bottom):
+            return None
+        row, col = int((y - g.top) // bar.cell_height), int((x - g.left) // bar.cell_width)
+        if not d["top"] <= row <= d["bottom"]:
+            return None
+        return ("menu", next((k for r, c0, c1, k in d["regions"] if r == row and c0 <= col <= c1), None))
+    except Exception:
+        return None
+
+
+def _menu_do(tm, key) -> None:
+    """An option chosen: the menu closes and it's done. (id, value) sets that value; (id, None) on a
+    setting's line takes its next value."""
+    eid, val = key
+    entry = next((e for e in _menu.get("entries", ()) if e["id"] == eid), None)
+    _menu_hide()
+    if entry is None:
+        return
+    if eid == "say":
+        _cat_clicked(tm)
+        return
+    if eid == "settings":
+        _run("settings")
+        return
+    if val is None and entry.get("choices"):
+        vals = [v for v, _ in entry["choices"]]
+        val = vals[(vals.index(entry["now"]) + 1) % len(vals)] if entry["now"] in vals else vals[0]
+    sp = _settings_mod()
+    if sp is None:
+        return
+    try:
+        c = CONFIG_DIR
+        if eid == "talk":
+            sp.set_talk(c, val)
+        elif eid == "sounds":
+            sp.set_on("catsounds", c, bool(val))
+        elif eid == "eyes":
+            sp.set_on("cateyes", c, bool(val))
+        elif eid == "size":
+            sp.set_cat_size(c, val)
+        elif eid == "gender":
+            sp.set_cat_gender(c, val)
+        elif eid == "hide":
+            sp.set_on("cat", c, False)
+    except Exception:
+        return
+    _cat_prefs["at"] = -1e7                         # look at the files now, not in a second
+    try:
+        if _cat_prefs_check(time.monotonic()):
+            for m in get_boss().all_tab_managers:
+                m.mark_tab_bar_dirty()
+    except Exception:
+        pass
+    _redraw()
+
+
+def _menu_keys_order() -> list:
+    """The entries the keys move through: the ones drawn (all of them before the first draw)."""
+    d = _menu.get("drawn")
+    entries = _menu.get("entries", [])
+    return [entries[i] for i in (d["shown"] if d else range(len(entries)))]
+
+
+def _menu_move(step: int) -> None:
+    order = _menu_keys_order()
+    if not order:
+        return
+    sel = _menu.get("sel")
+    i = next((n for n, e in enumerate(order) if sel and e["id"] == sel[0]), None)
+    i = (0 if step > 0 else len(order) - 1) if i is None else (i + step) % len(order)
+    e = order[i]
+    _menu["sel"] = (e["id"], e["now"] if e.get("choices") else None)
+
+
+def _menu_side(step: int) -> None:
+    sel = _menu.get("sel")
+    e = next((e for e in _menu.get("entries", ()) if sel and e["id"] == sel[0]), None)
+    if e is None or not e.get("choices"):
+        return
+    vals = [v for v, _ in e["choices"]]
+    i = vals.index(sel[1]) if sel[1] in vals else 0
+    _menu["sel"] = (e["id"], vals[max(0, min(len(vals) - 1, i + step))])
+
+
+def _menu_key(boss, ev, orig):
+    """A key while the menu is open (from _field_key): True when the menu took it (the window never
+    sees it), None to let kitty have it (the menu closed: another kitty window has the focus)."""
+    try:
+        if not _menu_ours(boss):
+            _menu_hide()
+            return None
+        from kitty import fast_data_types as fdt
+        key = ev.key
+        if fdt.is_modifier_key(key):
+            return True                              # Shift, Ctrl … alone: wait for the key
+        mods = ev.mods & (fdt.GLFW_MOD_CONTROL | fdt.GLFW_MOD_ALT | fdt.GLFW_MOD_SUPER
+                          | getattr(fdt, "GLFW_MOD_HYPER", 0) | getattr(fdt, "GLFW_MOD_META", 0))
+        plain = not mods and not ev.mods & fdt.GLFW_MOD_SHIFT
+        _menu["at"] = time.monotonic()
+        moves = {getattr(fdt, "GLFW_FKEY_UP", None): ("v", -1), getattr(fdt, "GLFW_FKEY_DOWN", None): ("v", 1),
+                 getattr(fdt, "GLFW_FKEY_LEFT", None): ("h", -1), getattr(fdt, "GLFW_FKEY_RIGHT", None): ("h", 1)}
+        moves.pop(None, None)
+        if plain and key == fdt.GLFW_FKEY_ESCAPE:
+            _menu_hide()
+        elif plain and key in moves:
+            how, step = moves[key]
+            (_menu_move if how == "v" else _menu_side)(step)
+            _redraw()
+        elif plain and key in (fdt.GLFW_FKEY_ENTER, fdt.GLFW_FKEY_KP_ENTER, ord(" ")):
+            sel = _menu.get("sel")
+            tm = _tm_for(_menu.get("os"))
+            if sel is None or tm is None:
+                _menu_hide()
+            else:
+                _menu_do(tm, sel)
+        elif mods:
+            # a kitty shortcut runs (Ctrl+Tab …) and the menu closes; one that would write to the
+            # terminal (send_text, a paste…) or no shortcut at all is dropped
+            action = _shortcut_action(boss, ev)
+            words = set(re.findall(r"[a-z_]+", action or ""))
+            _menu_hide()
+            if action and not words & (FIELD_DROP | FIELD_PASTE):
+                orig(ev)
+        else:
+            _menu_hide()                             # any other key: the menu goes, the key with it
+        return True
+    except Exception:
+        _menu_hide()
+        return None
 
 
 # ---- Typing in the search field ----------------------------------------------------------------
@@ -2097,6 +2538,10 @@ def _field_key(boss, ev, orig):
     handling (shortcuts), True if a shortcut ran."""
     if _tip:
         _tip_hide()                                 # a key puts the tooltip away (the key still works)
+    if _menu:
+        r = _menu_key(boss, ev, orig)               # the cat's menu takes the keys while it's open
+        if r is not None:
+            return r
     if not _field:
         return None
     try:
@@ -2187,6 +2632,8 @@ def _field_mouse(window, event) -> None:
             _field_cancel()
         if _tip:
             _tip_hide()
+        if _menu:
+            _menu_hide()
 
 
 def _field_tick(now: float) -> None:
@@ -2358,6 +2805,26 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
             return True
         if action == GLFW_PRESS and _field and _region(tm, x, y) != ("button", "search"):
             _field_cancel()                         # a click anywhere else puts the button back
+        if action == GLFW_PRESS and _menu:
+            hit = _menu_hit(tm, x, y)
+            if hit is not None or _region(tm, x, y) == ("cat",):
+                key = hit[1] if hit is not None else None
+                if key is None or button != GLFW_MOUSE_BUTTON_LEFT:
+                    _menu_hide()                    # on the menu but not an option, or on the cat: it goes
+                    key = None
+                _pressed[wid] = (button, ("menu", key))    # (an option is done on the release)
+                _press_at[wid] = time.monotonic()
+                return True
+            _menu_hide()                            # a click elsewhere: the menu goes (the click still works)
+        if action == GLFW_RELEASE and _pressed.get(wid, (None, ("",)))[1][0] == "menu":
+            pressed = _pressed.pop(wid)
+            _press_at.pop(wid, None)
+            hit = _menu_hit(tm, x, y) if _menu else None
+            if pressed[1][1] is not None and pressed[0] == GLFW_MOUSE_BUTTON_LEFT and hit == pressed[1]:
+                _menu_do(tm, pressed[1][1])         # (it closes the menu, then does it)
+            else:
+                _menu_hide()
+            return True
         if action == GLFW_PRESS and _tip:
             on_tip = _on_tip(tm, y)
             _tip_hide()                             # any click puts the tooltip away
@@ -2366,6 +2833,10 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 _press_at[wid] = time.monotonic()
                 return True
         if action == GLFW_PRESS and button == getattr(fdt_mouse, "GLFW_MOUSE_BUTTON_RIGHT", 1):
+            if _region(tm, x, y) == ("cat",) and _menu_show(tm):   # a right-click on the cat: its menu
+                _pressed[wid] = (button, ("opened",))
+                _press_at[wid] = time.monotonic()
+                return True
             tid = _tab_at(tm, x, y)
             if tid is not None:                     # a right-click on a tab: what its marks mean
                 _tip_show(tm, tid)
@@ -3197,7 +3668,8 @@ def _quest_line(width=None) -> str:
         q = _next_quest()
         words = _hint_forms(q[2]) if q else (f"all done: {RANKS[-1][1]}!", "all done!")
     text = _shortest_fit(words, room)
-    return f"{GOLD}{mark}{FG}" + (f"   {text}" if text else "")
+    glyph = mark.rstrip("0123456789")                 # gold on the ★ only: the count is text (4.5:1),
+    return f"{GOLD}{glyph}{FG}{mark[len(glyph):]}" + (f"   {text}" if text else "")   # gold isn't on light
 
 
 def _quest_hit(qid: str) -> None:
@@ -3304,7 +3776,7 @@ CLIMB_FPS = 120.0            # the walking timer on the way to a tab and back (t
 PAD_SHARE = 3                # a frame goes in with a third of its height of see-through rows below it (_cat_fit)
 GROW_SECONDS = 0.2           # a size smaller at the foot of a climb, its own size again back on the floor
 WALK_SPEED, CLIMB_SPEED = 45.0, 180.0       # px a second
-CHARS_PER_SECOND = 50.0
+CHARS_PER_SECOND = 50.0      # the words' pace (nine.py's Reveal: word by word, a short line a little quicker)
 WANDER_EVERY = (40.0, 110.0)                # seconds between little walks
 VISIT_SECONDS = 20.0
 PERCH_SECONDS = 30.0         # dropped somewhere up the sidebar: it sits there this long
@@ -4270,7 +4742,7 @@ def _cat_walk_tick(timer_id=None) -> None:
 
 
 def _cat_talk_tick(timer_id=None) -> None:
-    """30 times a second, only while a cat talks: a few more letters of its line, its mouth in step."""
+    """30 times a second, only while a cat talks: the next word of its line, its mouth in step."""
     now = time.monotonic()
     log = _cat_talk_tick.__dict__.setdefault("log", [])
     log.append(now)                                   # (cat_ctl timing: how steady this clock is)
@@ -4389,6 +4861,12 @@ def _cat_tick_one(tm, bar, st, now: float) -> None:
         if off != (mode == "off"):                   # kitty-cat off / on, the floating cat in or out: lay out again
             tm.mark_tab_bar_dirty()
         _cat_note(bar, st)
+        return
+    if _menu and _menu.get("os") == getattr(tm, "os_window_id", None):
+        # its menu is open: it stays where it is (the menu is drawn next to it), and what happened
+        # meanwhile (a tab that needs you…) waits for the menu to close (st["seen"] isn't moved on)
+        if mode in DRAWN and _cat_ready(tm, bar, st) and _cat_place(bar, st):
+            _wake()
         return
     seen, before = _cat_seen(), st["seen"]
     st["seen"] = seen
@@ -4724,8 +5202,11 @@ def _palette(n: int):
 def _bubble_colours() -> dict:
     """The bubble in the theme's colours: the terminal's own background and text, a quiet border,
     the buttons as the sidebar's chips (the action in the accent pair, Next in the selection pair),
-    each text colour at least 4.5:1 on what it's on."""
+    each text colour at least 4.5:1 on what it's on (nine.py's bubble_colours)."""
     t = _theme()
+    nine = _nine()
+    if nine is not None and hasattr(nine, "bubble_colours"):
+        return nine.bubble_colours(t)
     bg, fg = t["background"], t["foreground"]
 
     def ink(fill, want):
@@ -4785,7 +5266,9 @@ def _bubble_render(bar, st) -> bool:
     tool = st["bubble_tool"][1]
     colours = _bubble_colours()
     kind_rgb = _palette(ch_mod.KIND_COLOUR.get(item.get("kind"), 4))
-    if _contrast(kind_rgb, colours["bg"]) < 4.5:
+    if hasattr(nine, "title_colour"):
+        kind_rgb = nine.title_colour(kind_rgb, colours)   # its hue, deepened to read well
+    elif _contrast(kind_rgb, colours["bg"]) < 4.5:
         kind_rgb = colours["fg"]
     m = _bubble_margin(g)
     width = int(min(g["width"] - 2 * m, 360 * scale))
@@ -4915,12 +5398,15 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
         ty -= gap                                     # (a longer tail up to its feet)
     n = b["reveal"].count(now) if b.get("reveal") is not None else len(spec["chars"])
     full, part, used = 0, 0, 0
-    for chars, w in spec["lines"]:                    # whole lines said, then how far into the next
+    stops = spec.get("stops") or ()
+    for i, (chars, w) in enumerate(spec["lines"]):    # whole lines said, then how far into the next
         if n >= used + chars:
             full += 1
             used += chars + 1
             continue
-        part = int(w * max(0, n - used) / max(1, chars))
+        k = max(0, n - used)                          # (at a word's end: cropped where it was measured)
+        part = stops[i].get(k) if i < len(stops) else None
+        part = int(w * k / max(1, chars)) if part is None else part
         break
     want = (int(x), int(y), int(tx), int(ty), down, full, part)
     if want == b.get("placed") and not force:
@@ -4928,18 +5414,25 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     s, cw, ch = bar.screen, g["cw"], g["ch"]
     lh, tw = spec["lh"], spec["text"][0]
     old = b.get("placed")
+    # (while it talks only the words change: the card and its tail stay where they are, and whole
+    # lines already said too; only what moved is placed again)
+    moved = force or old is None or old[:5] != want[:5]
+    tail_len = b.get("tail_len", {}).get(down)
     _bubble_tail_sent(bar, st, down, gap)
-    _at(s, x, y, cw, ch, _gfx(f"a=p,i={BUB_BODY},p={BUB_P},X=?,Y=?,z=5,C=1"))
-    tail = BUB_TAIL_DOWN if down else BUB_TAIL_UP
-    if old is not None and old[4] != down:
-        _cat_feed(s, _gfx(f"a=d,d=i,i={BUB_TAIL_UP if down else BUB_TAIL_DOWN},p={TAIL_P}"))
-    _at(s, tx, ty, cw, ch, _gfx(f"a=p,i={tail},p={TAIL_P},X=?,Y=?,z=6,C=1"))
-    if full:
+    if moved or b.get("tail_len", {}).get(down) != tail_len:     # (a tail sent again lost its placement)
+        _at(s, x, y, cw, ch, _gfx(f"a=p,i={BUB_BODY},p={BUB_P},X=?,Y=?,z=5,C=1"))
+        tail = BUB_TAIL_DOWN if down else BUB_TAIL_UP
+        if old is not None and old[4] != down:
+            _cat_feed(s, _gfx(f"a=d,d=i,i={BUB_TAIL_UP if down else BUB_TAIL_DOWN},p={TAIL_P}"))
+        _at(s, tx, ty, cw, ch, _gfx(f"a=p,i={tail},p={TAIL_P},X=?,Y=?,z=6,C=1"))
+    if full and (moved or old[5] != full):
         _at(s, x + spec["tx"], y + spec["ty"], cw, ch,
             _gfx(f"a=p,i={BUB_TEXT},p={LINES_P},x=0,y=0,w={tw},h={full * lh},X=?,Y=?,z=6,C=1"))
-    elif old is not None and old[5]:
+    elif not full and old is not None and old[5]:
         _cat_feed(s, _gfx(f"a=d,d=i,i={BUB_TEXT},p={LINES_P}"))
-    if part and full < len(spec["lines"]):
+    if not moved and (old[5], old[6]) == (full, part):
+        pass                                          # (the part line as it was)
+    elif part and full < len(spec["lines"]):
         _at(s, x + spec["tx"], y + spec["ty"] + full * lh, cw, ch,
             _gfx(f"a=p,i={BUB_TEXT},p={PART_P},x=0,y={full * lh},w={part},h={lh},X=?,Y=?,z=6,C=1"))
     elif old is None or old[6]:

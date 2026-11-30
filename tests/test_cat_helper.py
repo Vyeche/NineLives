@@ -79,35 +79,38 @@ class WhatItSays(HelperCase):
                 tab(7, "blocked", "Migrate database schema to v2"), tab(8, "error", "Deploy to staging")]
         items = self.say(tabs)
         self.assertEqual(self.kinds(items), ["waiting", "error", "done", "tip", "joke", "word"])
-        self.assertEqual(items[0]["text"], "Tab 7 “Migrate database schema to v2” is waiting for you. Go there?")
+        self.assertEqual(items[0]["text"], "Tab 7 “Migrate database schema to v2” needs you. Go there?")
         self.assertEqual(items[0]["action"], ("focus", 107))
-        self.assertEqual(items[1]["text"], "Tab 8 “Deploy to staging” stopped with an error. Go there?")
-        self.assertEqual(items[2]["text"], "Tab 6 “Write release notes” finished. Go there?")
+        self.assertEqual(items[1]["text"], "Tab 8 “Deploy to staging” hit an error. Go there?")
+        self.assertEqual(items[2]["text"], "Tab 6 “Write release notes” is done. Go there?")
+        self.assertEqual([s["title"] for s in items], ["Needs you", "Error", "Done", "Today's tip",
+                                                       "Today's joke", "Today's word"])
         self.assertFalse(items[0]["hideable"])          # about your tabs: never hidden
 
     def test_several_tabs_are_counted_and_another_tab_goes_first(self):
         tabs = [tab(1, "blocked", "here", active=True), tab(3, "blocked", "API"), tab(9, "blocked")]
         first = self.say(tabs)[0]
-        self.assertEqual(first["text"], "Three tabs are waiting for you. First: tab 3 “API”. Go there?")
+        self.assertEqual(first["text"], "Three tabs need you. First up: tab 3 “API”. Go there?")
         self.assertEqual(first["action"], ("focus", 103))
         alone = self.say([tab(1, "blocked", "here", active=True)])[0]
-        self.assertEqual(alone["text"], "This tab “here” is waiting for you. Have a look?")
+        self.assertEqual(alone["text"], "This tab “here” needs you. Have a look?")
+        errors = self.say([tab(1, active=True), tab(2, "error", "a"), tab(4, "error", "b")])[0]
+        self.assertEqual(errors["text"], "Two tabs hit errors. First up: tab 2 “a”. Go there?")
 
     def test_finished_tabs_are_named_then_numbered(self):
         tabs = [tab(1, active=True)] + [tab(n, "done", f"job {n}") for n in (5, 8, 9, 10, 11)]
         done = self.say(tabs)[0]
-        self.assertEqual(done["text"], "Five tabs finished: tab 5 “job 5”, 8, 9 and 2 more. Go to tab 5?")
+        self.assertEqual(done["text"], "Five tabs are done: tab 5 “job 5”, 8, 9 and 2 more. Go to tab 5?")
         two = self.say([tab(1, active=True), tab(2, "done", "a"), tab(4, "done", "b")])[0]
-        self.assertEqual(two["text"], "Two tabs finished: tab 2 “a” and 4. Go to tab 2?")
+        self.assertEqual(two["text"], "Two tabs are done: tab 2 “a” and 4. Go to tab 2?")
 
     def test_nothing_pending_says_hello_and_how_things_stand(self):
         items = self.say([tab(1, active=True), tab(2, "working"), tab(3, "working")])
         self.assertEqual(items[0]["kind"], "hello")
-        self.assertEqual(items[0]["text"], "Good afternoon! It's Thursday, November 26. Nothing needs you right now. "
-                                           "Two tabs are working.")
+        self.assertEqual(items[0]["text"], "Good afternoon! Nothing needs you right now. Two tabs are working.")
         self.assertIsNone(items[0]["action"])
         night = self.say([], datetime.datetime(2026, 11, 26, 23, 30))[0]["text"]
-        self.assertTrue(night.startswith("Good night!"), night)
+        self.assertTrue(night.startswith("Hi, night owl!"), night)
 
     def test_the_days_lines_stay_all_day_and_change_the_next(self):
         morning = self.say(now=datetime.datetime(2026, 11, 26, 6, 1))
@@ -129,10 +132,52 @@ class WhatItSays(HelperCase):
             self.h.hide(self.state, self.h.key_of("tip", t))
         self.assertNotIn("tip", self.kinds(self.say()))
 
-    def test_every_joke_and_word_fits_the_bubble(self):
+    def test_every_joke_and_word_is_short(self):
+        """One line of 60 characters where it can be (a word and its meaning: 64), at most two short
+        sentences; it fits the helper's bubble in 2 lines and the sidebar's (roughly 26 a line at the
+        usual font size) in 3."""
+        for x in self.h.JOKES:
+            self.assertLessEqual(len(x), 60, x)
+        for w, m in self.h.WORDS:
+            self.assertLessEqual(len(f"{w}: {m}"), 64, w)
         for x in self.h.JOKES + tuple(f"{w}: {m}" for w, m in self.h.WORDS):
-            self.assertLessEqual(len(self.h.wrap(x, 50 - 4, 99)), self.h.TEXT_LINES, x)
+            self.assertLessEqual(len(self.h.wrap(x, 50 - 4, 99)), 2, x)
+            self.assertLessEqual(len(self.h.wrap(x, 26, 99)), 3, x)
+            self.assertLessEqual(len(re.findall(r"[.!?](?:\s|$)", x)), 2, x)
             self.assertNotIn("It looks like", x)      # (its own voice)
+        self.assertEqual(len(set(self.h.JOKES)), len(self.h.JOKES))
+
+    def test_news_is_short_and_says_who_and_what(self):
+        """Every way of saying a tab's news names the tab and stays short; a long name is cut after
+        a word, so the line still is."""
+        h = self.h
+        for kind, forms in h.SAY.items():
+            self.assertGreaterEqual(len(forms), 3, kind)
+            for f in forms:
+                s = f.format(who="Tab 7", who_l="tab 7", n=7, name="Deploy")
+                self.assertLessEqual(len(s) + len(" Go there?"), 54, s)   # (the name: up to 30 more)
+                if kind != "hello":
+                    self.assertIn("7 “Deploy”", s)
+                    self.assertTrue(s[0].isupper(), s)
+        long = "Refactor the authentication middleware for the new session store"
+        text = self.say([tab(1, active=True), tab(3, "blocked", long)])[0]["text"]
+        self.assertEqual(text, "Tab 3 “Refactor the authentication…” needs you. Go there?")
+        self.assertEqual(h._short("x" * 40), "x" * 29 + "…")              # no space: cut at the limit
+
+    def test_the_sidebar_cat_takes_turns(self):
+        """vary (the sidebar's cat): never the same words as the last few times for that kind of
+        news; without it (the helper), always the plainest."""
+        h = self.h
+        tabs = [tab(1, active=True), tab(4, "blocked", "API")]
+        said = [h.suggestions(tabs, NOON, self.state, self.conf, set(), self.pool, vary=True)[0]["text"]
+                for _ in range(len(h.SAY["waiting"]) * 2)]
+        n = len(h.SAY["waiting"])
+        for i in range(len(said) - 1):
+            window = said[i:i + n]
+            self.assertEqual(len(set(window)), len(window), said)       # all of them before one comes back
+        self.assertTrue(all(s.endswith(" Go there?") and "4 “API”" in s for s in said), said)
+        plain = {h.suggestions(tabs, NOON, self.state, self.conf, set(), self.pool)[0]["text"] for _ in range(3)}
+        self.assertEqual(plain, {"Tab 4 “API” needs you. Go there?"})
 
 
 class Quests(HelperCase):
@@ -159,9 +204,10 @@ class Quests(HelperCase):
         items = self.say()
         badge = [s for s in items if s["kind"] == "badge"]
         self.assertEqual(len(badge), 1)                   # today's only
-        self.assertEqual(badge[0]["text"], "You earned the Zoom Lens badge today: ★ 2 of 16, rank Kitten.")
+        self.assertEqual(badge[0]["text"], "You earned the Zoom Lens badge! ★ 2 of 16, rank Kitten.")
+        self.assertEqual(badge[0]["title"], "New badge")
         quest = next(s for s in items if s["kind"] == "quest")
-        self.assertEqual(quest["text"], f"{nxt[3].rstrip('.')}. Use it once to earn the {nxt[1]} badge.")
+        self.assertEqual(quest["text"], f"{nxt[3].rstrip('.')}. Try it once for the {nxt[1]} badge.")
         self.assertEqual(quest["action"], ("help",))
         self.assertEqual(self.kinds(items)[:3], ["hello", "badge", "quest"])
         # don't suggest the quest again: hidden until the next quest comes round
@@ -185,6 +231,39 @@ class TheTips(HelperCase):
 
     def test_one_of_them_tells_you_about_the_helper(self):
         self.assertTrue(any("Ctrl+Alt+C" in t for t in self.h.tips(os.path.join(CONFIG, "tips.sh"))))
+
+    def test_tips_are_a_quick_read(self):
+        """A tip is one line under the prompt and at most 3 in the sidebar's bubble (80 characters)."""
+        with open(os.path.join(CONFIG, "tips.sh"), encoding="utf-8") as f:
+            mac = re.search(r'_kitty_tips\+=\("(.*)"\)', f.read()).group(1)
+        for t in self.h.tips(os.path.join(CONFIG, "tips.sh")) + [mac]:
+            self.assertLessEqual(len(t), 80, t)
+
+
+class CellColours(HelperCase):
+    """The helper's bubble (cells: palette colours by number, no picture): each kind's title colour
+    and the muted grey (colour 7) at least 4.5:1 on the background of every theme file."""
+    def test_every_theme_file(self):
+        def lum(c):
+            def ch(v):
+                v /= 255
+                return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+            return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+
+        def contrast(a, b):
+            la, lb = lum(a), lum(b)
+            return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+        self.assertEqual(self.h.MUTED, "\x1b[37m")
+        for name in ("cosmic-dark.conf", "cosmic-light.conf", "dark-theme.auto.conf", "light-theme.auto.conf",
+                     "no-preference-theme.auto.conf"):
+            t = {}
+            with open(os.path.join(CONFIG, name), encoding="utf-8") as f:
+                for line in f:
+                    m = re.match(r"^(\w+)\s+#([0-9a-fA-F]{6})\b", line)
+                    if m:
+                        t[m.group(1)] = tuple(int(m.group(2)[i:i + 2], 16) for i in (0, 2, 4))
+            for kind, n in list(self.h.KIND_COLOUR.items()) + [("muted", 7)]:
+                self.assertGreaterEqual(contrast(t[f"color{n}"], t["background"]), 4.5, (name, kind))
 
 
 class Pictures(HelperCase):
@@ -553,11 +632,11 @@ class Polish(HelperCase):
         self.assertFalse(set("┤┴╷╶") & set("".join(map(plain, canvas.values()))))
 
     def test_the_stacked_tail_finds_the_border_past_a_long_title(self):
-        item = {"kind": "tip", "title": "Tip of the day", "text": "x", "action": None}
+        item = {"kind": "tip", "title": "Today's tip", "text": "x", "action": None}
         lines, _, col = self.h.bubble(item, 0, 3, 26, tail=("top", 8))
         top = plain(lines[0])
         self.assertEqual(top[col], "┴")
-        self.assertIn("Tip of the day", top)                # the title stays whole
+        self.assertIn("Today's tip", top)                # the title stays whole
         self.assertEqual(len(top), 26)
 
     def test_the_cat_is_never_scaled_up(self):
@@ -581,7 +660,7 @@ class Polish(HelperCase):
         go = self.items()[0]
         quest = {"kind": "quest", "title": "Today's quest", "text": "Use it once.", "action": ("help",),
                  "button": "All shortcuts"}
-        tip = {"kind": "tip", "title": "Tip of the day", "text": "A tip.", "action": None}
+        tip = {"kind": "tip", "title": "Today's tip", "text": "A tip.", "action": None}
         for item, n, want in ((go, 5, {"do", "next", "quit"}), (quest, 5, {"do", "next", "quit"}),
                               (tip, 5, {"next", "quit"}), (go, 1, {"do", "quit"}), (tip, 1, {"quit"})):
             for width in range(10, 60):
@@ -702,11 +781,12 @@ class Behaviour(HelperCase):
         h = self.h.Helper(io.StringIO(), self.conf, self.state, now=lambda: day[0], rng=Dice())
         h.refresh([])
         h.start_clocks(0.0)
-        hello = h.items[0]["text"]
+        daily = lambda: [s["key"] for s in h.items if s["kind"] in ("tip", "joke", "word")]
+        before = daily()
         day[0] = datetime.datetime(2026, 11, 27, 0, 0, 1)
         self.assertTrue(h.due(1.5, lambda: None))        # kitty can't be asked: the rows it had
-        self.assertNotEqual(h.items[0]["text"], hello)
-        self.assertIn("November 27", h.items[0]["text"])
+        self.assertNotEqual(daily(), before)             # the next day's lines
+        self.assertTrue(h.items[0]["text"].startswith("Hi, night owl!"))
 
 
 class Toggle(HelperCase):
@@ -761,8 +841,8 @@ class Toggle(HelperCase):
         r = subprocess.run([sys.executable, HELPER], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env=os.environ, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout, r"^Hello: Good (morning|afternoon|evening|night)!")
-        self.assertIn("Tip of the day: ", r.stdout)
+        self.assertRegex(r.stdout, r"^Hello: (Good (morning|afternoon|evening)|Hi, night owl)!")
+        self.assertIn("Today's tip: ", r.stdout)
 
 
 if __name__ == "__main__":

@@ -76,60 +76,64 @@ def wrap(s: str, width: int, most: int) -> list:
 
 
 # ---- what it says ---------------------------------------------------------------------------------
+# Short and warm: one line of at most 60 characters where it can be (the sidebar's bubble holds roughly
+# 26 to 28 a line at the usual font size), two short sentences at most; nothing an outsider wouldn't get.
 JOKES = (
-    "Nine lives, eleven tabs. I'm told the maths works out.",
-    "I tried to resume my nap with --resume. Naps don't keep a session id.",
-    "Why do I sit at the end of the sidebar? It's warm, and there are buttons.",
-    "My favourite layout is stack: mostly me, on top of things.",
-    "I asked an agent to fetch. It wrote fetch() instead.",
-    "Some cats knock things off tables. I knock tabs into a new order.",
-    "An amber block means a tab needs you. An amber cat means dinner. Same urgency.",
-    "I'm not asleep. I'm waiting on a long build with my eyes closed.",
+    "Nine lives, eleven tabs. The maths works out.",
+    "I tried --resume on my nap. No session id.",
+    "Why sit under your tabs? It's warm, and buttons!",
+    "My favourite layout is stack: me, on top of things.",
+    "I asked an agent to fetch. It wrote fetch().",
+    "Some cats knock things off tables. I reorder tabs.",
+    "Not asleep. Waiting on a long build, eyes closed.",
     "Scrollback is just a very long tail. I approve.",
-    "Every tab comes back after a restart. I like those odds.",
     "If it fits, I sit. A split pane fits.",
     "I only run one git command: git purr.",
-    "I don't chase the cursor. I let it come to me.",
-    "My tail is a progress bar. It's at 100% fluff.",
-    "Some say curiosity killed the cat. I say it read the man page.",
-    "I tried Vim once. Still looking for the way out of my basket.",
-    "A watched build never finishes. So I nap next to it.",
-    "I'm fluent in three languages: bash, Python and purr.",
-    "Ctrl+C is rude. Ask the program nicely first. Then Ctrl+C.",
+    "I don't chase the cursor. It comes to me.",
+    "My tail is a progress bar. 100% fluff.",
+    "I tried Vim once. Still finding the way out.",
+    "A watched build never finishes. So I nap by it.",
+    "Fluent in three languages: bash, Python and purr.",
+    "Ctrl+C is rude. Ask nicely first, then Ctrl+C.",
     "Tabs or spaces? I prefer a sunny windowsill.",
     "Every bug is a moth if you squint. I'm on it.",
-    "My favourite exit code is 0. Second favourite: a treat.",
-    "I keep my whiskers in a git stash for special occasions.",
-    "rm -rf the dog? Kidding. Mostly.",
+    "Favourite exit code: 0. Runner-up: a treat.",
+    "I git stash my toys under the sofa.",
+    "I'm curious, so I read the man pages. All of them.",
+    "Every tab comes back after a restart. Like me.",
+    "An amber tab needs you. An amber cat needs dinner.",
+    "404: nap not found. Retrying in five minutes.",
+    "My code review: looks good, needs more tuna.",
+    "sudo nap. Nobody argues.",
 )
-WORDS = (  # (word, a plain meaning)
-    ("overlay", "a window laid over another, like me right now. Close it and what's under it is back."),
-    ("scrollback", "the lines that scrolled off the top, kept so you can scroll back to them."),
-    ("pane", "one part of a split tab. Each runs its own shell."),
-    ("socket", "a meeting point two programs talk through. kitty's remote control listens on one."),
-    ("escape code", "invisible text that tells the terminal to do something: a colour, a title, even a picture of me."),
-    ("PTY", "a pretend terminal device. Your shell talks to it; kitty sits on the other end."),
-    ("foreground process", "the program in front in a terminal: the one your keys go to."),
+WORDS = (  # (word, a plain meaning): "word: meaning" in 64 characters at most
+    ("overlay", "a window laid over another, like me right now."),
+    ("scrollback", "lines that scrolled off the top, kept for you."),
+    ("pane", "one part of a split tab, with its own shell."),
+    ("socket", "a meeting point two programs talk through."),
+    ("escape code", "hidden text that tells a terminal what to do."),
+    ("PTY", "a pretend terminal. Your shell talks to it, kitty listens."),
+    ("foreground process", "the program your keys go to right now."),
     ("exit code", "the number a program ends with. 0 means it went well."),
-    ("prompt", "the text before your cursor that says the shell is ready."),
-    ("shell integration", "small hooks that tell kitty where each prompt and each command's output begins."),
-    ("SIGINT", "the \"please stop\" signal Ctrl+C sends to the program in front."),
-    ("stderr", "where a program writes its errors, apart from its normal output (stdout)."),
-    ("PATH", "the list of folders your shell looks in to find a command."),
-    ("session id", "the name of an agent's conversation, so --resume can pick it up again."),
-    ("dotfile", "a settings file whose name starts with a dot, so it's hidden by default."),
+    ("prompt", "the text before your cursor: the shell is ready."),
+    ("shell integration", "hooks that show kitty where prompts start."),
+    ("SIGINT", "the \"please stop\" signal Ctrl+C sends."),
+    ("stderr", "where a program writes its errors, apart from stdout."),
+    ("PATH", "the folders your shell looks in for commands."),
+    ("session id", "an agent chat's name, so --resume can find it."),
+    ("dotfile", "a settings file whose name starts with a dot."),
     ("glob", "a pattern like *.py that matches file names."),
-    ("pipe", "the | that hands one command's output to the next one as its input."),
-    ("environment variable", "a named setting a program inherits from the shell, like HOME or PATH."),
+    ("pipe", "the | that hands one command's output to the next."),
+    ("environment variable", "a named setting, like HOME or PATH."),
     ("working directory", "the folder a command runs in; cd changes it."),
-    ("stdin", "where a program reads its input from: your keys, a file, or a pipe."),
-    ("alias", "your own short name for a longer command, set in your shell's config."),
-    ("background job", "a command running while the shell lets you type more; & starts one."),
-    ("signal", "a tiny message to a running program, like stop, pause or reload."),
+    ("stdin", "where a program reads from: keys, a file or a pipe."),
+    ("alias", "your own short name for a longer command."),
+    ("background job", "a command running while you type; & starts one."),
+    ("signal", "a tiny message to a program: stop, pause, reload."),
     ("history", "the commands you ran before; Ctrl+R searches them."),
-    ("symlink", "a file that points to another file or folder, like a shortcut."),
-    ("tab completion", "press Tab and the shell finishes the name you started typing."),
-    ("permission", "who may read, change or run a file; ls -l shows them as rwx."),
+    ("symlink", "a file that points to another, like a shortcut."),
+    ("tab completion", "press Tab and the shell finishes the name."),
+    ("permission", "who may read, change or run a file (ls -l: rwx)."),
 )
 
 
@@ -225,8 +229,19 @@ def quests(state: str) -> dict:
     return out
 
 
+NAME_MOST = 30               # a tab's name in a line: at most this many characters (… after a whole word)
+
+
+def _short(name: str, most: int = NAME_MOST) -> str:
+    """A tab's name short enough for a quick read: whole if it fits, else cut after a word (…)."""
+    if len(name) <= most:
+        return name
+    cut_at = name.rfind(" ", 0, most)
+    return (name[:cut_at] if cut_at >= most // 2 else name[:most - 1]).rstrip(" ,.:;-") + "…"
+
+
 def _tab_words(t) -> str:
-    return f"tab {t['n']} “{t['name']}”"
+    return f"tab {t['n']} “{_short(t['name'])}”"
 
 
 def _names(ts, most: int = 2) -> str:
@@ -248,28 +263,36 @@ def _count(n: int, word: str) -> str:
 
 def greeting(now: datetime.datetime) -> str:
     h = now.hour
-    part = ("Good night" if h < 5 or h >= 22 else "Good morning" if h < 12 else "Good afternoon" if h < 17
-            else "Good evening")
-    return f"{part}! It's {now.strftime('%A')}, {now.strftime('%B')} {now.day}."
+    return ("Hi, night owl!" if h < 5 or h >= 22 else "Good morning!" if h < 12 else "Good afternoon!" if h < 17
+            else "Good evening!")
 
 
-# several ways to say each kind of news (the sidebar's cat, which speaks up by itself, takes one by
-# the day and the tab, so it doesn't say the same words every time; the helper keeps the first)
+# several ways to say each kind of news, the first the plainest (the helper, Ctrl+Alt+C, always says
+# that one). The sidebar's cat, which speaks up by itself, takes turns (vary): never one of the last
+# few it used for that kind, so it doesn't say the same words twice in a row. Short: the tab's name
+# is most of the line. Each still says which tab and what happened, and the bubble's button goes there.
 SAY = {
-    "waiting": ("{who} “{name}” is waiting for you.", "{who} “{name}” has a question for you.",
-                "Psst: {who_l} “{name}” is waiting on you.", "{who} “{name}” needs you for a moment."),
-    "error": ("{who} “{name}” stopped with an error.", "Uh-oh: {who_l} “{name}” hit an error.",
-              "{who} “{name}” ran into trouble."),
-    "done": ("Tab {n} “{name}” finished.", "Tab {n} “{name}” is done.", "All done over in tab {n} “{name}”.",
-             "Tab {n} “{name}” wrapped up."),
+    "waiting": ("{who} “{name}” needs you.", "Psst, {who_l} “{name}” has a question.",
+                "Meow! {who} “{name}” is waiting on you.", "{who} “{name}” wants a word with you."),
+    "error": ("{who} “{name}” hit an error.", "Uh-oh, {who_l} “{name}” failed.",
+              "Hiss! {who} “{name}” stopped with an error.", "{who} “{name}” ran into trouble."),
+    "done": ("Tab {n} “{name}” is done.", "Ta-da! Tab {n} “{name}” finished.", "All done in tab {n} “{name}”.",
+             "Tab {n} “{name}” wrapped up. Purr."),
     "hello": ("Nothing needs you right now.", "All quiet on your tabs.", "Your tabs are behaving.",
-              "Nothing to report. I'm keeping watch."),
+              "Nothing to report. I'm on watch."),
 }
+_turns: dict = {}            # kind -> the forms used last (the sidebar's cat's turns; this process only)
 
 
 def _say(kind: str, vary: bool, seed: str, **kw) -> str:
     forms = SAY[kind]
-    i = int(hashlib.sha256(seed.encode()).hexdigest()[:6], 16) % len(forms) if vary else 0
+    if not vary:
+        return forms[0].format(**kw)
+    used = _turns.setdefault(kind, [])
+    start = int(hashlib.sha256(seed.encode()).hexdigest()[:6], 16)
+    i = next((j % len(forms) for j in range(start, start + len(forms)) if j % len(forms) not in used),
+             start % len(forms))
+    _turns[kind] = (used + [i])[-(len(forms) - 1):]
     return forms[i].format(**kw)
 
 
@@ -280,7 +303,8 @@ def suggestions(tabs, now: datetime.datetime, state: str, conf: str, hidden=froz
     today, today's quest; then the day's own lines (a tip, a joke, a word), each the same all day. Each is a dict: kind, key,
     title, text, action (("focus", tab id), ("help",) or None) and its button's words. `first`: the
     id of the tab that started waiting last, offered before the others that wait; `recent`: {kind:
-    tab id} the same for "error" and "done" (the tab that failed or finished last)."""
+    tab id} the same for "error" and "done" (the tab that failed or finished last). vary: news in
+    turns of words (SAY), for the cat that speaks up by itself."""
     out = []
     lead = dict(recent or {})
     lead.setdefault("waiting", first)
@@ -294,22 +318,23 @@ def suggestions(tabs, now: datetime.datetime, state: str, conf: str, hidden=froz
             continue
         t = ts[0]
         who = "This tab" if t is here else f"Tab {t['n']}"
+        name = _short(t["name"])
         seed = f"{kind}:{t['id']}:{now.date()}"
-        if kind == "waiting":
-            text = (_say("waiting", vary, seed, who=who, who_l=who.lower(), name=t["name"]) if len(ts) == 1 else
-                    f"{_count(len(ts), 'tab')} are waiting for you. First: {who.lower()} “{t['name']}”.")
+        if len(ts) == 1:
+            text = _say(kind, vary, seed, who=who, who_l=who.lower(), name=name)
+        elif kind == "waiting":
+            text = f"{_count(len(ts), 'tab')} need you. First up: {who.lower()} “{name}”."
         else:
-            text = (_say("error", vary, seed, who=who, who_l=who.lower(), name=t["name"]) if len(ts) == 1 else
-                    f"{_count(len(ts), 'tab')} stopped with an error. First: {who.lower()} “{t['name']}”.")
+            text = f"{_count(len(ts), 'tab')} hit errors. First up: {who.lower()} “{name}”."
         text += " Go there?" if t is not here else " Have a look?"
         out.append({"kind": kind, "key": f"{kind}:{t['id']}", "title": title, "text": text,
                     "action": ("focus", t["id"]), "button": "Go there", "ids": [x["id"] for x in ts]})
     done = sorted((t for t in others if t.get("state") == "done"), key=lambda t: t["id"] != lead.get("done"))
     if done:
         t = done[0]
-        text = (_say("done", vary, f"done:{t['id']}:{now.date()}", n=t["n"], name=t["name"]) + " Go there?" if len(done) == 1 else
-                f"{_count(len(done), 'tab')} finished: {_names(done)}. Go to tab {t['n']}?")
-        out.append({"kind": "done", "key": f"done:{t['id']}", "title": "Finished", "text": text,
+        text = (_say("done", vary, f"done:{t['id']}:{now.date()}", n=t["n"], name=_short(t["name"])) + " Go there?"
+                if len(done) == 1 else f"{_count(len(done), 'tab')} are done: {_names(done)}. Go to tab {t['n']}?")
+        out.append({"kind": "done", "key": f"done:{t['id']}", "title": "Done", "text": text,
                     "action": ("focus", t["id"]), "button": "Go there", "ids": [x["id"] for x in done]})
     day = now.date().toordinal()
     if not any(s["kind"] in ("waiting", "error", "done") for s in out):
@@ -324,16 +349,16 @@ def suggestions(tabs, now: datetime.datetime, state: str, conf: str, hidden=froz
         for mark, badge, when, how in q["rows"]:
             k = f"badge:{badge}:{when}"
             if mark in "✓✪" and when == today and k not in hidden:
-                out.append({"kind": "badge", "key": k, "title": "Badge", "action": ("help",), "button": "All shortcuts",
-                            "text": f"You earned the {badge} badge today: ★ {q['earned']} of {q['total']}"
+                out.append({"kind": "badge", "key": k, "title": "New badge", "action": ("help",), "button": "All shortcuts",
+                            "text": f"You earned the {badge} badge! ★ {q['earned']} of {q['total']}"
                                     + (f", rank {q['rank']}." if q["rank"] else ".")})
         if q["next"] and f"quest:{q['next'][0]}" not in hidden:
             badge, how = q["next"]
             out.append({"kind": "quest", "key": f"quest:{badge}", "title": "Today's quest", "action": ("help",),
-                        "button": "All shortcuts", "text": f"{how.rstrip('.')}. Use it once to earn the {badge} badge."})
+                        "button": "All shortcuts", "text": f"{how.rstrip('.')}. Try it once for the {badge} badge."})
     pool = tips() if tip_pool is None else tip_pool
-    for kind, items, offset, title in (("tip", pool, 5, "Tip of the day"), ("joke", JOKES, 7, "Joke of the day"),
-                                       ("word", WORDS, 3, "Word of the day")):
+    for kind, items, offset, title in (("tip", pool, 5, "Today's tip"), ("joke", JOKES, 7, "Today's joke"),
+                                       ("word", WORDS, 3, "Today's word")):
         i = daily(kind, items, day, offset, hidden) if items else -1
         if i < 0:
             continue
@@ -1077,7 +1102,7 @@ class Helper:
                 return ""
             self.items = self.suggest()
             self.sel = min(self.sel, len(self.items) - 1)
-            self.notice = "Got it: I won't suggest that one again."
+            self.notice = "Got it. I won't bring that one up again."
             self.play("nod")
         elif cmd == "do":
             action = self.items[self.sel].get("action")
