@@ -52,7 +52,7 @@ k "Drag a tab"              "Reorder (an orange line shows where it lands)" drag
 k "Ctrl+Shift+R"            "Rename tab" rename
 k "Ctrl+Shift+Space"        "Search tabs: a name, folder or number (Tab: waiting / working / done)" search
 k "Ctrl+Alt+U"              "Go to the tab waiting for you (⚠; then ✗ failed ones)" waiting
-k "Search tabs  ⚠2 ⚙ +"     "Top of the sidebar: click the field and type, Enter searches; ⚠2 goes to the tabs waiting for you, ⚙ settings, + a new tab"
+k "Search tabs  ⚠2 ⚙ +"     "Top of the sidebar: click the field, type, Enter opens the search; ⚠2 goes to the tabs waiting for you, ⚙ settings, + a new tab"
 k "Right-click a tab"       "What its marks mean (status, agent, branch, time)"
 k "×"                       "Right end of the current tab: close it (kitty-buttons off hides these)"
 k "+ New tab"               "End of the sidebar: new tab (the line under it is your next quest)"

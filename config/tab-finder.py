@@ -183,7 +183,9 @@ def rows(data) -> list:
             # leave out this search box itself (an overlay in the current tab: is_self)
             wins = [x for x in t.get("windows", []) if not x.get("is_self")] or t.get("windows", [])
             w = next((x for x in wins if x.get("is_active")), wins[-1] if wins else {})
-            mine = any(x.get("is_self") for x in t.get("windows", []))
+            # this box's tab, or one whose old box was just closed (drop_windows): kitty's tab
+            # title was that box's, so take the title of the window under it
+            mine = any(x.get("is_self") for x in t.get("windows", [])) or t.get("closed_box")
             title = (w.get("title") if mine else t.get("title")) or w.get("title") or ""
             renamed = bool(t.get("title_overridden"))
             if not renamed:
@@ -375,6 +377,20 @@ def start_query(env=None):
     return "".join(c for c in unquote(raw) if c.isprintable())[:80]
 
 
+def drop_windows(data, ids) -> None:
+    """Take windows just closed (old search boxes) out of `kitty @ ls` data read before closing
+    them, so a tab is described by the window under its old box, not by the box."""
+    gone = set(ids)
+    if not gone:
+        return
+    for osw in data:
+        for t in osw.get("tabs", []):
+            wins = t.get("windows", [])
+            kept = [w for w in wins if w.get("id") not in gone]
+            if len(kept) != len(wins):
+                t["windows"], t["closed_box"] = kept, True
+
+
 def search() -> int:
     import termios
     import tty
@@ -385,11 +401,13 @@ def search() -> int:
     # another tab (or kitty window) is closed too, but then this one opens: that one wasn't in view.
     # From the sidebar's field (a query typed there) it always opens: the old box makes way.
     here = other_search_boxes(data, here_only=True)
-    for wid in other_search_boxes(data):
+    closed = other_search_boxes(data)
+    for wid in closed:
         try:
             kitty("close-window", "--match", f"id:{wid}")
         except subprocess.CalledProcessError:
             pass                                        # it closed by itself meanwhile
+    drop_windows(data, closed)                          # (gone either way)
     if here and typed is None:
         return 0
     tabs = rows(data)

@@ -1941,25 +1941,33 @@ def _tip_show(tm, tab_id) -> None:
     _redraw(tm)
 
 
+_tip_note = {"text": None, "written": None}   # tip.txt waiting to be written (by the timer)
+
+
 def _tip_hide() -> None:
     if _tip:
         _tip.clear()
         _redraw()
-        try:
-            _write_atomic(os.path.join(QUEST_DIR, "tip.txt"), "tab: none\n")
-        except Exception:
-            pass
+        _tip_note["text"] = "tab: none\n"
 
 
 def _tip_tick(now: float) -> None:
     """From the sidebar's timer: away after TIP_SECONDS, or once its tab is gone."""
     if _tip and (now - _tip.get("at", 0.0) > TIP_SECONDS or _tip["tab"] not in _shown_marks):
         _tip_hide()
+    note = _tip_note["text"]
+    if note is not None and note != _tip_note["written"]:     # never from a redraw: no file I/O there
+        _tip_note["text"], _tip_note["written"] = None, note
+        try:
+            _write_atomic(os.path.join(QUEST_DIR, "tip.txt"), note)
+        except Exception:
+            pass
 
 
 def _tip_draw(bar) -> None:
     """Draw the tooltip over the sidebar's rows below its tab (above it when there's no room), after
-    kitty laid the sidebar out. Writes tip.txt in the state folder (what it says, for check.sh)."""
+    kitty laid the sidebar out. What it says goes to tip.txt in the state folder (for check.sh),
+    written by the timer (_tip_tick), never here: this runs while kitty draws."""
     if not _tip or _tip.get("os") != getattr(bar, "os_window_id", None):
         return
     try:
@@ -1986,9 +1994,8 @@ def _tip_draw(bar) -> None:
         _tip["rows"] = (top, top + len(rows) - 1)
         note = f"tab: {info.get('number')}\nrows: {top} {top + len(rows) - 1}\n" + "\n".join(r.strip() for r in rows[1:]) + "\n"
         atm = get_boss().active_tab_manager
-        if (atm is None or atm.os_window_id == bar.os_window_id) and _tip.get("noted") != note:
-            _tip["noted"] = note
-            _write_atomic(os.path.join(QUEST_DIR, "tip.txt"), note)
+        if atm is None or atm.os_window_id == bar.os_window_id:
+            _tip_note["text"] = note                # the timer writes it (_tip_tick): no I/O while drawing
     except Exception:
         pass
 
@@ -2101,7 +2108,9 @@ def _field_key(boss, ev, orig):
         key = ev.key
         mods = ev.mods & (fdt.GLFW_MOD_CONTROL | fdt.GLFW_MOD_ALT | fdt.GLFW_MOD_SUPER
                           | getattr(fdt, "GLFW_MOD_HYPER", 0) | getattr(fdt, "GLFW_MOD_META", 0))
-        ctrl = mods == fdt.GLFW_MOD_CONTROL
+        # the field's own Ctrl keys match exactly: Ctrl+Shift+W is kitty's close tab, not Ctrl+W
+        exact = mods | (ev.mods & fdt.GLFW_MOD_SHIFT)
+        ctrl = exact == fdt.GLFW_MOD_CONTROL
         text = _field["text"]
         if fdt.is_modifier_key(key):
             return True                              # Shift, Ctrl … alone: wait for the key
@@ -2111,7 +2120,7 @@ def _field_key(boss, ev, orig):
             _field_submit()
         elif key == fdt.GLFW_FKEY_BACKSPACE and not mods:
             _field["text"] = text[:-1]
-        elif (ctrl and key == ord("w")) or (key == fdt.GLFW_FKEY_BACKSPACE and mods in (fdt.GLFW_MOD_CONTROL, fdt.GLFW_MOD_ALT)):
+        elif (ctrl and key == ord("w")) or (key == fdt.GLFW_FKEY_BACKSPACE and exact in (fdt.GLFW_MOD_CONTROL, fdt.GLFW_MOD_ALT)):
             _field["text"] = text.rstrip()[:len(text.rstrip()) - len(text.rstrip().split(" ")[-1])]
         elif ctrl and key == ord("u"):
             _field["text"] = ""
@@ -2347,6 +2356,8 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 return True                         # it was carried: no click
             _cat_clicked(tm)
             return True
+        if action == GLFW_PRESS and _field and _region(tm, x, y) != ("button", "search"):
+            _field_cancel()                         # a click anywhere else puts the button back
         if action == GLFW_PRESS and _tip:
             on_tip = _on_tip(tm, y)
             _tip_hide()                             # any click puts the tooltip away
@@ -2362,8 +2373,6 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 _press_at[wid] = time.monotonic()
                 return True
         here = _region(tm, x, y)
-        if action == GLFW_PRESS and _field and here != ("button", "search"):
-            _field_cancel()                         # a click anywhere else puts the button back
         if action == GLFW_PRESS:
             st = getattr(tm.tab_bar, "_vye_cat", None)
             if isinstance(st, dict) and st.get("bubble") is not None and (here is None or here[0] not in ("bubble", "cat")):

@@ -14,7 +14,7 @@ There, `★` marks a quest shortcut you haven't used yet and a green `✓` one y
 | drag a tab | reorder |
 | **Ctrl+Shift+R** | rename the tab |
 | **Ctrl+Shift+Space** | search tabs: type part of a name, folder or number; ↑/↓, Enter goes, Esc closes; **Tab** shows only waiting / working / done tabs |
-| click **Search tabs** and type | the words show in the sidebar's field; **Enter** opens the search box already filtered by them, **Esc** puts the button back |
+| click **Search tabs** and type | the words show in the sidebar's field; **Enter** opens the search box already filtered by them (↑/↓ and **Enter** there go to a tab), **Esc** puts the button back |
 | right-click a tab | what its marks mean (status, agent, branch, time) |
 | **Ctrl+Alt+U** | go to the tab waiting for you (⚠), then the next; a failed one (✗) when none is waiting |
 

@@ -551,6 +551,38 @@ class SearchField(TabBarCase):
         self.assertEqual(self.tb._field, {})
         self.assertEqual(len(self.orig_keys), 1)
 
+    def test_ctrl_shift_w_is_kittys_close_tab_not_delete_a_word(self):
+        self.keymap[(self.CTRL | self.SHIFT, ord("w"))] = [types.SimpleNamespace(definition="close_tab")]
+        self.click()
+        self.type("fix the parser")
+        self.assertTrue(self.key(ord("w"), "", self.CTRL))                # Ctrl+W: a word goes
+        self.assertEqual(self.tb._field["text"], "fix the ")
+        self.assertEqual(self.orig_keys, [])
+        self.shortcut = True
+        self.assertTrue(self.key(ord("w"), "", self.CTRL | self.SHIFT))   # Ctrl+Shift+W: kitty's close_tab
+        self.assertEqual(len(self.orig_keys), 1)
+        self.assertEqual(self.tb._field, {})
+        self.click()
+        self.type("ab")
+        self.key(ord("u"), "", self.CTRL | self.SHIFT)                     # (kitten unicode_input: dropped)
+        self.assertEqual(self.tb._field["text"], "ab")
+        self.key(self.BACKSPACE, "", self.SHIFT)                           # Shift+Backspace still deletes
+        self.assertEqual(self.tb._field["text"], "a")
+
+    def test_a_right_click_on_a_tab_or_on_the_tooltip_puts_the_button_back(self):
+        self.click()
+        self.assertTrue(self.tb._sidebar_click(self.tm, 50, 85, 1, 1))    # right press on a tab: its tooltip
+        self.assertTrue(self.tb._tip)
+        self.assertEqual(self.tb._field, {})
+        self.tb._sidebar_click(self.tm, 50, 85, 1, 0)
+        self.tb._tip["rows"] = (5, 9)
+        self.click()
+        self.assertTrue(self.tb._field)
+        self.tb._tip.update(os=1, tab=self.tabs[1].id, rows=(5, 9))       # still open: a click on it
+        self.assertTrue(self.tb._sidebar_click(self.tm, 50, 125, 0, 1))
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(self.tb._tip, {})
+
     def test_a_paste_goes_into_the_field_not_the_terminal(self):
         self.click()
         self.type("x ")
@@ -728,6 +760,30 @@ class TabTooltip(TabBarCase):
         self.assertTrue(self.tb._sidebar_click(tm, 50, 65, 0, 1))
         self.assertEqual(self.tb._tip, {})
         self.assertTrue(self.tb._sidebar_click(tm, 50, 65, 0, 0))
+
+    def test_tip_txt_is_written_by_the_timer_not_while_drawing(self):
+        a = FakeTab()
+        tm = self.window(a)
+        R = types.SimpleNamespace
+        drawn = []
+        screen = R(columns=31, lines=40, cursor=R(x=0, y=0, reset_display_attrs=lambda: None))
+        bar = R(os_window_id=1, screen=screen, tab_extents=[R(tab_id=a.id, y=R(start=0, end=1))])
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: drawn.append(text)
+        self.boss.active_tab_manager = tm
+        self.tb._shown_marks[a.id] = {"number": 1, "icon": "", "kind": "", "folder": "w/x"}
+        self.tb._tip.update(os=1, tab=a.id, at=time.monotonic())
+        path = os.path.join(self.tmp.name, "state", "tip.txt")
+        with mock.patch.object(self.tb, "_write_atomic") as write:
+            self.tb._tip_draw(bar)
+            self.assertTrue(drawn)
+            write.assert_not_called()                                      # no file I/O in a redraw
+        self.tb._tip_tick(time.monotonic())
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("tab: 1\n"))
+        self.tb._tip_hide()
+        self.tb._tip_tick(time.monotonic())
+        with open(path) as f:
+            self.assertEqual(f.read(), "tab: none\n")
 
 
 class NarrowSidebar(TabBarCase):

@@ -86,6 +86,37 @@ class Rows(unittest.TestCase):
         self.assertTrue(r[0]["active"])
 
 
+class ClosedBoxes(unittest.TestCase):
+    def test_a_tab_is_described_by_the_window_under_its_closed_old_box(self):
+        # `kitty @ ls` was read before the old box was closed: kitty's tab title, the active window
+        # and the folder were the old box's (an overlay starts in kitty's own folder)
+        term = win("✳ Fix the login bug", cwd="/w/webapp", state="blocked", active=False,
+                   procs=[("bash",), ("claude",)])
+        term["id"] = 5
+        old = win("✳ Fix the login bug", cwd="/", procs=[("python3", "/c/kitty/tab-finder.py", "search")])
+        old["id"] = 77
+        mine = win("search", cwd="/", me=True, active=False)
+        mine["id"] = 78
+        t1 = tab(term, old, active=True)
+        t1["title"] = "python3"
+        term2 = win("~/w/api", cwd="/w/api", active=False)
+        term2["id"] = 6
+        old2 = win("✳ x", cwd="/", procs=[("python3", "/c/kitty/tab-finder.py", "search")])
+        old2["id"] = 79
+        t2 = tab(term2, old2)
+        t2["title"] = "search tabs"
+        data = ls(t1, t2)
+        data[0]["tabs"][0]["windows"].append(mine)
+        closed = tf.other_search_boxes(data)
+        self.assertEqual(sorted(closed), [77, 79])
+        tf.drop_windows(data, closed)
+        r = tf.rows(data)
+        self.assertEqual((r[0]["name"], r[0]["folder"], r[0]["state"], r[0]["agent"]),
+                         ("Fix the login bug", "w/webapp", "blocked", "✳"))
+        self.assertEqual((r[1]["name"], r[1]["folder"]), ("api", "w/api"))
+        self.assertEqual(tf.other_search_boxes(data), [])
+
+
 class StartQuery(unittest.TestCase):
     """The sidebar's search field opens the box with what you typed (NINELIVES_FINDER_QUERY)."""
     def test_decodes_what_the_field_typed(self):

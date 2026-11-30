@@ -74,8 +74,10 @@ its session, and shells come back with kitty's shell integration (prompt jumps, 
 ![Two split tabs before a restart with Nine on the sidebar's floor, the kitty window closing, and the same tabs, names and splits back a moment later, Nine too](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/restart.gif)
 
 ## More to try
-**Find a tab:** **Ctrl+Shift+Space** (or click the *Search tabs* field and start typing there), type part
-of a name, folder or number, **Tab** to show only Waiting, Working or Done tabs, **Enter** to go there.
+**Find a tab:** **Ctrl+Shift+Space** opens the search box: type part of a name, folder or number,
+**Tab** to show only Waiting, Working or Done tabs, ↑/↓ to choose, **Enter** to go there. Or click the
+*Search tabs* field at the top of the sidebar and type there: **Enter** opens the search box with your
+words already typed in, then **Tab**, ↑/↓ and **Enter** work the same.
 
 ![The search box opens over the current tab, Nine sitting on the sidebar's floor beside it; typing api narrows the list to two tabs, Tab steps through the All, Waiting, Working and Done filters, typing migr leaves one tab and Enter jumps to it](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/search.gif)
 

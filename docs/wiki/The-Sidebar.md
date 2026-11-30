@@ -70,7 +70,8 @@ stood out less. The three rows need `tab_title_max_lines 3` in `kitty.conf`; a k
 read that yet draws the one-row buttons.
 - **Search tabs**: click the field and type: the words show in the field with a caret (the field
   turns into an input, framed in the accent colour), and **Enter** opens the search box (the same
-  box as **Ctrl+Shift+Space**) with them already typed in, so it lists only the tabs that match.
+  box as **Ctrl+Shift+Space**) with them already typed in, so it lists only the tabs that match (there, ↑/↓ choose and **Enter**
+  goes to the tab).
   **Enter** on an empty field opens it as before. **Backspace** deletes, **Ctrl+W** a word, **Ctrl+U**
   everything; **Esc** (or **Ctrl+C**), a click anywhere else, another tab, another window, or 30
   seconds without a key put the button back. While you type there, no key reaches the terminal under
