@@ -1762,6 +1762,22 @@ class TipKeepsOffTheCat(PicturesStay):
         self.assertEqual(spot(6, 26, 27, 38, None), 28)              # no cat: below, as before
         self.assertEqual(spot(6, 2, 3, 12, (6, 11)), 0)              # no room either side: over its tab,
         self.assertLess(spot(6, 2, 3, 12, (6, 11)) + 6 - 1, 6)       # still clear of the cat
+        up = [(20, 25), (32, 37)]                                    # up at a tab, and the floor
+        self.assertEqual(spot(7, 26, 27, 38, up), 13)                # neither side clear: above her
+        self.assertEqual(spot(7, 10, 11, 38, up), 12)                # below its tab, clear of both
+        self.assertEqual(spot(6, 26, 27, 38, []), 28)                # no cat
+
+    def test_up_at_a_tab_it_keeps_off_her_too(self):
+        tb = self.tb
+        tm, b, st = self.ready(sidebar(9))
+        g = st["geom"]
+        floor = g["floor_y"] // g["ch"]
+        st["y"] = 20.0 * g["ch"]                                     # perched at rows 20-25, still "floor"
+        self.assertEqual(st["mode"], "floor")
+        self.assertEqual(tb._tip_cat_rows(b), [(20, 25), (floor, g["lines"] - 1)])
+        top, bottom = self.tip(b, 9)                                 # tab 9 on rows 26-27
+        self.assertTrue(bottom < 20 or top > 25, (top, bottom))      # not over her
+        self.assertTrue(bottom < floor, (top, bottom, floor))        # nor the floor
 
     def test_the_small_cats_rows(self):
         tb = self.tb
@@ -1771,7 +1787,7 @@ class TipKeepsOffTheCat(PicturesStay):
         self.assertEqual(st["mode"], "small")
         tb._cat_settle(b, st)
         new = next(e for e in b.tab_extents if e.tab_id == -1)
-        self.assertEqual(tb._tip_cat_rows(b), (new.y.start, new.y.start + 1))
+        self.assertEqual(tb._tip_cat_rows(b), [(new.y.start, new.y.start + 1)])
 
 
 class CatMenu(PicturesStay):

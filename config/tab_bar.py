@@ -2074,34 +2074,40 @@ def _tip_tick(now: float) -> None:
 
 
 def _tip_cat_rows(bar):
-    """(first, last) of the sidebar rows the cat's picture is drawn over, which the tooltip keeps off
-    (kitty draws pictures over the cells, so she would hide its words), or None. On the floor: the
-    whole floor (she walks along it, and comes back to it from a tab, without the sidebar being drawn
-    again); small: her rows at the end of "+ New tab"."""
+    """The (first, last) sidebar rows the cat's pictures are drawn over, which the tooltip keeps off
+    (kitty draws pictures over the cells, so she would hide its words); [] with no cat. On the floor:
+    the whole floor (she walks along it, and comes back to it from a tab, without the sidebar being
+    drawn again) and, when she's up at a tab, her rows there too; small: her rows at the end of
+    "+ New tab"."""
     st = getattr(bar, "_vye_cat", None)
     g = st.get("geom") if isinstance(st, dict) else None
     if g is None or st.get("mode") not in DRAWN:
-        return None
+        return []
     ch = max(1, int(g["ch"]))
     if st["mode"] == "floor":
-        return int(g["floor_y"] // ch), int(g["lines"]) - 1
+        floor = (int(g["floor_y"] // ch), int(g["lines"]) - 1)
+        y = float(st.get("y") or g["floor_y"])
+        her = (int(y // ch), int((y + _cat_px(st) - 1) // ch))
+        return [floor] if her[0] >= floor[0] else [her, floor]
     top = int((st.get("y") or 0) // ch)
-    return top, top + int(g["rows"]) - 1
+    return [(top, top + int(g["rows"]) - 1)]
 
 
-def _tip_spot(n: int, start: int, end: int, lines: int, keep=None) -> int:
+def _tip_spot(n: int, start: int, end: int, lines: int, keep=()) -> int:
     """The first row of a tooltip n rows tall for the tab on rows start..end of a sidebar `lines`
-    rows tall: below the tab, else above it, never over the rows `keep` (first, last: the cat's,
-    _tip_cat_rows) when it can help it; with no room either side, its bottom on the row above them
-    (over its own tab, as with no room at all)."""
+    rows tall: below the tab, else above it, never over the rows in `keep` ((first, last) ranges:
+    the cat's, _tip_cat_rows) when it can help it; with no room either side, the clear spot next to
+    one of those ranges nearest the tab; with none, above its tab (over it, as with no room at all)."""
+    keep = [keep] if keep and isinstance(keep[0], int) else list(keep or ())
     def clear(top):
         return (0 <= top and top + n <= lines
-                and (keep is None or top + n - 1 < keep[0] or top > keep[1]))
+                and all(top + n - 1 < first or top > last for first, last in keep))
     for top in (end + 1, start - n):
         if clear(top):
             return top
-    if keep is not None and keep[0] > 0:
-        return max(0, keep[0] - n)
+    near = [top for first, last in keep for top in (first - n, last + 1) if clear(top)]
+    if near:
+        return min(near, key=lambda top: abs(top - start))
     return max(0, start - n)
 
 
