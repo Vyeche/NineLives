@@ -38,10 +38,16 @@ its sidebar) the cat face below is back. A new size takes effect at once, withou
 disappearing for a moment. While the experimental floating cat (`cat-float.py`) is out
 on your desktop, the sidebar's cat steps aside (only one Nine at a time) and comes back when it stops.
 
-**Click it** and its speech bubble floats above it (and moves with it, clear of the sidebar's
-edges, as big as its words need). Once Nine sits by a tab it points at, the bubble never covers
-that tab, and covers as few other tabs as it can: above or below the cat, or slid a little further off past the
-next tab with its tail reaching across, over empty rows or **+ New tab** rather than your tabs.
+**Click it** and its speech bubble floats above it (and moves with it along the floor, clear of the
+sidebar's edges, as big as its words need). When Nine goes up to a tab it talks about, the bubble
+opens where it will be once Nine sits there and stays put while the cat walks and hops up to it (Nine
+passes in front of it on the way), and its tail comes when the cat arrives: nothing bobs. There it
+touches the cat, above or below it: never over the tab it points at, never over the tab you're in
+(where its **×** is) when a side keeps off it, and over as few other tabs' names as it can (a
+neighbour's folder line, empty rows or **+ New tab** rather than your tabs). It is never slid away from the cat,
+so its tail never reaches across a tab. Where no side keeps off the first row of the tab you're in
+(by a tab near the top, or in a cramped sidebar), the bubble is made narrower, so that tab's **×**
+stays in sight and clickable.
 In it: what needs you first, then
 today's quest, a tip, a joke and a word of the day. **Go there ↵** goes to the tab it's about,
 **Next tip ›** (named after what comes next) moves on, **×** in the top right corner closes it, and a

@@ -11,7 +11,8 @@ its own, tests) can import them as they are:
     talking           Reveal                                 the words coming out, the mouth in step
     the bubble        Bubble (render())                      a speech bubble as an RGBA picture; the
                                                              text is drawn by a function you hand it
-                      place_bubble(), bubble_spot()          where it goes (by a tab: off that tab)
+                      place_bubble(), bubble_spot()          where it goes (by a tab: off that tab and
+                                                             the active tab's ×, touching the cat)
     memory            Memory                                 what it said lately, so it doesn't repeat
     how big           CAT_SIZES, cat_size(), cat_px()        the cat-size switch (small, medium, large)
     she or he         cat_gender(), frame_path()             the cat-gender switch: her bow, or a plain collar
@@ -691,50 +692,75 @@ def _bubble_sides(cat_y, cat_px, bh, tail_h) -> tuple:
     return head - tail_h - bh + 2, cat_y + cat_px * 0.98 + tail_h - 2
 
 
+def _band(b) -> tuple:
+    """(top, bottom, kind, where its name row ends) of a band: (top, bottom, kind) or with that 4th
+    value (a tab's first line holds its name, and on the active tab its ×; the folder line under it)."""
+    return (b[0], b[1], b[2], b[3] if len(b) > 3 else b[1])
+
+
 def bubble_cover(y0: float, y1: float, bands) -> tuple:
-    """What a bubble from y0 to y1 (px) covers of the sidebar's rows: bands are (top, bottom, kind),
-    kind "target" (the tab the cat points at), "tab" (another tab, or the search row) or "low" (the
+    """What a bubble from y0 to y1 (px) covers of the sidebar's rows: bands are (top, bottom, kind)
+    or (top, bottom, kind, name row's end), kind "target" (the tab the cat points at), "tab" (another
+    tab, or the search row), "active" (the tab you're in, when it isn't the target) or "low" (the
     bottom rows: New tab, the hint). (px of the target, tabs touched, px of tabs, px of low rows)."""
     target = tabs = tab_px = low = 0.0
-    for b0, b1, kind in bands:
+    for b in bands:
+        b0, b1, kind, _ = _band(b)
         over = min(y1, b1) - max(y0, b0)
         if over <= 1:                                  # (a pixel of anti-aliased edge is no cover)
             continue
         if kind == "target":
             target += over
-        elif kind == "tab":
+        elif kind in ("tab", "active"):
             tabs, tab_px = tabs + 1, tab_px + over
         else:
             low += over
     return target, tabs, tab_px, low
 
 
+def bubble_cost(y0: float, y1: float, bands) -> tuple:
+    """bubble_cover's, finer: (px of the target, px of the active tab's name row (its × is there),
+    name rows of other tabs touched, tabs touched, px of tabs, px of low rows, px of the active tab
+    in all). A tab's folder line is cheaper to cover than its name, the active tab's than another's."""
+    target = active = names = tabs = tab_px = low = active_px = 0.0
+    for b in bands:
+        b0, b1, kind, nb = _band(b)
+        over = min(y1, b1) - max(y0, b0)
+        if over <= 1:
+            continue
+        if kind == "target":
+            target += over
+        elif kind in ("tab", "active"):
+            name = min(y1, nb) - max(y0, b0)
+            tabs, tab_px = tabs + 1, tab_px + over
+            if kind == "active":
+                active_px += over
+            if name > 1:
+                names += 1
+                if kind == "active":
+                    active += name
+        else:
+            low += over
+    return target, active, names, tabs, tab_px, low, active_px
+
+
 def bubble_spot(rest_y, rest_px, bh, area_h, tail_h, margin: float = 0.0, bands=(), slide: float = 0.0) -> tuple:
     """(y, above) for a bubble bh tall by a cat that sits at rest_y, rest_px tall, pointing at a tab
     (bands: bubble_cover's): above it (its tail down at its head) or below it (its tail up at its
-    feet), touching it, or slid up to `slide` px further off when that clears a tab. Never over the
-    tab it points at (only a bubble pushed over the cat by the sidebar's edge could be), over as
-    few other tabs as it can (empty rows and the bottom rows are free or cheap), then touching the
-    cat rather than slid off, then above rather than below."""
+    feet), always touching it: never slid off, as a longer tail would reach across a tab (`slide`
+    is no longer used). Never over the tab it points at (only a bubble pushed over the cat by the
+    sidebar's edge could be) nor over the active tab's name row (its ×), then off the rest of the
+    active tab too (its row is where you are), over as few other tabs' names as it can (a neighbour's
+    folder line is cheap, empty and bottom rows cheaper), then above rather than below."""
     m = margin
-    tries = []
-    for down, y in zip((True, False), _bubble_sides(rest_y, rest_px, bh, tail_h)):
-        tries.append((down, y, 0.0))
-        for b0, b1, kind in bands:                     # slid just past a tab it would cover
-            if kind == "low" or min(y + bh, b1) - max(y, b0) <= 1:
-                continue
-            to = b0 - bh - 1 if down else b1 + 1
-            gap = abs(to - y)
-            if gap <= slide and (to < y if down else to > y):
-                tries.append((down, to, gap))
     best = None
-    for down, y, gap in tries:
+    for down, y in zip((True, False), _bubble_sides(rest_y, rest_px, bh, tail_h)):
         pushed = y < m or y + bh > area_h - m
         y = min(max(m, y), area_h - m - bh)
         # a clamp at the sidebar's edge only matters when it pushes the bubble onto the cat
         over_cat = pushed and min(y + bh, rest_y + rest_px) - max(y, rest_y) > 1
-        target, tabs, tab_px, low = bubble_cover(y, y + bh, bands)
-        key = (target > 0, over_cat, tabs, pushed, gap > 0, not down, tab_px, low, gap)
+        target, active, names, tabs, tab_px, low, active_px = bubble_cost(y, y + bh, bands)
+        key = (target > 1, over_cat, active > 1, active_px > 1, names, pushed, not down, tabs, tab_px, low)
         if best is None or key < best[0]:
             best = (key, y, down)
     assert best is not None                            # (both sides are always tried)
@@ -747,8 +773,9 @@ def place_bubble(cat_x, cat_y, cat_px, bw, bh, area_w, area_h, tail_h, margin: f
     box it must stay inside, margin px clear of its edges: above the cat, its tail pointing down at
     its head; below it when there's no room above. (x, y, tail x, tail y, tail points down).
     Pointing at a tab (bands, see bubble_cover; rest: (y, px), where and how big the cat will sit):
-    bubble_spot's place, judged where the cat will sit, kept as far from the cat while it gets
-    there (so it doesn't jump when it arrives); the other side while that doesn't fit yet."""
+    bubble_spot's place, judged where the cat will sit. (tab_bar.py asks for the cat where it will
+    sit, so the bubble waits there, still, while the cat gets there: no following it hop by hop.
+    Asked for a cat on its way, it keeps as far off it, on the other side while that doesn't fit.)"""
     m = margin
     mid = cat_x + cat_px * 0.5
     x = min(max(m, mid - bw / 2), max(m, area_w - m - bw))

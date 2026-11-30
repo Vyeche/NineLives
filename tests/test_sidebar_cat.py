@@ -1099,37 +1099,212 @@ class PointsWithoutHidingTheTab(PicturesStay):
         ys = [y for frame, _, _, _, _, _, y in up if frame.startswith("hop")]
         self.assertTrue(all(b2 <= a2 + 1e-9 for a2, b2 in zip(ys, ys[1:])))  # where it is: steadily up
 
-    def test_the_bubble_clears_the_tab_and_the_next(self):
-        """The owner's layout: four tabs, pointing at tab 3. The bubble covers neither tab 3 nor any
-        other tab: below, slid past tab 4, its tail reaching up to the cat across it."""
+    def screenshot(self, close_col=None):
+        """The owner's screenshot: a search row, six two-line tabs one under the other, New tab, empty
+        rows; Nine says tab 5 is done (and goes to point at it); tab 6 is the tab you're in."""
         tb = self.tb
         self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
         tb._cat_talk["tip_at"] = float("inf")
-        rows = {-2: (0, 0), 1: (2, 3), 2: (5, 6), 3: (8, 9), 4: (11, 12), -1: (14, 15)}
-        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=23))
-        g = st["geom"]
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), 6: (13, 14), -1: (15, 16)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=6)
+        tb._buttons.setdefault("close_cols", {}).pop(6, None)
+        if close_col is not None:
+            tb._buttons["close_cols"][6] = close_col
         clock = [5000.0]
         tb._cat["quiet_since"] = clock[0]
-        item = {"kind": "waiting", "key": "waiting:3", "title": "Needs you",
-                "text": "Tab 3 \u201cFix the login bug\u201d needs you for a moment. Go there?", "action": ("focus", 3)}
+        item = {"kind": "done", "key": "done:5", "title": "Finished",
+                "text": "Tab 5 \u201cTidy the docs\u201d is done. Go there?", "action": ("focus", 5)}
+        trip = []
         with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
             tb._bubble_open(tm, b, st, [item], prompted=False)
-            self.assertEqual(st["visit"], 3)
-            self.walk(st, clock)
+            self.assertEqual(st["visit"], 5)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                trip.append((st["bubble"]["placed"], st["shown"], dict(st["bubble"].get("tail_len") or {})))
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
             tb._cat_place(b, st, force=True)
+        return tm, b, st, rows, trip
+
+    def test_the_owners_screenshot(self):
+        """It touches the cat: never over tab 5, nor over tab 6 (its ×, the row you're in), and its
+        tail is the short one, reaching across no tab (v1.4.5 slid it under tab 6, the tail across it)."""
+        tb = self.tb
+        tm, b, st, rows, trip = self.screenshot()
+        g = st["geom"]
         bub = st["bubble"]
         x, y = bub["at"]
         h = bub["spec"]["h"]
-        for k, (a, c) in rows.items():
-            if k == -1:
-                continue                                            # (New tab and the hint: may)
-            over = min(y + h, (c + 1) * g["ch"]) - max(y, a * g["ch"])
-            self.assertLessEqual(over, 1, (k, y, h))
-        self.assertFalse(bub["placed"][4])                          # below
-        self.assertIn((tb.BUB_TAIL_UP, tb.TAIL_P), b.screen.grman.shown)
-        tail_top = bub["placed"][3]
-        self.assertLessEqual(tail_top, st["y"] + g["vpx"])         # reaching up to its feet
-        self.assertGreater(bub["tail_len"][False], 0)
+        ch = g["ch"]
+        (t0, t1), (a0, a1) = rows[5], rows[6]
+        self.assertLessEqual(min(y + h, (t1 + 1) * ch) - max(y, t0 * ch), 1)    # not over tab 5
+        self.assertLessEqual(min(y + h, (a1 + 1) * ch) - max(y, a0 * ch), 1)    # nor tab 6 (its ×, its row)
+        placed = bub["placed"]
+        down, tail_on = placed[4], placed[7]
+        self.assertTrue(tail_on)
+        self.assertIn((tb.BUB_TAIL_DOWN if down else tb.BUB_TAIL_UP, tb.TAIL_P), b.screen.grman.shown)
+        self.assertEqual(bub["tail_len"].get(down, 0), 0)                       # its own short tail
+        th = bub["tails"][0][1]
+        top, bottom = placed[3], placed[3] + th
+        for k, (r0, r1) in rows.items():                                        # across no tab's row
+            if k in (5, -1):
+                continue
+            for r in range(r0, r1 + 1):
+                self.assertFalse(top <= r * ch and (r + 1) * ch <= bottom, (k, r, top, bottom))
+        self.assertTrue(0 <= y and y + h <= g["height"])
+
+    def test_never_over_the_active_tabs_x(self):
+        """By a tab near the top it can't keep off the tab you're in: then it's made narrower, its
+        right edge left of that tab's × (and the column left of it, where a click still closes)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        rows = {-2: (0, 2), 1: (3, 4), 2: (5, 6), 3: (7, 8), 4: (9, 10), 5: (11, 12), -1: (13, 14)}
+        tm, b, st = self.ready(bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=38))
+        tm.active_tab = R(id=3)
+        tb._buttons.setdefault("close_cols", {})[3] = 28
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "done", "key": "done:1", "title": "Finished",
+                "text": "Tab 1 \u201cFix the login bug\u201d is done. Go there?", "action": ("focus", 1)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            tb._cat_place(b, st, force=True)
+        g = st["geom"]
+        bub = st["bubble"]
+        x, y = bub["at"]
+        w, h = bub["spec"]["w"], bub["spec"]["h"]
+        a0 = rows[3][0] * g["ch"]
+        self.assertGreater(min(y + h, a0 + g["ch"]) - max(y, a0), 1)            # over tab 3's name row,
+        self.assertLessEqual(x + w, (28 - 1) * g["cw"])                         # but left of its ×
+        self.assertLess(w, g["width"] - 2 * tb._bubble_margin(g))
+        for col in (27, 28):                                                    # a click there closes the tab
+            self.assertIsNone(tb._bubble_hit(b, st, col * g["cw"] + 5, a0 + g["ch"] / 2))
+
+
+class BubbleStaysPut(PicturesStay):
+    """While Nine walks and hops up to the tab it talks about, the bubble waits where it will sit and
+    doesn't move at all (it followed the cat, jumped when the cat changed size and flipped sides
+    half way up: "bobbing up and down like crazy"); its tail comes when the cat is there; the cat is
+    drawn in front of it on the way; nothing is sent again for the bubble while it climbs."""
+    screenshot = PointsWithoutHidingTheTab.screenshot
+
+    def test_still_all_the_way_up(self):
+        tm, b, st, rows, trip = self.screenshot()
+        cards = {p[:5] for p, _, _ in trip if p is not None}
+        self.assertEqual(len(cards), 1, sorted(cards)[:5])                     # one place, the whole way
+        ys = [shown[4] for _, shown, _ in trip]
+        self.assertGreater(max(ys) - min(ys), 200)                              # (and the cat did climb)
+        on_way = [p[7] for p, _, _ in trip[:-1]]
+        self.assertFalse(any(on_way))                                           # no tail on the way
+        self.assertTrue(trip[-1][0][7])                                         # there: its tail
+        self.assertTrue(all(tl == {} for _, _, tl in trip))                     # never a tail made longer
+        zs = [shown[8] for _, shown, _ in trip[:-1]]
+        self.assertTrue(all(z == 6 for z in zs))                                # in front of it, on the way
+        self.assertEqual(st["shown"][8], 0)                                     # behind it again, there
+
+    def test_still_on_the_way_back_down(self):
+        """Next to a line about no tab: it hops back down and walks home, the bubble already over
+        its home on the floor and still all the way down (its tail follows it along the floor)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        tm, b, st = self.ready(sidebar(6))
+        st["x"] = st["home_x"] = 60.0
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        items = [{"kind": "waiting", "key": "waiting:4", "title": "Needs you", "text": "Tab 4 needs you.", "action": ("focus", 4)},
+                 {"kind": "tip", "key": "tip:x", "title": "Tip", "text": "A tip.", "action": None}]
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, items, prompted=True)
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+            top = st["y"]
+            tb._bubble_do(tm, "next")
+            cards, ys = set(), []
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                cards.add(st["bubble"]["placed"][:2])
+                ys.append(st["y"])
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+        self.assertGreater(max(ys) - top, 200)                                  # (it did come down)
+        self.assertEqual(len(cards), 1, cards)
+        self.assertEqual(st["spot"], "floor")
+
+    def test_inside_every_sidebar(self):
+        """The bubble and its tail inside the sidebar on the way and once there, in a narrow sidebar,
+        a short one and with big rows (as at font 20)."""
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        for lines, cols, cw, ch in ((38, 31, 10, 20), (25, 31, 10, 20), (38, 22, 10, 20), (25, 22, 16, 30)):
+            with self.subTest(lines=lines, cols=cols, ch=ch):
+                rows = {-2: (0, 1)}
+                for t in range(1, 7):
+                    rows[t] = (2 * t, 2 * t + 1)
+                rows[-1] = (14, 15)
+                b = bar([ext(k, a, c) for k, (a, c) in rows.items()], lines=lines, columns=cols)
+                b.cell_width, b.cell_height = cw, ch
+                b.window_geometry = R(left=0, top=0, right=cols * cw, bottom=lines * ch)
+                tm, b, st = self.ready(b)
+                tm.active_tab = R(id=6)
+                clock = [6000.0]
+                tb._cat["quiet_since"] = clock[0]
+                item = {"kind": "done", "key": "done:5", "title": "Finished",
+                        "text": "Tab 5 “Tidy the docs” is done. Go there?", "action": ("focus", 5)}
+                with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+                    tb._bubble_open(tm, b, st, [item], prompted=False)
+                    seen = []
+                    for _ in range(3000):
+                        clock[0] += 1 / 120
+                        tb._cat_walk_tick()
+                        seen.append(st["bubble"]["placed"])
+                        if not st["path"] and not tb._cat_growing(st, clock[0]):
+                            break
+                g = st["geom"]
+                spec = st["bubble"]["spec"]
+                th = st["bubble"]["tails"][0][1]
+                for x, y, tx, ty, down, *_ in [p for p in seen if p is not None]:
+                    self.assertTrue(0 <= x and x + spec["w"] <= g["width"], (x, spec["w"], g["width"]))
+                    self.assertTrue(0 <= y and y + spec["h"] <= g["height"], (y, spec["h"], g["height"]))
+                    self.assertTrue(0 <= ty and ty + th <= g["height"] and 0 <= tx <= g["width"], (tx, ty))
+                tb._bubble_close(tm, st)
+
+    def test_one_card_placement_for_the_trip(self):
+        import re
+        tb = self.tb
+        self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
+        tb._cat_talk["tip_at"] = float("inf")
+        tm, b, st = self.ready(sidebar(6))
+        clock = [5000.0]
+        tb._cat["quiet_since"] = clock[0]
+        item = {"kind": "waiting", "key": "waiting:4", "title": "Needs you",
+                "text": "Tab 4 needs you.", "action": ("focus", 4)}
+        with mock.patch.object(tb.time, "monotonic", lambda: clock[0]), mock.patch.object(tb, "_timer_off"):
+            tb._bubble_open(tm, b, st, [item], prompted=False)
+            b.screen.fed.clear()
+            for _ in range(3000):
+                clock[0] += 1 / 120
+                tb._cat_walk_tick()
+                if not st["path"] and not tb._cat_growing(st, clock[0]):
+                    break
+        sent = b"".join(b.screen.fed)
+        self.assertEqual(len(re.findall(rb"a=p,i=%d,p=%d," % (tb.BUB_BODY, tb.BUB_P), sent)), 0)   # placed once, at open
+        tails = re.findall(rb"a=p,i=(%d|%d),p=%d," % (tb.BUB_TAIL_DOWN, tb.BUB_TAIL_UP, tb.TAIL_P), sent)
+        self.assertEqual(len(tails), 1)                                         # once, when it's there
+        self.assertNotIn(b"a=t,f=32", sent)                                     # nothing uploaded again
 
 
 class BubbleFollowsTheCat(PicturesStay):

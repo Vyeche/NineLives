@@ -141,5 +141,11 @@ neither redraws the sidebar's text. kitty draws a picture placed by rows that st
 row that much shorter (its bottom stays on a row's edge), so the frames go in with see-through rows
 below them and each placement asks for the source rows that fill exactly what kitty draws: the cat is
 the same size at every pixel of a hop. Its bubble is a picture too, drawn with kitty's own text
-renderer, and the words are shown a little more at a time by cropping their picture. On a kitty
+renderer, and the words are shown a little more at a time by cropping their picture. While the cat
+is on its way up to a tab (or back down) the bubble is placed for where it will sit (`_bubble_rest`),
+once, without its tail: the hops move only the cat, and the bubble's tail is placed once it lands.
+nine.py's `bubble_spot` picks the side: touching the cat, off the tab it points at and the active
+tab's first row (its ×), then off the rest of the active tab, then over as few other tabs' name rows
+as it can (`bubble_cost`). If the active tab's first row can't be kept clear, `_bubble_render` makes
+the bubble narrower, left of that ×. On a kitty
 without these internals the cat face shows instead.

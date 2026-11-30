@@ -4504,7 +4504,10 @@ def _cat_place(bar, st, force: bool = False) -> bool:
     x, y, px = _cat_drawn(st, now, frame)
     x, y, px = int(round(x)), int(round(y)), int(round(px))
     rows = _cat_rows_now(st)
-    want = (id(s), frame, lips, x, y, rows, eyes, px)
+    # on its way with its bubble open (the bubble waits where it will sit: _bubble_place), it is
+    # drawn in front of the bubble, so a climb past the bubble never hides it
+    front = 6 if st.get("bubble") is not None and st.get("path") else 0
+    want = (id(s), frame, lips, x, y, rows, eyes, px, front)
     sent = False
     if want != st["shown"] or force:
         old = st["shown"]
@@ -4512,7 +4515,7 @@ def _cat_place(bar, st, force: bool = False) -> bool:
 
         def put_cmd(name, p, z):                      # the frames in this Screen are `size` px square
             r, h = _cat_fit(y, px, size, tall.get(name, size), ch)
-            return _gfx(f"a=p,i={_cat_iid(name)},p={p},r={r},x=0,y=0,w={size},h={h},X=?,Y=?,z={z},C=1")
+            return _gfx(f"a=p,i={_cat_iid(name)},p={p},r={r},x=0,y=0,w={size},h={h},X=?,Y=?,z={z + front},C=1")
         put = [put_cmd(frame, BODY_P, 1)]
         if lips:
             put.append(put_cmd(lips, MOUTH_P, 2))
@@ -5328,14 +5331,22 @@ def _bubble_render(bar, st) -> bool:
     width = int(min(g["width"] - 2 * m, 360 * scale))
     count = f"{b['sel'] + 1}/{len(b['items'])}" if b.get("prompted") and len(b["items"]) > 1 else ""
     text = "".join(c for c in item.get("text", "") if c.isprintable())
-    # all its words (never a sentence cut short), unless that's taller than the sidebar can hold:
-    # then as many lines as fit, the last ending in …
-    spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, 40)
-    room = g["height"] - 2 * 8                      # the sidebar less the bubble's 8 px margins
-    if spec["h"] > room:
-        most = max(2, len(spec["lines"]) - -(-int(spec["h"] - room) // max(1, spec["lh"])))
-        spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, most)
     tails = (tool.tail(colours, True), tool.tail(colours, False))
+
+    def made(width):
+        # all its words (never a sentence cut short), unless that's taller than the sidebar can hold:
+        # then as many lines as fit, the last ending in …
+        spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, 40)
+        room = g["height"] - 2 * 8                  # the sidebar less the bubble's 8 px margins
+        if spec["h"] > room:
+            most = max(2, len(spec["lines"]) - -(-int(spec["h"] - room) // max(1, spec["lh"])))
+            spec = tool.render(width, item.get("title", ""), kind_rgb, count, text, _bubble_buttons(b, item), colours, most)
+        return spec
+    spec = made(width)
+    area_w = g["width"]
+    right = _bubble_x_clear(bar, st, spec, tails[0][1])
+    if right is not None and right - m >= 0.6 * width:   # (over the active tab's ×: narrower, left of it)
+        spec, area_w = made(int(right - m)), int(right + m)
     import zlib
     out = []
     for iid, (w, h, px) in ((BUB_BODY, (spec["w"], spec["h"], spec["px"])), (BUB_TEXT, spec["text"]),
@@ -5346,10 +5357,40 @@ def _bubble_render(bar, st) -> bool:
     if s.grman.image_for_client_id(BUB_BODY) is None:
         return False
     b["spec"], b["tails"] = spec, (tails[0][:2], tails[1][:2])
-    b["colours"], b["tail_len"] = colours, {}
+    b["colours"], b["tail_len"], b["area_w"] = colours, {}, area_w
     b["sent"], b["placed"] = id(s), None
     b["fit"] = _bubble_fit(bar, st)
     return True
+
+
+def _bubble_x_clear(bar, st, spec, tail_h):
+    """Where a bubble like spec would go covers the first row of the tab you're in, with its × at the
+    right end (pointing at a tab, nine.py's bubble_spot keeps off it when it can; by a tab near the
+    top it can't, nor over a cramped sidebar's floor): the x (px) its right edge must keep left of,
+    so the × stays seen and clickable. None when it doesn't."""
+    g = st["geom"]
+    nine = _nine()
+    try:
+        tm = next((t for t in get_boss().all_tab_managers if getattr(t, "tab_bar", None) is bar), None)
+        at = getattr(getattr(tm, "active_tab", None), "id", None)
+    except Exception:
+        return None
+    col = _buttons.get("close_cols", {}).get(at)
+    e = next((e for e in getattr(bar, "tab_extents", ()) if e.tab_id == at), None)
+    if col is None or e is None:
+        return None                                   # (no × on it, or it isn't shown)
+    a0, a1 = e.y.start * g["ch"], (e.y.start + 1) * g["ch"]
+    cx, cy, cpx, _ = _bubble_rest(st)
+    m = _bubble_margin(g)
+    bands = _bubble_bands(bar, st)
+    if bands and hasattr(nine, "bubble_spot"):
+        y = nine.place_bubble(cx, cy, cpx, spec["w"], spec["h"], g["width"], g["height"], tail_h,
+                              margin=m, bands=bands, rest=(cy, cpx))[1]
+    else:
+        y = nine.place_bubble(cx, cy, cpx, spec["w"], spec["h"], g["width"], g["height"], tail_h, margin=m)[1]
+    if min(y + spec["h"], a1) - max(y, a0) <= 1:
+        return None
+    return (col - 1) * g["cw"] - 2                    # (its click reaches a column left of it: _sidebar_click)
 
 
 def _bubble_fit(bar, st):
@@ -5402,44 +5443,71 @@ def _bubble_margin(g) -> int:
 
 def _bubble_bands(bar, st) -> tuple:
     """The sidebar's rows as nine.py's bubble_cover wants them, while the cat points at a tab (goes
-    to it, or sits by it, for the line it says): that tab "target", the other tabs and the search
-    row "tab", New tab and the hint under it "low". () when it doesn't point at one."""
+    to it, or sits by it, for the line it says): that tab "target", the tab you're in "active" (its
+    × on its first row), the other tabs and the search row "tab", New tab and the hint under it
+    "low"; each with where its name row ends (the folder line under it is cheaper to cover). ()
+    when it doesn't point at one."""
     b, g = st.get("bubble"), st.get("geom")
     act = _bubble_item(b).get("action") if b else None
     if (g is None or st.get("spot") != "visit" or not isinstance(act, tuple) or len(act) != 2
             or act[0] != "focus" or act[1] != st.get("visit")):
         return ()
     ch = g["ch"]
+    names = hasattr(_nine(), "bubble_cost")           # (an older nine.py takes (top, bottom, kind) only)
+    active = None
+    if names:
+        try:
+            tm = next((t for t in get_boss().all_tab_managers if getattr(t, "tab_bar", None) is bar), None)
+            active = getattr(getattr(tm, "active_tab", None), "id", None)
+        except Exception:
+            active = None
     out = []
     for e in getattr(bar, "tab_extents", ()):
         if e.tab_id <= PAD_ID:
             continue                                  # (the floor's made-up rows: empty)
-        kind = "target" if e.tab_id == act[1] else "low" if e.tab_id == -1 else "tab"
-        out.append((e.y.start * ch, (e.y.end + 1) * ch, kind))
+        kind = ("target" if e.tab_id == act[1] else "low" if e.tab_id == -1
+                else "active" if names and e.tab_id == active else "tab")
+        band = (e.y.start * ch, (e.y.end + 1) * ch, kind)
+        out.append(band + ((e.y.start + 1) * ch,) if names else band)
     return tuple(out)
 
 
+def _bubble_rest(st) -> tuple:
+    """(x, y, px, on its way) of the cat the bubble is placed by: where it will sit when it is on its
+    way somewhere that isn't along the floor (up to a tab, or back down), so the bubble waits there,
+    still, instead of following it hop by hop; where it is otherwise (a walk along the floor)."""
+    g = st["geom"]
+    path = st.get("path") or ()
+    if path and any(abs(y - st["y"]) > 1 for _, y in path):
+        x, y = path[-1]
+        return x, y, (g.get("vpx", g["px"]) if st.get("spot") == "visit" else g["px"]), True
+    return st["x"], st["y"], _cat_px(st), False
+
+
 def _bubble_where(st, bar=None) -> tuple:
-    """(x, y, tail x, tail y, tail down) in the sidebar's pixels, for the cat where it is now: clear of
-    the sidebar's edges by _bubble_margin; pointing at a tab, never over it and over as few other
-    tabs as it can, judged where the cat will sit (nine.py's bubble_spot)."""
+    """(x, y, tail x, tail y, tail down) in the sidebar's pixels, for the cat where it sits (on its
+    way up or down: where it will sit, _bubble_rest): clear of the sidebar's edges by
+    _bubble_margin; pointing at a tab, touching the cat, never over that tab nor the active tab's
+    name row (its ×) and over as few other tabs as it can (nine.py's bubble_spot)."""
     b, g = st["bubble"], st["geom"]
     spec = b["spec"]
     th = b["tails"][0][1]
     nine = _nine()
+    cx, cy, cpx, _ = _bubble_rest(st)
     bands = _bubble_bands(bar, st) if bar is not None else ()
+    area_w = min(g["width"], b.get("area_w") or g["width"])   # (made narrower: left of the active tab's ×)
     if bands and hasattr(nine, "bubble_spot"):
-        rest = st["path"][-1] if st.get("path") else (st["x"], st["y"])
-        return nine.place_bubble(st["x"], st["y"], _cat_px(st), spec["w"], spec["h"], g["width"], g["height"], th,
-                                 margin=_bubble_margin(g), bands=bands, rest=(rest[1], g.get("vpx", g["px"])),
-                                 slide=3 * g["ch"])
-    return nine.place_bubble(st["x"], st["y"], _cat_px(st), spec["w"], spec["h"], g["width"], g["height"], th,
+        return nine.place_bubble(cx, cy, cpx, spec["w"], spec["h"], area_w, g["height"], th,
+                                 margin=_bubble_margin(g), bands=bands, rest=(cy, cpx), slide=3 * g["ch"])
+    return nine.place_bubble(cx, cy, cpx, spec["w"], spec["h"], area_w, g["height"], th,
                              margin=_bubble_margin(g))
 
 
 def _bubble_place(bar, st, force: bool = False) -> bool:
-    """Put the bubble's pictures where the cat is now: the card, its tail at the cat, and as much of
-    the words as it has said (the words' picture cropped: whole lines, then part of the next)."""
+    """Put the bubble's pictures by the cat: the card, its tail at the cat, and as much of the words
+    as it has said (the words' picture cropped: whole lines, then part of the next). While the cat
+    is on its way up to a tab (or back down) the card already waits where it will sit (_bubble_rest)
+    and stays there, without its tail, which comes once the cat is there: nothing bobs with the hops."""
     b = st.get("bubble")
     if b is None or not b.get("image") or b.get("sent") != id(bar.screen):
         return False
@@ -5450,6 +5518,7 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     gap = _bubble_gap(st, spec, y, down)
     if not down:
         ty -= gap                                     # (a longer tail up to its feet)
+    tail_on = not _bubble_rest(st)[3]
     n = b["reveal"].count(now) if b.get("reveal") is not None else len(spec["chars"])
     full, part, used = 0, 0, 0
     stops = spec.get("stops") or ()
@@ -5462,7 +5531,7 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
         part = stops[i].get(k) if i < len(stops) else None
         part = int(w * k / max(1, chars)) if part is None else part
         break
-    want = (int(x), int(y), int(tx), int(ty), down, full, part)
+    want = (int(x), int(y), int(tx), int(ty), down, full, part, tail_on)
     if want == b.get("placed") and not force:
         return False
     s, cw, ch = bar.screen, g["cw"], g["ch"]
@@ -5471,14 +5540,19 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
     # (while it talks only the words change: the card and its tail stay where they are, and whole
     # lines already said too; only what moved is placed again)
     moved = force or old is None or old[:5] != want[:5]
+    old_tail = old is not None and (old[7] if len(old) > 7 else True)     # (its tail shown before)
     tail_len = b.get("tail_len", {}).get(down)
-    _bubble_tail_sent(bar, st, down, gap)
-    if moved or b.get("tail_len", {}).get(down) != tail_len:     # (a tail sent again lost its placement)
+    if tail_on:
+        _bubble_tail_sent(bar, st, down, gap)
+    if moved:
         _at(s, x, y, cw, ch, _gfx(f"a=p,i={BUB_BODY},p={BUB_P},X=?,Y=?,z=5,C=1"))
-        tail = BUB_TAIL_DOWN if down else BUB_TAIL_UP
-        if old is not None and old[4] != down:
+    if tail_on and (moved or not old_tail or b.get("tail_len", {}).get(down) != tail_len):
+        tail = BUB_TAIL_DOWN if down else BUB_TAIL_UP     # (a tail sent again lost its placement)
+        if old_tail and old[4] != down:
             _cat_feed(s, _gfx(f"a=d,d=i,i={BUB_TAIL_UP if down else BUB_TAIL_DOWN},p={TAIL_P}"))
         _at(s, tx, ty, cw, ch, _gfx(f"a=p,i={tail},p={TAIL_P},X=?,Y=?,z=6,C=1"))
+    elif not tail_on and old_tail:                    # (on its way: the tail comes when it is there)
+        _cat_feed(s, _gfx(f"a=d,d=i,i={BUB_TAIL_DOWN if old[4] else BUB_TAIL_UP},p={TAIL_P}"))
     if full and (moved or old[5] != full):
         _at(s, x + spec["tx"], y + spec["ty"], cw, ch,
             _gfx(f"a=p,i={BUB_TEXT},p={LINES_P},x=0,y=0,w={tw},h={full * lh},X=?,Y=?,z=6,C=1"))
@@ -5497,13 +5571,15 @@ def _bubble_place(bar, st, force: bool = False) -> bool:
 
 
 def _bubble_gap(st, spec, y, down) -> int:
-    """How far (px) the bubble at y sits off the cat's head (down) or feet (up): slid past a tab
-    (nine.py's bubble_spot), its tail reaches across that."""
-    b, g = st["bubble"], st["geom"]
+    """How far (px) the bubble at y sits off the head (down) or feet (up) of the cat it is placed
+    by (_bubble_rest: where it will sit, so this doesn't change while it hops there); its tail
+    reaches across that. (0 now that nine.py's bubble_spot keeps it touching the cat.)"""
+    b = st["bubble"]
     nine = _nine()
     if not hasattr(nine, "_bubble_sides"):
         return 0
-    above, below = nine._bubble_sides(st["y"], _cat_px(st), spec["h"], b["tails"][0][1])
+    _, cy, cpx, _ = _bubble_rest(st)
+    above, below = nine._bubble_sides(cy, cpx, spec["h"], b["tails"][0][1])
     return max(0, int(round(above - y if down else y - below)))
 
 
