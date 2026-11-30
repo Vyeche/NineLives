@@ -2086,7 +2086,8 @@ def _tip_cat_rows(bar):
     ch = max(1, int(g["ch"]))
     if st["mode"] == "floor":
         floor = (int(g["floor_y"] // ch), int(g["lines"]) - 1)
-        y = float(st.get("y") or g["floor_y"])
+        y = st.get("y")
+        y = float(g["floor_y"] if y is None else y)                  # (0 is the sidebar's top, not "unknown")
         her = (int(y // ch), int((y + _cat_px(st) - 1) // ch))
         return [floor] if her[0] >= floor[0] else [her, floor]
     top = int((st.get("y") or 0) // ch)

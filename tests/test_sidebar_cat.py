@@ -1778,6 +1778,8 @@ class TipKeepsOffTheCat(PicturesStay):
         top, bottom = self.tip(b, 9)                                 # tab 9 on rows 26-27
         self.assertTrue(bottom < 20 or top > 25, (top, bottom))      # not over her
         self.assertTrue(bottom < floor, (top, bottom, floor))        # nor the floor
+        st["y"] = 0.0                                                # at the very top: still her rows
+        self.assertEqual(tb._tip_cat_rows(b)[0], (0, 5))
 
     def test_the_small_cats_rows(self):
         tb = self.tb
