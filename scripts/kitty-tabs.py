@@ -391,19 +391,54 @@ def show(tabs, saved_states=None, isdir=os.path.isdir, home=None):
     return lines
 
 
-def _command(w):
-    """A running command a restart would kill, e.g. "make" or "node migrate.js", or ""."""
-    for p in w.get("foreground_processes") or []:
+def _is_agent(c):
+    """An agent's command line: claude, or node [--flags] …/claude."""
+    name = _name(c[0])
+    if name in RUNTIMES:
+        i = _script_index(c)
+        return i is not None and _name(c[i]) in AGENTS
+    return name in AGENTS
+
+
+def _agent_helper(p, agents, stat):
+    """Whether process p was started by one of the agents (pids): an agent's MCP servers share its
+    foreground process group, but a restart resumes the agent and it starts them again."""
+    pid = p.get("pid")
+    if not agents or not isinstance(pid, int):
+        return False
+    for _ in range(20):
+        try:
+            pid = stat(pid)[1]
+        except (OSError, ValueError, IndexError):
+            return False
+        if pid in agents:
+            return True
+        if pid <= 1:
+            return False
+    return False
+
+
+def _command(w, stat=None):
+    """A running command a restart would kill, e.g. "make" or "node migrate.js", or "".
+    stat: how a process's parent is read (default: /proc, or ps on macOS)."""
+    procs = w.get("foreground_processes") or []
+    agents = {p.get("pid") for p in procs
+              if isinstance(p.get("pid"), int) and _is_agent(p.get("cmdline") or [""])}
+    for p in procs:
         c = p.get("cmdline") or [""]
         name = _name(c[0])
+        if _is_agent(c):
+            continue                        # claude, node [--flags] …/claude idling at its prompt
+        if name in SHELLS | IDLE_OK or not name:
+            continue
+        if agents:
+            stat = stat or _stat_reader()
+            if _agent_helper(p, agents, stat):
+                continue                    # an agent's MCP server (gitea-mcp, node server.ts, …)
         if name in RUNTIMES:
             i = _script_index(c)
-            script = _name(c[i]) if i is not None else ""
-            if script in AGENTS:
-                continue                    # node [--flags] …/claude idling at its prompt
-            return f"{name} {script}".strip()
-        if name and name not in SHELLS | AGENTS | IDLE_OK:
-            return name
+            return f"{name} {_name(c[i]) if i is not None else ''}".strip()
+        return name
     return ""
 
 

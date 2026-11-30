@@ -6,6 +6,10 @@
                             only waiting / working / done tabs  (Ctrl+Shift+Space)
     tab-finder.py waiting   go to the next tab waiting for you (⚠), or failed (✗) if none is waiting
                             (Ctrl+Alt+U)
+
+With NINELIVES_FINDER_QUERY set (%-encoded; the sidebar's search field sets it when you press
+Enter), the search box starts with that query typed in, and replaces a box already open in the tab
+instead of closing it.
 """
 import json
 import os
@@ -358,23 +362,40 @@ def other_search_boxes(data, here_only: bool = False) -> list:
     return ids
 
 
+QUERY_ENV = "NINELIVES_FINDER_QUERY"
+
+
+def start_query(env=None):
+    """The query the sidebar's field typed (QUERY_ENV, %-encoded), printable characters only, or
+    None when the box wasn't opened from the field."""
+    from urllib.parse import unquote
+    raw = (os.environ if env is None else env).get(QUERY_ENV)
+    if raw is None:
+        return None
+    return "".join(c for c in unquote(raw) if c.isprintable())[:80]
+
+
 def search() -> int:
     import termios
     import tty
     data = json.loads(kitty("ls"))
+    typed = start_query()
     # The key (or the sidebar's search row) toggles: with a search box already open in this tab,
     # this one closes it and goes away instead of stacking a second box on top. A box left open in
     # another tab (or kitty window) is closed too, but then this one opens: that one wasn't in view.
+    # From the sidebar's field (a query typed there) it always opens: the old box makes way.
     here = other_search_boxes(data, here_only=True)
     for wid in other_search_boxes(data):
         try:
             kitty("close-window", "--match", f"id:{wid}")
         except subprocess.CalledProcessError:
             pass                                        # it closed by itself meanwhile
-    if here:
+    if here and typed is None:
         return 0
     tabs = rows(data)
-    query, sel, mode = "", next((i for i, t in enumerate(tabs) if t["active"]), 0), 0
+    query, sel, mode = typed or "", next((i for i, t in enumerate(tabs) if t["active"]), 0), 0
+    if query:
+        sel = 0                                         # the best match first
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     tty.setraw(fd)

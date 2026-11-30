@@ -11,6 +11,8 @@ _kitty_tips=(
   "Middle-click a tab to close it; Ctrl+Shift+R renames the current tab"
   "Alt+1 … Alt+9 jumps straight to that tab"
   "Ctrl+Shift+Space searches your tabs: type part of a name or folder, Enter goes there"
+  "Click Search tabs at the top of the sidebar and type there: Enter opens the search already filtered"
+  "Right-click a tab in the sidebar to see what its marks mean"
   "Ctrl+Alt+U jumps to the tab waiting for you (press again for the next one)"
   "A git branch other than main shows after the folder in the sidebar: code/api ⌥ fix-parser"
   "Ctrl+Shift+T opens a new tab in the folder you're in"
@@ -151,7 +153,7 @@ kitty-buttons() {
     off) touch "$_nl_conf"/buttons-off && echo "sidebar buttons hidden: no search row, no × (kitty-buttons on brings them back)";;
     on)  rm -f "$_nl_conf"/buttons-off && echo "sidebar buttons on";;
     *)   printf '%s\n' "The sidebar's buttons:" \
-           "  Search tabs      the field: click to search your tabs (or Ctrl+Shift+Space)" \
+           "  Search tabs      the field: click it and type, Enter searches your tabs (or Ctrl+Shift+Space)" \
            "  ⚠2               shown while tabs wait for you (2 = how many): click to go there (Ctrl+Alt+U)" \
            "  ⚙                the NineLives settings (or Ctrl+Shift+F2)" \
            "  +                a new tab in this folder" \

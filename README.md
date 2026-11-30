@@ -87,9 +87,11 @@ Waiting, Working or Done tabs, **Enter** to go there.
 
 ![The search box opens over the current tab, Nine sitting on the sidebar's floor beside it; typing api narrows the list to two tabs, Tab steps through the All, Waiting, Working and Done filters with their counts, typing migr leaves one tab and Enter jumps to it](docs/images/gifs/search.gif)
 
-**Buttons** at the top of the sidebar, next to the search field: **+** opens a tab, **⚙** opens the
+**Buttons** at the top of the sidebar, next to the search field: click the field and type, and
+**Enter** opens the search box already filtered by what you typed; **+** opens a tab, **⚙** opens the
 settings, **⚠1** (while a tab waits for you) goes to it, **×** closes the tab you're on, and a click on
-a tab goes there.
+a tab goes there. **Right-click** a tab to see what its marks mean. A thin line under each tab keeps
+them apart, even in a long list.
 
 ![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here; Nine sits on the floor below](docs/images/gifs/buttons.gif)
 

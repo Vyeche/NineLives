@@ -62,9 +62,21 @@ The top of the sidebar has a search field and a few buttons, like Warp's:
 ```
  [ Search tabs      ] [⚠1] [⚙] [+]
 ```
-The field is filled with the terminal's own background (white on the light theme), the buttons are
-filled chips in the theme's selection colour, so the row reads as something to click.
-- **Search tabs**: click the field to search your tabs (the same box as **Ctrl+Shift+Space**).
+The field and the buttons are filled chips that stand on a half row above and below (half blocks in
+their own colour), so each looks about two rows tall and its words sit in the middle. Their fills
+stand at least 2.2:1 apart from the sidebar (more where the words still read at 4.5:1 on them):
+kitty's `text_fg_override_threshold` (2:1 in NineLives' `kitty.conf`) would recolour half blocks that
+stood out less. The three rows need `tab_title_max_lines 3` in `kitty.conf`; a kitty that hasn't
+read that yet draws the one-row buttons.
+- **Search tabs**: click the field and type: the words show in the field with a caret (the field
+  turns into an input, framed in the accent colour), and **Enter** opens the search box (the same
+  box as **Ctrl+Shift+Space**) with them already typed in, so it lists only the tabs that match.
+  **Enter** on an empty field opens it as before. **Backspace** deletes, **Ctrl+W** a word, **Ctrl+U**
+  everything; **Esc** (or **Ctrl+C**), a click anywhere else, another tab, another window, or 30
+  seconds without a key put the button back. While you type there, no key reaches the terminal under
+  it: a kitty shortcut (Ctrl+Tab, Ctrl+Shift+T …) still runs and puts the button back, a paste
+  (**Ctrl+Shift+V**) goes into the field, and shortcuts that would type into the terminal, and any
+  other key, are dropped.
 - **⚠1**: appears only while tabs are waiting for you (an amber chip, with how many); click it to go to the
   next one (same as **Ctrl+Alt+U**). With nothing waiting the row is the field, **⚙** and **+**.
 - **⚙**: the [NineLives settings](Commands-and-Switches#the-settings-list) (same as **Ctrl+Shift+F2**).
@@ -75,6 +87,21 @@ A button lights up in the accent colour while you hold it down. There is no hove
 sends the tab bar no mouse moves (only while a tab is dragged or text in it is selected) and has no
 way to ask where the pointer is, so nothing can change as the mouse passes over (kitty does show a
 hand pointer there). For the same reason only the current tab has a ×.
+
+## Lines between tabs
+A thin line runs under every tab (an underline in a quiet shade of the tab text, at least 3:1 against
+the sidebar), so the list reads as separate tabs. It costs no row, so it stays when kitty runs out of
+room for the blank row it leaves between tabs, and as many tabs fit as before. The tab you're on has
+no line: its accent fill already sets it apart.
+
+## What the marks mean (right-click a tab)
+**Right-click** a tab to see what its marks mean, in plain words, over the rows below it: its number
+(and the **Alt+N** that goes there), its status (`⚠ needs you: Claude is waiting for your answer`,
+`◐ working`, `✓ finished`, `✗ failed`, `•` new output), the agent mark (`✳` Claude, `π` omp, …), its
+folder, a git branch other than main (`⌥`) and the time at the right (how long it has been working or
+waiting). Only the marks that tab shows are listed. Any click or key, or 12 seconds, puts it away.
+It's a right-click and not a hover because kitty 0.51 tells NineLives nothing while the pointer only
+moves over the sidebar (see above); kitty itself does nothing with a right-click on a tab.
 
 ![Clicking + opens a fifth tab, clicking its × closes it, then clicking tab 3 and tab 2 switches to them while the hint line under New tab says Alt+3 also gets here; Nine sits on the floor below](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/gifs/buttons.gif)
 

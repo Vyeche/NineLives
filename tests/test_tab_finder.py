@@ -86,6 +86,27 @@ class Rows(unittest.TestCase):
         self.assertTrue(r[0]["active"])
 
 
+class StartQuery(unittest.TestCase):
+    """The sidebar's search field opens the box with what you typed (NINELIVES_FINDER_QUERY)."""
+    def test_decodes_what_the_field_typed(self):
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": "a%20b%24HOME"}), "a b$HOME")
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": ""}), "")      # Enter on an empty field
+        self.assertIsNone(tf.start_query({}))                                     # the key, not the field
+
+    def test_only_printable_and_short(self):
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": "ok%1B%5B2J%0A"}), "ok[2J")
+        self.assertEqual(len(tf.start_query({"NINELIVES_FINDER_QUERY": "x" * 500})), 80)
+
+    def test_the_command_line_still_reads_as_a_search_box(self):
+        # the query rides in the environment, so the box's command line is the one it always was
+        tb = open(os.path.join(HERE, "..", "config", "tab_bar.py"), encoding="utf-8").read()
+        action = re.search(r'"search": f"(launch [^"]+)"', tb).group(1)
+        cmd = re.search(r"sh -c '(.*)'", action).group(1).replace("{_FINDER}", '"/c/kitty/tab-finder.py"')
+        self.assertTrue(tf._is_search_box(["sh", "-c", cmd]))
+        self.assertIn("NINELIVES_FINDER_QUERY", tb)
+        self.assertEqual(tf.QUERY_ENV, "NINELIVES_FINDER_QUERY")
+
+
 class Waiting(unittest.TestCase):
     def tabs(self, states, active):
         return [{"n": i + 1, "id": i + 1, "name": "", "folder": "", "state": s, "active": i == active}
