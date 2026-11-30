@@ -90,8 +90,11 @@ each line showing what is set now with a ✓:
 Click a value (or an action) and it's done, and the menu closes; a click on a setting's name takes
 its next value. The keys work too while it's open: **↑/↓** choose a line, **←/→** a value on it,
 **Enter** does it. **Esc**, a click anywhere else, another window or 20 seconds close it without
-changing anything. Any other key closes it too and is dropped (it doesn't reach the terminal);
-what you type after that goes to the terminal as usual. It writes the same files as `kitty-cat` and the settings list, so all three always agree.
+changing anything. A kitty shortcut (**F1**, **Ctrl+Tab**…) still runs, and closes the menu.
+Any other key closes it too and is dropped, held down or not (ordinary typing doesn't reach the
+terminal); what you type after that goes to the terminal as usual. Text from an input method (IME:
+Chinese, Japanese, compose sequences) is written to the terminal by kitty before NineLives sees it,
+so it can still get there while the menu is open. It writes the same files as `kitty-cat` and the settings list, so all three always agree.
 In a short or narrow sidebar the menu leaves out the hints, uses shorter names and puts the values
 on a line of their own; with even less room it drops the lines you need least (**All cat
 settings…** always stays). The cat face at the end of **+ New tab** has the same menu.

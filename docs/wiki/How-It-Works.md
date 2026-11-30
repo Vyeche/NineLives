@@ -65,10 +65,15 @@ own functions (`set_talk`, `set_cat_size`, `set_on`…), so it changes exactly w
 settings list change; then the cat looks at its files at once instead of a second later. A click on
 an option is done on the release (`_sidebar_click`), like the buttons. While it's open the field's key
 hook hands it the keys (`_menu_key`): ↑/↓/←/→/Enter/Esc are its own, a kitty shortcut still runs and
-closes it, and any other key closes it and is dropped (that one key never reaches the terminal; the
+closes it (F1 too: any key kitty maps), and any other key closes it and is dropped, its auto-repeats too while it's held (that one key never reaches the terminal; the
 next ones do, as usual), so the keys are never held: it also closes when another kitty window has the focus, on a click in a terminal
 and after 20 s (`_menu_tick`, from the sidebar's timer, which also writes `menu.txt` for check.sh).
-Meanwhile the cat stays put and keeps its news (`st["seen"]` isn't moved on) until the menu closes.
+Meanwhile the cat stays put, mid-walk or mid-hop too (`_cat_walk_tick` waits, and goes on afterwards
+as if the menu's time never passed; the menu is placed by where the cat is now), and keeps its news
+(`st["seen"]` isn't moved on) until the menu closes. kitty hands the key hook a held key's
+auto-repeats like presses, so after the menu or the search field closes on a key (Enter, Esc, a
+dropped key), that key's repeats are dropped until a fresh press (`_held_repeat`): a held Enter
+can't go on into a prompt.
 
 ## 3. Patches to kitty
 These are installed once per kitty process. Each checks that what it relies on exists, and skips itself

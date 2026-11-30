@@ -1978,11 +1978,13 @@ def _tip_tick(now: float) -> None:
         _tip_hide()
     note = _tip_note["text"]
     if note is not None and note != _tip_note["written"]:     # never from a redraw: no file I/O there
-        _tip_note["text"], _tip_note["written"] = None, note
         try:
             _write_atomic(os.path.join(QUEST_DIR, "tip.txt"), note)
+            _tip_note["written"] = note
+            if _tip_note["text"] == note:
+                _tip_note["text"] = None
         except Exception:
-            pass
+            pass                                    # (kept: written at the next tick)
 
 
 def _tip_draw(bar) -> None:
@@ -2222,18 +2224,20 @@ def _menu_tick(now: float) -> None:
         else:
             d = _menu.get("drawn")
             try:
-                anchor = _cat_anchor(tm.tab_bar, st)
+                anchor = _cat_anchor(tm.tab_bar, st, here=True)
             except Exception:
                 anchor = None
             if d is None or d.get("anchor") != anchor:
                 _redraw(tm)
     note = _menu_note["text"]
     if note is not None and note != _menu_note["written"]:
-        _menu_note["text"], _menu_note["written"] = None, note
         try:
             _write_atomic(os.path.join(QUEST_DIR, "menu.txt"), note)
+            _menu_note["written"] = note
+            if _menu_note["text"] == note:
+                _menu_note["text"] = None
         except Exception:
-            pass
+            pass                                    # (kept: written at the next tick)
 
 
 def _menu_draw(bar) -> None:
@@ -2248,7 +2252,7 @@ def _menu_draw(bar) -> None:
         st = getattr(bar, "_vye_cat", None)
         if not isinstance(st, dict) or st.get("mode") in (None, "off"):
             return
-        anchor = _cat_anchor(bar, st)
+        anchor = _cat_anchor(bar, st, here=True)
         s = bar.screen
         width = int(s.columns)                      # (all of it: a cell kept clear on each side)
         if anchor is None or width < 4:
@@ -2282,6 +2286,10 @@ def _menu_draw(bar) -> None:
                 col += _cells(text)
             out.append(parts)
         _box_draw(kt, s, top, out, width)
+        drawn = {k for *_, k in regions}
+        if sel is not None and sel not in drawn:
+            _menu["sel"] = sel = None                   # its line isn't shown now: Enter can't do it
+        shown = [i for i in shown if any(k[0] == entries[i]["id"] for k in drawn)]
         _menu["drawn"] = {"top": top, "bottom": top + len(lines) - 1, "regions": regions, "shown": shown,
                           "anchor": anchor}
         g, cw, ch = bar.window_geometry, bar.cell_width, bar.cell_height
@@ -2414,6 +2422,7 @@ def _menu_key(boss, ev, orig):
         moves.pop(None, None)
         if plain and key == fdt.GLFW_FKEY_ESCAPE:
             _menu_hide()
+            _swallow["key"] = key
         elif plain and key in moves:
             how, step = moves[key]
             (_menu_move if how == "v" else _menu_side)(step)
@@ -2421,20 +2430,23 @@ def _menu_key(boss, ev, orig):
         elif plain and key in (fdt.GLFW_FKEY_ENTER, fdt.GLFW_FKEY_KP_ENTER, ord(" ")):
             sel = _menu.get("sel")
             tm = _tm_for(_menu.get("os"))
-            if sel is None or tm is None:
+            d = _menu.get("drawn")
+            _swallow["key"] = key                   # (its repeats, held down, never reach the terminal)
+            if sel is None or tm is None or (d is not None and sel not in {k for *_, k in d["regions"]}):
                 _menu_hide()
             else:
                 _menu_do(tm, sel)
-        elif mods:
-            # a kitty shortcut runs (Ctrl+Tab …) and the menu closes; one that would write to the
-            # terminal (send_text, a paste…) or no shortcut at all is dropped
+        else:
+            # any other key closes the menu: a kitty shortcut (Ctrl+Tab, F1 …) still runs; one that
+            # would write to the terminal (send_text, a paste…) or a key that isn't a shortcut (typing)
+            # is dropped, its repeats too
             action = _shortcut_action(boss, ev)
             words = set(re.findall(r"[a-z_]+", action or ""))
             _menu_hide()
             if action and not words & (FIELD_DROP | FIELD_PASTE):
                 orig(ev)
-        else:
-            _menu_hide()                             # any other key: the menu goes, the key with it
+            else:
+                _swallow["key"] = key
         return True
     except Exception:
         _menu_hide()
@@ -2532,10 +2544,30 @@ def _field_submit() -> None:
         _clicking["on"] = False
 
 
+_swallow = {"key": None}     # the key that closed the menu or the field: its auto-repeats are dropped
+
+
+def _held_repeat(ev) -> bool:
+    """An auto-repeat of the key that just closed the menu or the field (held down): dropped, so a
+    held Enter can't go on into the terminal (kitty sends repeats to the key hook like presses;
+    their release it drops itself, the press having been taken). Any fresh press ends that."""
+    try:
+        from kitty import fast_data_types as fdt
+        repeat = getattr(fdt, "GLFW_REPEAT", 2)
+        if getattr(ev, "action", None) == repeat:
+            return _swallow["key"] is not None and ev.key == _swallow["key"]
+        _swallow["key"] = None
+    except Exception:
+        _swallow["key"] = None
+    return False
+
+
 def _field_key(boss, ev, orig):
     """kitty's key hook (_patch_field_keys) while the field may be on: True when the key was used
     (the window never sees it), None to let kitty handle it as usual. `orig(ev)`: kitty's own
     handling (shortcuts), True if a shortcut ran."""
+    if ev is not None and _held_repeat(ev):
+        return True                                 # a held key that closed the menu or the field
     if _tip:
         _tip_hide()                                 # a key puts the tooltip away (the key still works)
     if _menu:
@@ -2561,7 +2593,9 @@ def _field_key(boss, ev, orig):
             return True                              # Shift, Ctrl … alone: wait for the key
         if (key == fdt.GLFW_FKEY_ESCAPE and not mods) or (ctrl and key in (ord("c"), ord("g"))):
             _field_cancel()
+            _swallow["key"] = key                   # (held down: its repeats never reach the terminal)
         elif key in (fdt.GLFW_FKEY_ENTER, fdt.GLFW_FKEY_KP_ENTER) and not mods:
+            _swallow["key"] = key
             _field_submit()
         elif key == fdt.GLFW_FKEY_BACKSPACE and not mods:
             _field["text"] = text[:-1]
@@ -2583,8 +2617,18 @@ def _field_key(boss, ev, orig):
                 return True
         else:
             t = ev.text or ""
-            if t and t.isprintable() and len(text) < FIELD_MAX:
-                _field["text"] = (text + t)[:FIELD_MAX]
+            if t and t.isprintable():
+                if len(text) < FIELD_MAX:
+                    _field["text"] = (text + t)[:FIELD_MAX]
+            elif not t:
+                # a key with no text (F1 …): a kitty shortcut runs and puts the button back, unless it
+                # would write to the terminal; anything else is dropped
+                action = _shortcut_action(boss, ev)
+                words = set(re.findall(r"[a-z_]+", action or ""))
+                if action and not words & (FIELD_DROP | FIELD_PASTE):
+                    if orig(ev):
+                        _field_cancel()
+                    return True
         if _field:
             _redraw()
         return True
@@ -4664,6 +4708,15 @@ def _cat_walk_tick(timer_id=None) -> None:
     _cat_walk_tick.last = now
     moving = fast = False
     for tm, bar, st in list(_cat_bars()):
+        if _menu and _menu.get("os") == getattr(tm, "os_window_id", None):
+            if st.get("paused") is None:
+                st["paused"] = now                      # its menu is open: the walk waits, the menu by it
+            continue
+        if st.get("paused") is not None:                # on again, as if the menu's time never passed
+            gone = now - st.pop("paused")
+            for k in ("climb", "grow"):
+                if isinstance(st.get(k), dict) and "start" in st[k]:
+                    st[k]["start"] += gone
         was = st.get("grow") is not None
         growing = _cat_growing(st, now)
         grown = was and not growing                     # the size change just ended: draw that once
@@ -4863,9 +4916,10 @@ def _cat_tick_one(tm, bar, st, now: float) -> None:
         _cat_note(bar, st)
         return
     if _menu and _menu.get("os") == getattr(tm, "os_window_id", None):
-        # its menu is open: it stays where it is (the menu is drawn next to it), and what happened
-        # meanwhile (a tab that needs you…) waits for the menu to close (st["seen"] isn't moved on)
-        if mode in DRAWN and _cat_ready(tm, bar, st) and _cat_place(bar, st):
+        # its menu is open: it stays where it is, mid-walk too (_cat_walk_tick waits; the menu is
+        # drawn by it), and what happened meanwhile (a tab that needs you…) waits for the menu to
+        # close (st["seen"] isn't moved on); its walk goes on after that
+        if mode in DRAWN and _cat_ready(tm, bar, st) and not st.get("path") and _cat_place(bar, st):
             _wake()
         return
     seen, before = _cat_seen(), st["seen"]
@@ -5482,9 +5536,20 @@ def _bubble_unplace(bar, st) -> None:
 
 
 # -- the bubble in cells (where kitty can't draw it as a picture) ----------------------------------------
-def _cat_anchor(bar, st):
-    """(top row, bottom row, middle column) of the cat the bubble points at, or None."""
+def _cat_anchor(bar, st, here: bool = False):
+    """(top row, bottom row, middle column) of the cat the bubble points at, or None. Where it walks
+    to; here: where it is now (its walk paused for the menu: _cat_walk_tick), its hop and a size
+    change on the way included."""
     g = st.get("geom")
+    if st.get("mode") in DRAWN and g is not None and here:
+        dx, dy, dpx = _cat_drawn(st, time.monotonic())
+        y0, y1 = min(dy, st["y"]), max(dy + dpx, st["y"] + _cat_px(st))
+        x, px = min(dx, st["x"]), max(dpx, _cat_px(st))
+        top = int(y0 // g["ch"])
+        bottom = min(g["lines"] - 1, int((y1 - 1) // g["ch"]))
+        left = max(0.0, x)
+        right = min(g["width"], x + px * _right_edge())
+        return top, bottom, int((left + right) / 2 // g["cw"])
     if st.get("mode") in DRAWN and g is not None:
         x, y = st["path"][-1] if st.get("path") else (st["x"], st["y"])
         px = g.get("vpx", g["px"]) if st.get("spot") == "visit" else _cat_px(st)

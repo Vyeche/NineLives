@@ -1511,7 +1511,7 @@ class CatMenu(PicturesStay):
     tooltip): each option shows its value now, a click does it (in the same files kitty-cat and the
     settings list use) and closes the menu; Esc, a click elsewhere, another kitty window or a pause
     close it without doing anything; while it's open the keys are the menu's, never the terminal's."""
-    ESC, ENTER, KP_ENTER, UP, DOWN, LEFT, RIGHT = 57344, 57345, 57414, 57352, 57353, 57350, 57351
+    ESC, ENTER, KP_ENTER, UP, DOWN, LEFT, RIGHT, F1 = 57344, 57345, 57414, 57352, 57353, 57350, 57351, 57364
     SHIFT, CTRL = 1, 4
 
     def setUp(self):
@@ -1521,6 +1521,7 @@ class CatMenu(PicturesStay):
                             "GLFW_MOD_SUPER": 8, "GLFW_FKEY_ESCAPE": self.ESC, "GLFW_FKEY_ENTER": self.ENTER,
                             "GLFW_FKEY_KP_ENTER": self.KP_ENTER, "GLFW_FKEY_UP": self.UP, "GLFW_FKEY_DOWN": self.DOWN,
                             "GLFW_FKEY_LEFT": self.LEFT, "GLFW_FKEY_RIGHT": self.RIGHT, "GLFW_FKEY_BACKSPACE": 57347,
+                            "GLFW_REPEAT": 2,
                             "is_modifier_key": lambda k: 57441 <= k <= 57452}.items():
             setattr(self.fdt, name, value)
         self.drawn = []
@@ -1535,7 +1536,8 @@ class CatMenu(PicturesStay):
                 test.orig_keys.append(ev)
                 return test.shortcut
         Boss.mappings = R(keyboard_mode_stack=[], keyboard_modes={"": R(keymap={
-            (self.CTRL, 9): [R(definition="next_tab")], (self.CTRL | self.SHIFT, ord("x")): [R(definition="send_text all hi")]})})
+            (self.CTRL, 9): [R(definition="next_tab")], (self.CTRL | self.SHIFT, ord("x")): [R(definition="send_text all hi")],
+            (0, self.F1): [R(definition="launch --type=overlay sh -c shortcuts.sh")]})})
         keys = types.ModuleType("kitty.keys")
         keys.get_shortcut = lambda km, ev: km.get((ev.mods, ev.key))
         sys.modules["kitty.keys"] = keys
@@ -1582,8 +1584,8 @@ class CatMenu(PicturesStay):
         a = self.tb._sidebar_click(tm, x, y, button, 1)
         return self.tb._sidebar_click(tm, x, y, button, 0) and a
 
-    def key(self, key, text="", mods=0):
-        return self.kboss.dispatch_possible_special_key(R(key=key, text=text, mods=mods, action=1))
+    def key(self, key, text="", mods=0, action=1):
+        return self.kboss.dispatch_possible_special_key(R(key=key, text=text, mods=mods, action=action))
 
     def text(self, lines):
         return ["".join(t for _, t, _ in segs) for segs in lines]
@@ -1738,6 +1740,101 @@ class CatMenu(PicturesStay):
             self.key(self.DOWN)
             self.assertFalse(self.key(self.LEFT))                    # a failing menu never holds the keys
         self.assertEqual(tb._menu, {})
+
+    def test_a_held_key_that_closed_it_repeats_nowhere(self):
+        tb = self.tb
+        for close in ((self.ESC, ""), (ord("y"), "y")):
+            tm, b, st = self.open_menu()
+            self.assertTrue(self.key(*close))
+            for _ in range(3):
+                self.assertTrue(self.key(*close, action=2))           # its auto-repeats: dropped
+            self.assertEqual(self.orig_keys, [])
+        tm, b, st = self.open_menu()
+        self.key(self.UP)                                            # All cat settings…
+        self.assertTrue(self.key(self.ENTER))
+        self.assertEqual(self.ran, [tb.ACTIONS["settings"]])
+        self.assertTrue(self.key(self.ENTER, action=2))              # held Enter: never into the shell
+        self.assertTrue(self.key(self.ENTER, action=2))
+        self.assertEqual(self.orig_keys, [])
+        self.assertFalse(self.key(self.ENTER))                       # a fresh press: on as usual
+        self.assertFalse(self.key(self.ENTER, action=2))             # and its repeats too
+        self.assertEqual(len(self.orig_keys), 2)
+
+    def test_a_mapped_key_without_modifiers_still_runs(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.shortcut = True
+        self.assertTrue(self.key(self.F1))                           # F1: the shortcut sheet opens
+        self.assertEqual((tb._menu, len(self.orig_keys)), ({}, 1))
+
+    def test_enter_never_does_a_line_the_menu_no_longer_shows(self):
+        tb = self.tb
+        tm, b, st = self.open_menu()
+        self.key(self.DOWN)
+        self.assertEqual(tb._menu["sel"], ("say", None))
+        layout = tb._menu_layout
+        with mock.patch.object(tb, "_menu_layout", lambda e, w, room, keys=True: layout(e, w, min(room, 4), keys)):
+            d = self.draw(b)                                         # a shorter sidebar: Say something left out
+        self.assertNotIn("say", [tb._menu["entries"][i]["id"] for i in d["shown"]])
+        self.assertIsNone(tb._menu["sel"])
+        with mock.patch.object(tb, "_cat_clicked") as said:
+            self.assertTrue(self.key(self.ENTER))
+        said.assert_not_called()
+        self.assertEqual(tb._menu, {})
+
+    def test_right_clicked_mid_walk_it_waits_by_the_menu(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        floor_y = st["y"]
+        st["path"] = [(st["x"], 40.0)]                               # on its way up to a tab
+        tb._cat_walk_tick()
+        tb._cat_walk_tick.last -= 0.1
+        tb._cat_walk_tick()                                          # a step or two up
+        x, y = st["x"], st["y"]
+        self.assertLess(y, floor_y)
+        self.assertTrue(tb._menu_show(tm))
+        d = self.draw(b)
+        top, bottom, _ = tb._cat_anchor(b, st, here=True)
+        self.assertIsNotNone(d)                                      # drawn by where it is, not where it goes
+        self.assertTrue(d["bottom"] < top or d["top"] > bottom)
+        for _ in range(3):
+            tb._cat_walk_tick.last -= 0.1
+            tb._cat_walk_tick()
+        self.assertEqual((st["x"], st["y"]), (x, y))                 # it waits while the menu is open
+        self.assertIsNotNone(st.get("paused"))
+        start = (st.get("climb") or {}).get("start")
+        st["paused"] -= 5.0                                          # the menu was open 5 s
+        tb._menu_hide()
+        tb._cat_walk_tick()
+        self.assertIsNone(st.get("paused"))
+        self.assertIsNotNone(start)
+        self.assertAlmostEqual(st["climb"]["start"] - start, 5.0, delta=0.5)   # its hop goes on from there
+        for _ in range(20):
+            if st.get("climb"):
+                st["climb"]["start"] -= 30.0                         # (time passes: the climb's clock)
+            tb._cat_walk_tick()
+            if not st["path"]:
+                break
+        self.assertEqual((st["path"], st["y"]), ([], 40.0))          # and it gets there
+
+    def test_a_failed_note_is_written_at_the_next_tick(self):
+        tb = self.tb
+        tm, b, st = self.ready()
+        tb._menu_show(tm)
+        self.draw(b)
+        path = os.path.join(self.tmp.name, "state", "menu.txt")
+        with mock.patch.object(tb, "_write_atomic", side_effect=OSError):
+            tb._menu_tick(time.monotonic())
+        self.assertFalse(os.path.exists(path))
+        tb._menu_tick(time.monotonic())
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("menu: open"))
+        tb._tip_note["text"] = "tab: none\n"
+        with mock.patch.object(tb, "_write_atomic", side_effect=OSError):
+            tb._tip_tick(time.monotonic())
+        tb._tip_tick(time.monotonic())
+        with open(os.path.join(self.tmp.name, "state", "tip.txt")) as f:
+            self.assertEqual(f.read(), "tab: none\n")
 
     def test_it_holds_the_cat_and_its_news(self):
         tb = self.tb

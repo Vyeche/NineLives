@@ -430,7 +430,8 @@ def bubble_colours(t: dict) -> dict:
     its text, a quiet border; the count and × a quieter grey (color7 turned down to MUTED_CONTRAST);
     the action chip in the accent pair, Next in the selection pair with its fill pushed toward the
     text colour until its edge shows on the card (CHIP_EDGE). Every text colour at least 4.5:1 on
-    what it's on: a pair that falls short takes the theme's text or background colour instead."""
+    what it's on: a pair that falls short takes the theme's text or background colour instead, or
+    black or white when neither of those reads on that fill either."""
     bg, fg = tuple(t["background"]), tuple(t["foreground"])
     if contrast(fg, bg) < TEXT_MIN:
         fg = max(((0, 0, 0), (255, 255, 255)), key=lambda c: contrast(c, bg))
@@ -440,7 +441,10 @@ def bubble_colours(t: dict) -> dict:
     def ink(fill, want):
         if want and contrast(want, fill) >= TEXT_MIN:
             return tuple(want)
-        return max((fg, bg), key=lambda c: contrast(c, fill))
+        best = max((fg, bg), key=lambda c: contrast(c, fill))
+        if contrast(best, fill) < TEXT_MIN:           # (black or white always reaches 4.5:1 on a fill)
+            best = max(((0, 0, 0), (255, 255, 255)), key=lambda c: contrast(c, fill))
+        return best
     do_fill = tuple(t["active_tab_background"])
     do = (do_fill, ink(do_fill, t.get("active_tab_foreground")))
     sel = tuple(t["selection_background"])

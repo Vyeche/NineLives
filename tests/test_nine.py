@@ -392,6 +392,21 @@ class Talking(unittest.TestCase):
             self.assertGreater(len(runs), len(text.split()) // 2)           # but it does move
 
 
+class BubbleColours(unittest.TestCase):
+    """Every word on the bubble reads at 4.5:1, whatever the theme's pairs are."""
+    def test_a_chip_whose_own_pair_and_the_themes_both_fall_short_gets_black_or_white(self):
+        nine = load()
+        grey = (128, 128, 128)
+        t = {"background": (32, 32, 32), "foreground": (224, 224, 224), "color7": (160, 160, 160),
+             "active_tab_background": grey, "active_tab_foreground": grey,
+             "selection_background": grey, "selection_foreground": grey}
+        c = nine.bubble_colours(t)
+        for name in ("do", "next"):
+            fill, ink = c[name]
+            self.assertGreaterEqual(nine.contrast(ink, fill), 4.5, name)
+        self.assertEqual(c["do"], (grey, (0, 0, 0)))          # neither 224 (3.0:1) nor 32 (4.1:1) on grey
+
+
 class BubblePicture(unittest.TestCase):
     def setUp(self):
         self.n = load()

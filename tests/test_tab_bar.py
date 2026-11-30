@@ -437,7 +437,7 @@ class SearchField(TabBarCase):
                             "GLFW_MOD_SUPER": 8, "GLFW_MOD_HYPER": 16, "GLFW_MOD_META": 32,
                             "GLFW_FKEY_ESCAPE": self.ESC, "GLFW_FKEY_ENTER": self.ENTER,
                             "GLFW_FKEY_BACKSPACE": self.BACKSPACE, "GLFW_FKEY_KP_ENTER": self.KP_ENTER,
-                            "is_modifier_key": lambda k: 57441 <= k <= 57452}.items():
+                            "GLFW_REPEAT": 2, "is_modifier_key": lambda k: 57441 <= k <= 57452}.items():
             setattr(fdt, name, value)
         fdt.GLFW_RELEASE = 0
         self.orig_keys = []           # keys kitty itself handled (shortcuts, or on to the terminal)
@@ -485,8 +485,8 @@ class SearchField(TabBarCase):
         self.tb._sidebar_click(self.tm, x, y, button, 1)
         return self.tb._sidebar_click(self.tm, x, y, button, 0)
 
-    def key(self, key, text="", mods=0):
-        ev = types.SimpleNamespace(key=key, text=text, mods=mods, action=1)
+    def key(self, key, text="", mods=0, action=1):
+        ev = types.SimpleNamespace(key=key, text=text, mods=mods, action=action)
         return self.kboss.dispatch_possible_special_key(ev)
 
     def type(self, words):
@@ -582,6 +582,30 @@ class SearchField(TabBarCase):
         self.assertTrue(self.tb._sidebar_click(self.tm, 50, 125, 0, 1))
         self.assertEqual(self.tb._field, {})
         self.assertEqual(self.tb._tip, {})
+
+    def test_a_held_enter_or_esc_never_repeats_into_the_terminal(self):
+        self.click()
+        self.type("ab")
+        self.assertTrue(self.key(self.ENTER))                 # opens the search box
+        self.assertEqual(len(self.ran), 1)
+        self.assertTrue(self.key(self.ENTER, action=2))       # held: its repeats are dropped
+        self.assertTrue(self.key(self.ENTER, action=2))
+        self.assertEqual((self.orig_keys, len(self.ran)), ([], 1))
+        self.click()
+        self.assertTrue(self.key(self.ESC))
+        self.assertTrue(self.key(self.ESC, action=2))
+        self.assertEqual(self.orig_keys, [])
+        self.assertFalse(self.key(self.ENTER))                # a fresh press goes on as usual
+        self.assertFalse(self.key(self.ENTER, action=2))
+        self.assertEqual(len(self.orig_keys), 2)
+
+    def test_a_mapped_key_without_modifiers_runs_and_puts_the_button_back(self):
+        self.keymap[(0, self.F1)] = [types.SimpleNamespace(definition="launch --type=overlay sh -c shortcuts.sh")]
+        self.click()
+        self.type("x")
+        self.shortcut = True
+        self.assertTrue(self.key(self.F1))                    # F1: the shortcut sheet
+        self.assertEqual((self.tb._field, len(self.orig_keys)), ({}, 1))
 
     def test_a_paste_goes_into_the_field_not_the_terminal(self):
         self.click()
