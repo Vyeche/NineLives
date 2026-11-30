@@ -1946,7 +1946,9 @@ def _run(name: str) -> None:
 # text"), has no call for the pointer's position over it, and the one way to get every move
 # (redirect_mouse_handling) takes all clicks away from kitty too. So there is no hover: a
 # right-click on a tab (kitty does nothing with that) shows what that tab's marks mean, in plain
-# words, over the rows below it; any click or key, another tab or TIP_SECONDS put it away.
+# words, over the rows below it (above it when those run into the cat: Nine's picture is drawn over
+# the sidebar's cells, so the tooltip keeps off her rows, _tip_spot); any click or key, another tab
+# or TIP_SECONDS put it away.
 TIP_SECONDS = 12.0
 AGENT_NAMES = {"✳": "Claude", "π": "omp", "oc": "opencode", "cx": "Codex", "gm": "Gemini", "ai": "aider",
                "dv": "Devin", "cu": "Cursor's agent", "go": "goose", "am": "Amp"}
@@ -2071,10 +2073,43 @@ def _tip_tick(now: float) -> None:
             pass                                    # (kept: written at the next tick)
 
 
+def _tip_cat_rows(bar):
+    """(first, last) of the sidebar rows the cat's picture is drawn over, which the tooltip keeps off
+    (kitty draws pictures over the cells, so she would hide its words), or None. On the floor: the
+    whole floor (she walks along it, and comes back to it from a tab, without the sidebar being drawn
+    again); small: her rows at the end of "+ New tab"."""
+    st = getattr(bar, "_vye_cat", None)
+    g = st.get("geom") if isinstance(st, dict) else None
+    if g is None or st.get("mode") not in DRAWN:
+        return None
+    ch = max(1, int(g["ch"]))
+    if st["mode"] == "floor":
+        return int(g["floor_y"] // ch), int(g["lines"]) - 1
+    top = int((st.get("y") or 0) // ch)
+    return top, top + int(g["rows"]) - 1
+
+
+def _tip_spot(n: int, start: int, end: int, lines: int, keep=None) -> int:
+    """The first row of a tooltip n rows tall for the tab on rows start..end of a sidebar `lines`
+    rows tall: below the tab, else above it, never over the rows `keep` (first, last: the cat's,
+    _tip_cat_rows) when it can help it; with no room either side, its bottom on the row above them
+    (over its own tab, as with no room at all)."""
+    def clear(top):
+        return (0 <= top and top + n <= lines
+                and (keep is None or top + n - 1 < keep[0] or top > keep[1]))
+    for top in (end + 1, start - n):
+        if clear(top):
+            return top
+    if keep is not None and keep[0] > 0:
+        return max(0, keep[0] - n)
+    return max(0, start - n)
+
+
 def _tip_draw(bar) -> None:
-    """Draw the tooltip over the sidebar's rows below its tab (above it when there's no room), after
-    kitty laid the sidebar out. What it says goes to tip.txt in the state folder (for check.sh),
-    written by the timer (_tip_tick), never here: this runs while kitty draws."""
+    """Draw the tooltip over the sidebar's rows below its tab (above it when there's no room, or the
+    cat's rows are there: _tip_spot), after kitty laid the sidebar out. What it says goes to tip.txt
+    in the state folder (for check.sh), written by the timer (_tip_tick), never here: this runs while
+    kitty draws."""
     if not _tip or _tip.get("os") != getattr(bar, "os_window_id", None):
         return
     try:
@@ -2087,8 +2122,7 @@ def _tip_draw(bar) -> None:
         width = int(s.columns) - 1
         rows = _tip_rows(info, width) + [" " + _fit("click anywhere to close", width - 1)]
         rows = [""] + rows                          # a blank line on top: room around the words
-        below = ext.y.end + 1
-        top = below if below + len(rows) <= s.lines else max(0, ext.y.start - len(rows))
+        top = _tip_spot(len(rows), ext.y.start, ext.y.end, s.lines, _tip_cat_rows(bar))
         words, quiet = _tip_colours()
         _box_draw(kt, s, top, [[(quiet if i == len(rows) - 1 else words, text)] for i, text in enumerate(rows)], width)
         _tip["rows"] = (top, top + len(rows) - 1)

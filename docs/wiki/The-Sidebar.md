@@ -109,7 +109,8 @@ the cat sits small at the end of **+ New tab** instead. It takes the floor witho
 kitty would drop them anyway.
 
 ## What the marks mean (right-click a tab)
-**Right-click** a tab to see what its marks mean, in plain words, over the rows below it: its number
+**Right-click** a tab to see what its marks mean, in plain words, over the rows below it (above it
+when those rows run into Nine on the floor, so she doesn't hide its words): its number
 (and the **Alt+N** that goes there), its status (`⚠ needs you: Claude is waiting for your answer`,
 `◐ working`, `✓ finished`, `✗ failed`, `•` new output), the agent mark (`✳` Claude, `π` omp, …), its
 folder, a git branch other than main (`⌥`) and the time at the right (how long it has been working or

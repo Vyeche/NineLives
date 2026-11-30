@@ -55,6 +55,9 @@ field can't catch it: type plain keys there.
 pointer's position over it, and `redirect_mouse_handling` would take every click from kitty. So a
 tab's tooltip comes on a right-click (kitty ignores right-clicks on tabs): `_tip_draw` writes it over
 the rows below the tab after each layout, from what the tab's row last showed (`_shown_marks`).
+kitty draws the cat's pictures over the sidebar's cells, so the tooltip keeps off the cat's rows
+(`_tip_cat_rows`: the whole floor, which she walks along without a redraw, or her rows at the end of
+**+ New tab**): `_tip_spot` puts it below the tab, else above it, else with its bottom just above the cat.
 
 **The cat's menu.** A right-click on the cat (`_region` says `("cat",)`, checked before the tab under
 a visiting cat) opens `_menu`; `_menu_draw` writes it into the sidebar's cells after each layout with
