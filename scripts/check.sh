@@ -342,6 +342,65 @@ print(" ".join(str(i + 1) for i, t in enumerate(json.load(sys.stdin)[0]["tabs"])
     bash scripts/test-kitty.sh k set-font-size 20 >/dev/null 2>&1; sleep 1.5
     sidebar_buttons "font size 20"
     bash scripts/test-kitty.sh k set-font-size 0 >/dev/null 2>&1; sleep 1
+    # The search field takes typing: a click turns it into an input, the keys go into it (not into
+    # the terminal under it), Esc puts the button back, Enter opens the search box with the words
+    # typed in. Keys are pressed with XTest on the hidden display, as a person would.
+    xkey() { python3 scripts/xkey.py "${NL_TEST_DISPLAY:-:97}" "$@" >/dev/null 2>&1; }
+    bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1; sleep 0.8
+    read -r sx sy <<< "$(btn search)"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${sx:-0}" "${sy:-0}" >/dev/null 2>&1; sleep 0.5
+    xkey --type "zqleak"; xkey Escape; sleep 0.5
+    leaked="$(bash scripts/test-kitty.sh k get-text --match state:focused 2>/dev/null | grep -c zqleak)"
+    b6="$(boxes)"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${sx:-0}" "${sy:-0}" >/dev/null 2>&1; sleep 0.5
+    xkey --type "api"; sleep 0.3; xkey Return; sleep 1.5
+    b7="$(boxes)"; shown="$(bash scripts/test-kitty.sh k get-text --match state:focused 2>/dev/null)"
+    xkey Escape; sleep 0.8
+    if [ "$leaked" = 0 ] && [ -z "$b6" ] && [ "$b7" = 1 ] && grep -q "❯ api" <<< "$shown" \
+        && grep -q "omp: refactor the parser" <<< "$shown" && ! grep -q "Deploy to staging" <<< "$shown"; then
+      ok "typing in the search field: Esc keeps it out of the terminal, Enter opens the box filtered by it"
+    else fail "search field: leaked $leaked, boxes after Esc '$b6', after Enter '$b7'; the box showed: $(head -6 <<< "$shown" | tr '\n' ' ')"; fi
+    # Ctrl+Shift+V while typing there pastes into the field, not into the terminal under it (the
+    # clipboard is set from the shell; its command line never spells the word, and is cleared)
+    bash scripts/test-kitty.sh k send-text --match state:focused "printf 'zq%s' paste | kitten clipboard; clear"$'\n' >/dev/null 2>&1; sleep 1.2
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${sx:-0}" "${sy:-0}" >/dev/null 2>&1; sleep 0.5
+    xkey ctrl+shift+v; sleep 0.4; xkey Return; sleep 1.5
+    shown="$(bash scripts/test-kitty.sh k get-text --match state:focused 2>/dev/null | head -3)"
+    xkey Escape; sleep 0.8
+    leaked="$(bash scripts/test-kitty.sh k get-text --match state:focused 2>/dev/null | grep -c zqpaste)"
+    if grep -q "❯ zqpaste" <<< "$shown" && [ "$leaked" = 0 ]; then
+      ok "a paste (Ctrl+Shift+V) while typing in the search field goes into the field, not the terminal"
+    else fail "paste in the search field: the box showed '$(tr '\n' ' ' <<< "$shown")', the terminal has it $leaked time(s)"; fi
+    # the buttons stand on half rows (▄ above, ▀ below), and a line runs under each tab
+    lay="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
+    read -r _ _ p1 p2 <<< "$(grep '^drawn pads: ' <<< "$lay")"
+    read -r _ br bgc bb <<< "$(grep '^border: ' <<< "$lay")"
+    read -r _ px _ cw _ cols <<< "$(grep '^cells: ' <<< "$lay")"
+    bash scripts/test-kitty.sh shot borders null >/dev/null 2>&1
+    lines="$(ffmpeg -loglevel error -i "$NL_TEST_DIR/shots/borders.png" -vf "crop=$(( ${cw:-10} * ${cols:-31} )):ih:${px:-0}:0" \
+      -f rawvideo -pix_fmt rgb24 - 2>/dev/null | python3 -c 'import sys; d = sys.stdin.buffer.read(); c = [int(x) for x in sys.argv[1:4]]
+print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - c[0]) < 8 and abs(d[i + 1] - c[1]) < 8 and abs(d[i + 2] - c[2]) < 8))' "${br:-0}" "${bgc:-0}" "${bb:-0}")"
+    if [ "${p1:-0}" -gt 10 ] && [ "${p2:-0}" -gt 10 ] && [ "${lines:-0}" -gt 1000 ]; then
+      ok "the buttons stand on half rows ($p1 ▄, $p2 ▀) and a line runs under each tab ($lines pixels)"
+    else fail "tall buttons and tab lines: pads '$p1' '$p2', border pixels '$lines' (colour $br $bgc $bb)"; fi
+    # a right-click on a tab says what its marks mean (kitty reports no hover over the sidebar); a
+    # key puts it away. Tab 7 waits for you, runs Claude, on branch fix-parser.
+    tip7() { sed -n 's/^tabs: //p' "$NL_TEST_DIR/state/sidebar.txt" | tr ' ' '\n' | sed -n 's/^7://p'; }
+    read -r _ _ _ _ ch _ <<< "$(grep '^cells: ' <<< "$lay")"; ty=$(( $(tip7) * ${ch:-20} + ${ch:-20} / 2 ))
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" 150 "$ty" 3 >/dev/null 2>&1; sleep 0.8
+    tip="$(cat "$NL_TEST_DIR/state/tip.txt" 2>/dev/null)"
+    xkey shift; sleep 0.5
+    gone="$(sed -n 's/^tab: //p' "$NL_TEST_DIR/state/tip.txt" 2>/dev/null)"
+    # a click on the tooltip closes it, and doesn't go to the tab drawn under it
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" 150 "$ty" 3 >/dev/null 2>&1; sleep 0.8
+    read -r _ r0 _ <<< "$(grep '^rows: ' "$NL_TEST_DIR/state/tip.txt" 2>/dev/null)"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" 150 "$(( (${r0:-0} + 2) * ${ch:-20} + ${ch:-20} / 2 ))" >/dev/null 2>&1; sleep 0.8
+    gone2="$(sed -n 's/^tab: //p' "$NL_TEST_DIR/state/tip.txt" 2>/dev/null)"
+    act="$(bash scripts/test-kitty.sh k ls 2>/dev/null | python3 -c 'import json,sys; print([i+1 for i,t in enumerate(json.load(sys.stdin)[0]["tabs"]) if t["is_active"]])')"
+    if grep -q "^tab: 7$" <<< "$tip" && grep -q "needs you: Claude is" <<< "$tip" && grep -q "fix-parser" <<< "$tip" \
+        && [ "$gone" = none ] && [ "$gone2" = none ] && [ "$act" = "[1]" ]; then
+      ok "a right-click on a tab explains its marks; a key or a click on it puts it away (the tab under it isn't clicked)"
+    else fail "tab tooltip: '$(tr '\n' ' ' <<< "$tip")', after a key: '$gone', after a click on it: '$gone2', active tab $act"; fi
     # A running command's tab is named after its program and subcommand, never its arguments (they
     # can hold a password): in the sidebar, the search box and relaunch --status, and nothing on
     # disk holds them. The second tab runs a bash builtin: its title comes a moment before bash

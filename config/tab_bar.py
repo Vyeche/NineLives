@@ -807,7 +807,33 @@ def _draw_title(data) -> str:
         lead = f"{' ' * (INDENT - 2)}{quiet_icon}{mark}{' ' * (2 - _cells(mark))}{tab_fg}"
     else:
         lead = " " * INDENT
-    return f"{line1}\n{fmt.nobold}{lead}{folder}{tail}"
+    _shown_marks[data.get("tab_id")] = {
+        "number": index, "icon": icon.strip(), "kind": kind, "extra": extra.strip(), "agent": mark,
+        "bell": bool(data.get("bell_symbol")), "folder": folder, "branch": branch if tail.startswith(" ⌥") else "",
+        "took": took}
+    line2 = f"{lead}{folder}{tail}"
+    if not active:
+        # a thin line under each tab (an underline in the border colour, across the whole row), so
+        # the tabs read as tabs even when kitty has no room left for a blank row between them
+        used = INDENT + _cells(_visible(f"{folder}{tail}"))
+        line2 = f"{_border_sgr()}{line2}{' ' * max(0, width - used)}\x1b[24m\x1b[59m"
+    return f"{line1}\n{fmt.nobold}{line2}"
+
+
+_shown_marks: dict = {}      # tab id -> what its row shows (for its tooltip: _tip_lines)
+BORDER_CONTRAST = 3.0        # the line under each tab against the sidebar (AGENTS.md: icons 3:1)
+
+
+def _border_rgb() -> tuple:
+    """The line under each tab: the tab text's colour turned down to just above BORDER_CONTRAST
+    on the sidebar (so it shows in both themes, but stays quieter than any text)."""
+    t = _theme()
+    return _quiet(t["inactive_tab_foreground"], t["inactive_tab_background"], BORDER_CONTRAST + 0.1)
+
+
+def _border_sgr() -> str:
+    """Underline on, in the border colour (SGR 58: kitty's underline colour)."""
+    return "\x1b[4m\x1b[58;2;%d;%d;%dm" % _border_rgb()
 
 
 ACTIVITY_DOTS = ("●", "•")   # kitty's "new output" symbol (tab_activity_symbol), old and new
@@ -983,6 +1009,8 @@ def _tick(timer_id=None) -> None:
         if full != _full["on"]:
             animate = True
         _full["on"] = full
+        _field_tick(now)
+        _tip_tick(now)
         for wid in [w for w, t0 in _press_at.items() if now - t0 > PRESS_LIMIT]:
             _press_at.pop(wid, None)               # a release that never came: unlight the chip
             _pressed.pop(wid, None)
@@ -993,7 +1021,7 @@ def _tick(timer_id=None) -> None:
         for wid in [w for w in _born if w not in seen]:
             del _born[wid]
         tab_ids = {tab.id for tm in boss.all_tab_managers for tab in tm}
-        for d in (_since, _sparkle_start, _blocked_since, _running, _buttons.setdefault("close_cols", {})):   # closed tabs
+        for d in (_since, _sparkle_start, _blocked_since, _running, _shown_marks, _buttons.setdefault("close_cols", {})):   # closed tabs
             for tid in [t for t in d if t not in tab_ids]:
                 del d[tid]
         _reminded.intersection_update(tab_ids)
@@ -1372,6 +1400,7 @@ def _fit_vertical(bar, orig, data, *a, **k) -> tuple:
         _cat_settle(bar, st)
     except Exception:
         pass
+    _tip_draw(bar)
     return r, hidden
 
 
@@ -1444,7 +1473,8 @@ def _fit_own_rows(bar, data, cat_mode=None):
         out = []
         for t in data:
             if t.tab_id == SEARCH_ROW_ID:
-                t = t._replace(title=_search_row(width, wid) or t.title)
+                tall = getattr(bar, "max_tab_title_lines", 0) >= 3 and int(getattr(bar.screen, "lines", 0)) >= 12
+                t = t._replace(title=_search_row(width, wid, tall) or t.title)
             elif t.tab_id < 0 and t.title != "+":    # kitty's bare + is left alone: no label patch
                 t = t._replace(title=_new_tab_label(width, wid, cat_mode))
             out.append(t)
@@ -1594,6 +1624,29 @@ def _quiet(fg, bg, target: float) -> tuple:
 
 
 FIELD_CONTRAST = 1.45
+# The buttons' fills against the row: at least EDGE_MIN, so their edges show (kitty's own
+# text_fg_override_threshold, 2:1 in kitty.conf, would recolour the half blocks above and below a
+# button that stood out less: the shader pushes any glyph under 2:1 from its cell's colour), and up
+# to EDGE_GOAL while the button's words keep 4.5:1 on it.
+EDGE_MIN, EDGE_GOAL = 2.2, 3.0
+
+
+def _edge_fill(base, row_bg, toward, inks) -> tuple:
+    """(fill, ink): `base` moved toward `toward` until it stands EDGE_GOAL apart from the row, or as
+    far as one of `inks` still reads at 4.5:1 on it (at least EDGE_MIN), with the ink that reads best.
+    `base` itself when it already stands apart enough, or when nothing better reads."""
+    best = None
+    for i in range(0, 41):
+        c = _mix(base, toward, i / 40)
+        ink = max(inks, key=lambda k: _contrast(k, c))
+        if _contrast(ink, c) < 4.5:
+            break
+        best = (c, ink)
+        if _contrast(c, row_bg) >= EDGE_GOAL:
+            break
+    if best is None or _contrast(best[0], row_bg) < EDGE_MIN:
+        return base, max(inks, key=lambda k: _contrast(k, base))
+    return best
 
 
 def _away(bg, toward, target: float) -> tuple:
@@ -1623,24 +1676,43 @@ def _row_colours() -> dict:
     pair); ⚠ is the amber block it is on a waiting tab. Every pair is at least 4.5:1."""
     t = _theme()
     row_bg, row_fg = t["inactive_tab_background"], t["inactive_tab_foreground"]
-    # the field stands out from the row: lighter on a dark theme, white on a light one
+    # the field stands out from the row: lighter on a dark theme, white on a light one; the
+    # buttons' fills are pushed toward the text colour until their edges show (_edge_fill)
     toward = (255, 255, 255) if _lum(row_bg) > 0.4 else t["foreground"]
     field = _away(row_bg, toward, FIELD_CONTRAST)
+    field, _ink = _edge_fill(field, row_bg, t["foreground"], (t["color7"], t["foreground"]))
     hint = t["color7"] if _contrast(t["color7"], field) >= 4.5 else t["foreground"]
-    chip_fg = t["selection_foreground"]
-    if _contrast(chip_fg, t["selection_background"]) < 4.5:
-        chip_fg = max((t["foreground"], t["background"]), key=lambda c: _contrast(c, t["selection_background"]))
+    chip_bg, chip_fg = t["selection_background"], t["selection_foreground"]
+    if _contrast(chip_fg, chip_bg) < 4.5:
+        chip_fg = max((t["foreground"], t["background"]), key=lambda c: _contrast(c, chip_bg))
+    if _contrast(chip_bg, row_bg) < EDGE_MIN:
+        chip_bg, chip_fg = _edge_fill(chip_bg, row_bg, t["foreground"],
+                                      (t["selection_foreground"], t["foreground"], t["background"]))
     warn_fg = max((t["background"], t["foreground"]), key=lambda c: _contrast(c, t["color3"]))
+    # typing in the field: the terminal's own pair (an input), a caret in the accent colour, the
+    # words "Search tabs" in a quieter shade while nothing is typed yet
+    ink, paper = t["foreground"], t["background"]
+    if _contrast(ink, paper) < 4.5:
+        ink = max(((0, 0, 0), (255, 255, 255)), key=lambda c: _contrast(c, paper))
+    accent = t["active_tab_background"]
+    if _contrast(accent, paper) < 3:                # the caret is an icon: 3:1 at least
+        accent = ink
     return {
         "row": _sgr_bg(row_bg) + _sgr_fg(row_fg),
         "field": _sgr_bg(field) + _sgr_fg(hint),
-        "chip": _sgr_bg(t["selection_background"]) + _sgr_fg(chip_fg),
+        "chip": _sgr_bg(chip_bg) + _sgr_fg(chip_fg),
         "warn": _sgr_bg(t["color3"]) + _sgr_fg(warn_fg),
         "pressed": _sgr_bg(t["active_tab_background"]) + _sgr_fg(t["active_tab_foreground"]),
+        "input": _sgr_bg(paper) + _sgr_fg(ink),
+        "input_hint": _sgr_bg(paper) + _sgr_fg(_quiet(ink, paper, QUIET_TEXT)),
+        "caret": _sgr_bg(ink) + _sgr_fg(paper),
+        # the fills as (r, g, b), for the half-block rows above and below the buttons (_row_pads)
+        "rgb": {"row": row_bg, "field": field, "chip": chip_bg, "warn": t["color3"],
+                "pressed": t["active_tab_background"], "input": accent},
     }
 
 
-def _row_layout(width: int, waiting: int, pressed=None, colours=None) -> tuple:
+def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=None, tall=False) -> tuple:
     """(the search row's text, [(first col, last col, action)]) for a row `width` cells wide.
     Column 0 is left blank (the tabs' numbers start at 1), the field runs from column 1, and the
     buttons are chips at the right with a cell of row between them, + last with its glyph in
@@ -1648,7 +1720,9 @@ def _row_layout(width: int, waiting: int, pressed=None, colours=None) -> tuple:
     words, then 1-cell chips, then no words; ⚙, then ⚠, are left out only when even that doesn't
     fit. A button's click area starts one column before its glyph and runs up to the next button
     (the last one to the sidebar's edge); the field's is everything to the left of the first.
-    `pressed`: the action held down right now, drawn in the accent colour."""
+    `pressed`: the action held down right now, drawn in the accent colour. `typing`: the words
+    typed into the field so far (None: not typing), drawn as an input with a caret. `tall`: a row
+    of half blocks above and below (_row_pads), so the buttons stand about two rows high."""
     c = colours or _row_colours()
     warn = f"⚠{waiting}" if waiting else ""
     every = (["waiting"] if warn else []) + ["settings", "new"]
@@ -1678,9 +1752,15 @@ def _row_layout(width: int, waiting: int, pressed=None, colours=None) -> tuple:
     left = max(0, left_of(cs))
     out = c["row"] + (" " if left else "")
     field_w = left - 2                             # between column 0 and the gap before the chips
+    fills = []                                     # (first col, cells, fill) for _row_pads
     if field_w > 0:
-        words = f" {label}" if label else ""
-        out += (c["pressed"] if pressed == "search" else c["field"]) + words + " " * (field_w - _cells(words))
+        if typing is not None and field_w >= 4:
+            out += _field_text(typing, label, field_w, c)
+            fills.append((1, field_w, "input"))
+        else:
+            words = f" {label}" if label else ""
+            out += (c["pressed"] if pressed == "search" else c["field"]) + words + " " * (field_w - _cells(words))
+            fills.append((1, field_w, "pressed" if pressed == "search" else "field"))
         out += c["row"] + " "
     elif left > 1:
         out += " " * (left - 1)
@@ -1691,27 +1771,61 @@ def _row_layout(width: int, waiting: int, pressed=None, colours=None) -> tuple:
             col += 1
         glyph = col + (1 if pad else 0)
         cols.append([glyph - 1, glyph, n])
-        out += (c["pressed"] if pressed == n else c["warn"] if n == "waiting" else c["chip"]) + t
+        kind = "pressed" if pressed == n else "warn" if n == "waiting" else "chip"
+        out += c[kind] + t
+        fills.append((col, _cells(t), kind))
         col += _cells(t)
     out += c["row"] + " " * max(0, width - col)
     for i in range(len(cols) - 1):
         cols[i][1] = cols[i + 1][0] - 1
     cols[-1][1] = width
+    if tall and "rgb" in c:
+        out = _row_pads(width, fills, c["rgb"], "▄") + "\n" + out + "\n" + _row_pads(width, fills, c["rgb"], "▀")
     return out, [(0, cols[0][0] - 1, "search")] + [tuple(x) for x in cols]
 
 
-def _search_row(width=None, wid=None) -> str:
+def _field_text(typing: str, label: str, field_w: int, c: dict) -> str:
+    """The field while you type in it, `field_w` cells: the end of what you typed (the start is
+    cut with …) and a caret after it; with nothing typed yet, the caret and the field's words in a
+    quieter shade."""
+    room = field_w - 2                             # a cell of margin, then the text, then the caret
+    if not typing:
+        hint = label if _cells(label) <= room else ""
+        return c["input"] + " " + c["caret"] + " " + c["input_hint"] + hint + " " * (room - _cells(hint))
+    shown = typing if _cells(typing) <= room else "…" + typing[-(room - 1):]
+    while _cells(shown) > room:                    # wide letters: drop more from the start
+        shown = "…" + shown[2:]
+    return c["input"] + " " + shown + c["caret"] + " " + c["input"] + " " * (room - _cells(shown))
+
+
+def _row_pads(width: int, fills, rgb: dict, half: str) -> str:
+    """One row of half blocks (▄ above the buttons, ▀ under them) in each button's fill, on the
+    row's colour, so each button looks about two rows high and its text sits in the middle."""
+    out, last = "", None
+    for col in range(width):
+        f = next((k for c0, n, k in fills if c0 <= col < c0 + n), None)
+        if f != last:
+            out += _sgr_bg(rgb["row"]) + (_sgr_fg(rgb[f]) if f else _sgr_fg(rgb["row"]))
+            last = f
+        out += half if f else " "
+    return out
+
+
+def _search_row(width=None, wid=None, tall=False) -> str:
     """The row's text (kitty draws it as is), and where its buttons are. Called without arguments
     by the "+ New tab" patch (which may be an older load's), then again by _fit_vertical with the
-    sidebar's real width."""
+    sidebar's real width. `tall`: kitty lets a tab's title have 3 lines (tab_title_max_lines), so
+    the buttons get a half row above and below (_row_pads)."""
     if not _buttons_on():
         return ""
     held = _pressed.get(wid) if wid is not None else None
     pressed = held[1][1] if held and held[1][0] == "button" else None
-    text, cols = _row_layout(width or ROW_WIDTH, _cat.get("blocked", 0), pressed)
+    typing = _field.get("text") if _field and (wid is None or _field.get("os") == wid) else None
+    text, cols = _row_layout(width or ROW_WIDTH, _cat.get("blocked", 0), pressed, typing=typing, tall=tall)
     _buttons["cols"] = cols
     if wid is not None:
         _buttons.setdefault("cols_by", {})[wid] = cols
+        _buttons.setdefault("tall_by", {})[wid] = bool(tall)
     return text
 
 def _cols_for(wid) -> list:
@@ -1738,6 +1852,401 @@ def _run(name: str) -> None:
         pass
     finally:
         _clicking["on"] = False
+
+
+# ---- What a tab's marks mean: a tooltip on right-click ---------------------------------------------
+# kitty 0.51 tells Python nothing while the pointer only moves over the sidebar (mouse.c,
+# handle_tab_bar_mouse: "dont report motion events ... except while dragging a tab or selecting
+# text"), has no call for the pointer's position over it, and the one way to get every move
+# (redirect_mouse_handling) takes all clicks away from kitty too. So there is no hover: a
+# right-click on a tab (kitty does nothing with that) shows what that tab's marks mean, in plain
+# words, over the rows below it; any click or key, another tab or TIP_SECONDS put it away.
+TIP_SECONDS = 12.0
+AGENT_NAMES = {"✳": "Claude", "π": "omp", "oc": "opencode", "cx": "Codex", "gm": "Gemini", "ai": "aider",
+               "dv": "Devin", "cu": "Cursor's agent", "go": "goose", "am": "Amp"}
+_tip: dict = {}              # while shown: os (kitty window id), tab (id), at (when)
+
+
+def _tip_lines(info: dict) -> list:
+    """[(mark, words)] for what a tab's row shows (_shown_marks), only the marks it has."""
+    who = AGENT_NAMES.get(info.get("agent") or "", "")
+    base = (info.get("kind") or "").partition("-")[0]
+    icon = info.get("icon") or ""
+    out = []
+    n = str(info.get("number") or "")
+    if n:
+        out.append((n, f"tab number: Alt+{n} jumps here" if n.isdigit() and 1 <= int(n) <= 9 else "tab number"))
+    if base == "working":
+        out.append((icon or "◐", f"working: {who} is busy" if who else "working: a command is running"))
+    elif base == "blocked":
+        out.append(("⚠", f"needs you: {who} is waiting for your answer" if who else "needs you: it is waiting for you"))
+    elif base == "error":
+        out.append(("✗", "failed: it stopped with an error"))
+    elif base in ("done", "sparkle"):
+        out.append(("✓", "finished: done since you last looked"))
+    elif base == "paused":
+        out.append(("‖", "paused"))
+    elif icon in ACTIVITY_DOTS:
+        out.append(("•", "new output since you last looked"))
+    if info.get("extra"):
+        out.append((info["extra"], "how far it has got"))
+    if info.get("bell"):
+        out.append(("🔔", "it rang the bell"))
+    if info.get("agent"):
+        out.append((info["agent"], f"{who or 'an AI agent'} runs here"))
+    if info.get("folder"):
+        out.append(("", f"{info['folder']}: its folder"))
+    if info.get("branch"):
+        out.append(("⌥", f"git branch {info['branch']} (not main)"))
+    if info.get("took"):
+        state = {"working": "working", "blocked": "waiting", "error": "failed", "done": "finished",
+                 "sparkle": "finished"}.get(base, "like this")
+        out.append((info["took"], f"how long it has been {state}" if state not in ("failed", "finished")
+                    else f"since it {state}"))
+    return out
+
+
+def _tip_rows(info: dict, width: int) -> list:
+    """The tooltip's lines, each `width` cells: "mark  words", words wrapped under themselves."""
+    rows = []
+    for mark, words in _tip_lines(info):
+        lead = mark + " " * max(0, 4 - _cells(mark))
+        if _cells(lead) > 6:
+            lead = mark + " "
+        room = max(6, width - 1 - _cells(lead))
+        line, first = "", True
+        for w in words.split():
+            if line and _cells(line) + 1 + _cells(w) > room:
+                rows.append((" " + (lead if first else " " * _cells(lead)) + line))
+                line, first = "", False
+            w = _fit(w, room)
+            line = f"{line} {w}" if line else w
+        rows.append((" " + (lead if first else " " * _cells(lead)) + line))
+    return [_fit(r, width) for r in rows]
+
+
+def _tip_colours() -> tuple:
+    """(SGR for the words, SGR for the quiet last line): the theme's text colour as the fill and
+    its background as the words, like a tooltip (4.5:1 at least)."""
+    t = _theme()
+    paper, ink = t["foreground"], t["background"]
+    if _contrast(ink, paper) < 4.5:
+        ink = max(((0, 0, 0), (255, 255, 255)), key=lambda c: _contrast(c, paper))
+    return _sgr_bg(paper) + _sgr_fg(ink), _sgr_bg(paper) + _sgr_fg(_quiet(ink, paper, QUIET_TEXT))
+
+
+def _tip_show(tm, tab_id) -> None:
+    _tip.clear()
+    _tip.update(os=tm.os_window_id, tab=tab_id, at=time.monotonic())
+    _redraw(tm)
+
+
+_tip_note = {"text": None, "written": None}   # tip.txt waiting to be written (by the timer)
+
+
+def _tip_hide() -> None:
+    if _tip:
+        _tip.clear()
+        _redraw()
+        _tip_note["text"] = "tab: none\n"
+
+
+def _tip_tick(now: float) -> None:
+    """From the sidebar's timer: away after TIP_SECONDS, or once its tab is gone."""
+    if _tip and (now - _tip.get("at", 0.0) > TIP_SECONDS or _tip["tab"] not in _shown_marks):
+        _tip_hide()
+    note = _tip_note["text"]
+    if note is not None and note != _tip_note["written"]:     # never from a redraw: no file I/O there
+        _tip_note["text"], _tip_note["written"] = None, note
+        try:
+            _write_atomic(os.path.join(QUEST_DIR, "tip.txt"), note)
+        except Exception:
+            pass
+
+
+def _tip_draw(bar) -> None:
+    """Draw the tooltip over the sidebar's rows below its tab (above it when there's no room), after
+    kitty laid the sidebar out. What it says goes to tip.txt in the state folder (for check.sh),
+    written by the timer (_tip_tick), never here: this runs while kitty draws."""
+    if not _tip or _tip.get("os") != getattr(bar, "os_window_id", None):
+        return
+    try:
+        import kitty.tab_bar as kt
+        ext = next((e for e in bar.tab_extents if e.tab_id == _tip["tab"]), None)
+        info = _shown_marks.get(_tip["tab"])
+        if ext is None or info is None:
+            return
+        s = bar.screen
+        width = int(s.columns) - 1
+        rows = _tip_rows(info, width) + [" " + _fit("click anywhere to close", width - 1)]
+        rows = [""] + rows                          # a blank line on top: room around the words
+        below = ext.y.end + 1
+        top = below if below + len(rows) <= s.lines else max(0, ext.y.start - len(rows))
+        words, quiet = _tip_colours()
+        for i, text in enumerate(rows[: s.lines - top]):
+            s.cursor.x, s.cursor.y = 0, top + i
+            try:
+                s.cursor.reset_display_attrs()
+            except Exception:
+                pass
+            sgr = quiet if i == len(rows) - 1 else words
+            kt.draw_attributed_string(sgr + text + " " * max(0, width - _cells(text)), s)
+        _tip["rows"] = (top, top + len(rows) - 1)
+        note = f"tab: {info.get('number')}\nrows: {top} {top + len(rows) - 1}\n" + "\n".join(r.strip() for r in rows[1:]) + "\n"
+        atm = get_boss().active_tab_manager
+        if atm is None or atm.os_window_id == bar.os_window_id:
+            _tip_note["text"] = note                # the timer writes it (_tip_tick): no I/O while drawing
+    except Exception:
+        pass
+
+
+# ---- Typing in the search field ----------------------------------------------------------------
+# A click on the field turns it into an input: what you type shows in the field (with a caret), and
+# Enter opens the search box (tab-finder.py search) with it already typed in, so its matches are
+# filtered at once (Enter on an empty field opens it as before). Esc, Ctrl+C, a click anywhere else,
+# another tab, another window or FIELD_IDLE seconds without a key put the button back.
+# kitty's tab bar has no keyboard focus: keys go to the active window. kitty hands every key press to
+# Boss.dispatch_possible_special_key before the window (keys.c, on_key_input: a True answer means the
+# key was used and the window never gets it, nor its release), so while the field is on, that patch
+# (_patch_field_keys) gives the keys to _field_key, which takes them all: typed letters go into the
+# field; a kitty shortcut (Ctrl/Alt/Super + a key) still runs, and puts the button back; anything
+# else is dropped, never passed on to the terminal underneath (a Claude prompt). A click in a
+# terminal window reaches Window.on_mouse_event (mouse.c, dispatch_mouse_event), where
+# _patch_field_mouse puts the button back. Without those patches (a kitty that renamed them) or
+# without tab-finder.py, a click opens the search box as before.
+FIELD_IDLE = 30.0            # seconds without a key: the field gives up
+FIELD_MAX = 80               # characters kept
+FIELD_ENV = "NINELIVES_FINDER_QUERY"      # tab-finder.py search starts with this query (%-encoded)
+_field: dict = {}            # while typing: os (kitty window id), tab, win (ids), text, at (last key)
+
+
+def _field_patched() -> bool:
+    """The key patch is in (this kitty process), so typed keys can't reach the terminal."""
+    try:
+        import kitty.boss as kb
+        return bool(getattr(getattr(kb.Boss, "dispatch_possible_special_key", None), "_vye_patched", False))
+    except Exception:
+        return False
+
+
+def _field_start(tm) -> bool:
+    """A click on the field: start typing in it. False when it can't (the old click then opens the
+    search box): no key patch, no tab-finder.py, no window to come back to, or no room to type."""
+    try:
+        if not _field_patched() or not os.path.exists(os.path.join(CONFIG_DIR, "tab-finder.py")):
+            return False
+        tab = tm.active_tab
+        win = tab.active_window if tab is not None else None
+        if win is None:
+            return False
+        cols = _cols_for(tm.os_window_id)
+        search = next((c for c in cols if c[2] == "search"), None)
+        if search is None or search[1] - search[0] < 5:
+            return False                            # a narrow sidebar: no room for a caret and words
+        _field.clear()
+        _field.update(os=tm.os_window_id, tab=tab.id, win=win.id, text="", at=time.monotonic())
+        _redraw(tm)
+        return True
+    except Exception:
+        _field.clear()
+        return False
+
+
+def _field_cancel() -> None:
+    """Put the button back (no-op when not typing)."""
+    if _field:
+        _field.clear()
+        _redraw()
+
+
+def _field_ours(boss, now: float) -> bool:
+    """Still typing where it started: the same kitty window has the focus, on the same tab and
+    window, and a key came in the last FIELD_IDLE seconds."""
+    if not _field or now - _field.get("at", 0.0) > FIELD_IDLE:
+        return False
+    try:
+        from kitty.fast_data_types import current_focused_os_window_id
+        if current_focused_os_window_id() != _field["os"]:
+            return False
+    except ImportError:
+        pass
+    tm = boss.os_window_map.get(_field["os"]) if hasattr(boss, "os_window_map") else None
+    tab = tm.active_tab if tm is not None else None
+    win = tab.active_window if tab is not None else None
+    return tab is not None and tab.id == _field["tab"] and win is not None and win.id == _field["win"]
+
+
+def _field_submit() -> None:
+    """Enter: put the button back and open the search box with the typed words (%-encoded: kitty's
+    launch --env strips values and expands $VARS)."""
+    from urllib.parse import quote
+    text = _field.get("text", "")
+    _field_cancel()
+    _clicking["on"] = True
+    try:
+        get_boss().combine(ACTIONS["search"].replace("launch ", f"launch --env={FIELD_ENV}={quote(text, safe='')} ", 1))
+    except Exception:
+        pass
+    finally:
+        _clicking["on"] = False
+
+
+def _field_key(boss, ev, orig):
+    """kitty's key hook (_patch_field_keys) while the field may be on: True when the key was used
+    (the window never sees it), None to let kitty handle it as usual. `orig(ev)`: kitty's own
+    handling (shortcuts), True if a shortcut ran."""
+    if _tip:
+        _tip_hide()                                 # a key puts the tooltip away (the key still works)
+    if not _field:
+        return None
+    try:
+        if not _field_ours(boss, time.monotonic()):
+            _field_cancel()
+            return None
+        from kitty import fast_data_types as fdt
+        _field["at"] = time.monotonic()
+        key = ev.key
+        mods = ev.mods & (fdt.GLFW_MOD_CONTROL | fdt.GLFW_MOD_ALT | fdt.GLFW_MOD_SUPER
+                          | getattr(fdt, "GLFW_MOD_HYPER", 0) | getattr(fdt, "GLFW_MOD_META", 0))
+        # the field's own Ctrl keys match exactly: Ctrl+Shift+W is kitty's close tab, not Ctrl+W
+        exact = mods | (ev.mods & fdt.GLFW_MOD_SHIFT)
+        ctrl = exact == fdt.GLFW_MOD_CONTROL
+        text = _field["text"]
+        if fdt.is_modifier_key(key):
+            return True                              # Shift, Ctrl … alone: wait for the key
+        if (key == fdt.GLFW_FKEY_ESCAPE and not mods) or (ctrl and key in (ord("c"), ord("g"))):
+            _field_cancel()
+        elif key in (fdt.GLFW_FKEY_ENTER, fdt.GLFW_FKEY_KP_ENTER) and not mods:
+            _field_submit()
+        elif key == fdt.GLFW_FKEY_BACKSPACE and not mods:
+            _field["text"] = text[:-1]
+        elif (ctrl and key == ord("w")) or (key == fdt.GLFW_FKEY_BACKSPACE and exact in (fdt.GLFW_MOD_CONTROL, fdt.GLFW_MOD_ALT)):
+            _field["text"] = text.rstrip()[:len(text.rstrip()) - len(text.rstrip().split(" ")[-1])]
+        elif ctrl and key == ord("u"):
+            _field["text"] = ""
+        elif mods:
+            # Ctrl/Alt/Super + a key: a kitty shortcut runs (Ctrl+Tab, Ctrl+Shift+T …) and puts the
+            # button back, unless it would write to the terminal (a paste goes into the field
+            # instead); a key that isn't a shortcut is dropped, never sent to the terminal
+            action = _shortcut_action(boss, ev)
+            words = set(re.findall(r"[a-z_]+", action or ""))
+            if words & FIELD_PASTE:
+                _field_paste(boss, "selection" in action)
+            elif action and not words & FIELD_DROP:
+                if orig(ev):
+                    _field_cancel()
+                return True
+        else:
+            t = ev.text or ""
+            if t and t.isprintable() and len(text) < FIELD_MAX:
+                _field["text"] = (text + t)[:FIELD_MAX]
+        if _field:
+            _redraw()
+        return True
+    except Exception:
+        _field_cancel()
+        return None
+
+
+# kitty actions that write to the terminal: dropped while typing in the field (pastes go into it)
+FIELD_PASTE = {"paste_from_clipboard", "paste_from_selection", "paste_from_buffer", "paste"}
+FIELD_DROP = {"send_text", "send_key", "copy_or_interrupt", "copy_and_clear_or_interrupt", "signal_child",
+              "clear_terminal", "kitten", "unicode_input", "input_unicode_character", "remote_control",
+              "remote_control_script"}
+
+
+def _shortcut_action(boss, ev):
+    """What kitty would run for this key (its map's action, as written in kitty.conf), "" for no
+    shortcut, None when kitty's keymap can't be read (then the key is dropped)."""
+    try:
+        from kitty.keys import get_shortcut
+        m = boss.mappings
+        mode = m.keyboard_mode_stack[-1] if m.keyboard_mode_stack else m.keyboard_modes[""]
+        defs = get_shortcut(mode.keymap, ev)
+        return " ; ".join(d.definition for d in defs) if defs else ""
+    except Exception:
+        return None
+
+
+def _field_paste(boss, primary: bool = False) -> None:
+    """A paste while typing in the field: the clipboard's text (the selection's for a selection
+    paste) goes into the field, on one line, printable characters only."""
+    try:
+        from kitty.clipboard import get_clipboard_string, get_primary_selection
+        text = (get_primary_selection() if primary else "") or get_clipboard_string()
+    except Exception:
+        text = ""
+    text = "".join(c for c in " ".join((text or "").split()) if c.isprintable())
+    _field["text"] = (_field.get("text", "") + text)[:FIELD_MAX]
+
+
+def _field_mouse(window, event) -> None:
+    """A press in a terminal window (kitty's Window.on_mouse_event): put the button back."""
+    if event.get("repeat_count") == 1 and 0 <= event.get("button", -1) <= 7:
+        if _field:
+            _field_cancel()
+        if _tip:
+            _tip_hide()
+
+
+def _field_tick(now: float) -> None:
+    """From the sidebar's timer: give up when typing stopped, or the tab, window or focus moved."""
+    if _field:
+        try:
+            ours = _field_ours(get_boss(), now)
+        except Exception:
+            ours = False
+        if not ours:
+            _field_cancel()
+
+
+def _patch_field_keys() -> None:
+    """Hand key presses to the latest load's _field_key (kitty.tab_bar._vye_field_key) first."""
+    try:
+        import kitty.boss as kb
+    except Exception:
+        return
+    Boss = getattr(kb, "Boss", None)
+    orig = getattr(Boss, "dispatch_possible_special_key", None)
+    if Boss is None or orig is None or getattr(orig, "_vye_patched", False):
+        return
+
+    def dispatch_possible_special_key(self, ev, *a, **k):
+        try:
+            import kitty.tab_bar as kt
+            fn = getattr(kt, "_vye_field_key", None)
+            r = fn(self, ev, lambda e: orig(self, e, *a, **k)) if fn is not None else None
+            if r is not None:
+                return r
+        except Exception:
+            pass
+        return orig(self, ev, *a, **k)
+    dispatch_possible_special_key._vye_patched = True
+    Boss.dispatch_possible_special_key = dispatch_possible_special_key
+
+
+def _patch_field_mouse() -> None:
+    """Tell the latest load's _field_mouse (kitty.tab_bar._vye_field_mouse) about clicks in terminal
+    windows; kitty then handles them as usual."""
+    try:
+        from kitty.window import Window
+    except Exception:
+        return
+    orig = getattr(Window, "on_mouse_event", None)
+    if orig is None or getattr(orig, "_vye_patched", False):
+        return
+
+    def on_mouse_event(self, event, *a, **k):
+        try:
+            import kitty.tab_bar as kt
+            fn = getattr(kt, "_vye_field_mouse", None)
+            if fn is not None:
+                fn(self, event)
+        except Exception:
+            pass
+        return orig(self, event, *a, **k)
+    on_mouse_event._vye_patched = True
+    Window.on_mouse_event = on_mouse_event
 
 
 _pressed: dict = {}          # os window id -> the region a press of ours landed on
@@ -1792,6 +2301,33 @@ def _region(tm, x, y):
     return None
 
 
+def _on_tip(tm, y) -> bool:
+    """The tooltip is drawn in this kitty window and y is on its rows."""
+    try:
+        rows = _tip.get("rows")
+        bar = tm.tab_bar
+        if not rows or _tip.get("os") != tm.os_window_id:
+            return False
+        row = int((y - bar.window_geometry.top) // bar.cell_height)
+        return rows[0] <= row <= rows[1]
+    except Exception:
+        return False
+
+
+def _tab_at(tm, x, y):
+    """The id of the real tab whose rows (x, y) is on, or None."""
+    try:
+        bar = tm.tab_bar
+        g = bar.window_geometry
+        if not (g.left <= x < g.right and g.top <= y < g.bottom):
+            return None
+        row = int((y - g.top) // bar.cell_height)
+        ext = next((e for e in bar.tab_extents if e.y.start <= row <= e.y.end), None)
+        return ext.tab_id if ext is not None and ext.tab_id > 0 else None
+    except Exception:
+        return None
+
+
 def _sidebar_click(tm, x, y, button, action) -> bool:
     """Clicks kitty mustn't see: the cat (a click opens its bubble; a drag carries it), the bubble's
     buttons, the "hidden: …" line (goes to the first hidden tab), the search row's words and
@@ -1801,6 +2337,7 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
     True when the event was ours."""
     try:
         from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE
+        import kitty.fast_data_types as fdt_mouse
         wid = tm.os_window_id
         if button == -1:
             _gaze_seen(tm, x, y)
@@ -1819,6 +2356,22 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 return True                         # it was carried: no click
             _cat_clicked(tm)
             return True
+        if action == GLFW_PRESS and _field and _region(tm, x, y) != ("button", "search"):
+            _field_cancel()                         # a click anywhere else puts the button back
+        if action == GLFW_PRESS and _tip:
+            on_tip = _on_tip(tm, y)
+            _tip_hide()                             # any click puts the tooltip away
+            if on_tip:                              # a click on it does nothing else (not the tab under it)
+                _pressed[wid] = (button, ("tip",))
+                _press_at[wid] = time.monotonic()
+                return True
+        if action == GLFW_PRESS and button == getattr(fdt_mouse, "GLFW_MOUSE_BUTTON_RIGHT", 1):
+            tid = _tab_at(tm, x, y)
+            if tid is not None:                     # a right-click on a tab: what its marks mean
+                _tip_show(tm, tid)
+                _pressed[wid] = (button, ("tip",))
+                _press_at[wid] = time.monotonic()
+                return True
         here = _region(tm, x, y)
         if action == GLFW_PRESS:
             st = getattr(tm.tab_bar, "_vye_cat", None)
@@ -1851,6 +2404,9 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 _cat_clicked(tm)
             elif here[0] == "bubble":
                 _bubble_do(tm, here[1])
+            elif here == ("button", "search"):
+                if _field.get("os") != wid and not _field_start(tm):
+                    _run("search")                  # can't type here: the search box, as before
             else:
                 _run(here[1])
         return True
@@ -1908,9 +2464,11 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
         if info:
             text += f"click: {px(4, info[0])}\n"
         top = next((e for e in bar.tab_extents if e.tab_id == SEARCH_ROW_ID), None)
+        mid = top.y.start + (1 if _buttons.get("tall_by", {}).get(wid) else 0) if top is not None else -1
         if top is not None:                         # where the search row's buttons are (check.sh)
             for c0, c1, name in _cols_for(wid):
-                text += f"button {name}: {px((c0 + c1) // 2 if name == 'search' else c0 + 1, top.y.start)}\n"
+                text += f"button {name}: {px((c0 + c1) // 2 if name == 'search' else c0 + 1, mid)}\n"
+            text += f"button rows: {top.y.start} {top.y.end}\n"
         new = next((e for e in bar.tab_extents if e.tab_id < 0 and e.tab_id != SEARCH_ROW_ID), None)
         cat = _cat_cols_for(wid)
         if new is not None and cat:                 # the cat at the end of "+ New tab" (the helper)
@@ -1933,7 +2491,10 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
                 # and its name line (check.sh: a command shows no arguments); never with
                 # kitty-commands full, so a whole command line is never written down
                 text += f"drawn name: {_screen_text(bar, crow).strip()}\n"
-        for row, glyphs in ((top.y.start if top is not None else -1, "⚠⚙+"), (crow, "×")):
+        if top is not None and mid > top.y.start:  # the half rows above and below the buttons
+            text += f"drawn pads: {_screen_text(bar, top.y.start).count('▄')} {_screen_text(bar, mid + 1).count('▀')}\n"
+        text += "border: %d %d %d\n" % _border_rgb()     # the line under each tab (check.sh counts it)
+        for row, glyphs in ((mid, "⚠⚙+"), (crow, "×")):
             line = _screen_text(bar, row)
             for ch in glyphs:
                 if ch in line:
@@ -4860,6 +5421,8 @@ def _install_quests() -> None:
     kt._vye_fit_vertical = _fit_vertical
     kt._vye_hidden_line_click = _sidebar_click
     kt._vye_search_row = _search_row
+    kt._vye_field_key = _field_key
+    kt._vye_field_mouse = _field_mouse
     kt._vye_tab_clicked = _tab_clicked
     kt._vye_cat_ctl = _cat_ctl
     kt._vye_hooks = {"drop": lambda: _play("drop")}
@@ -4873,3 +5436,5 @@ _patch_drag_visuals()
 _patch_tab_hit_areas()
 _patch_tab_drag_in_window()
 _patch_new_tab_button()
+_patch_field_keys()
+_patch_field_mouse()

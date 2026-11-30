@@ -143,6 +143,23 @@ class Busy(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertIn("command", out[0])
 
+    def test_an_idle_agents_mcp_servers_are_not_busy(self):
+        # claude (pid 10) started gitea-mcp and node server.ts; npx's node is a grandchild. They share
+        # its foreground process group, and a restart resumes claude, which starts them again.
+        parents = {11: 10, 12: 10, 13: 12, 20: 1, 10: 5}
+        stat = lambda pid: ("x", parents[pid])
+        w = {"foreground_processes": [
+            {"pid": 5, "cmdline": ["bash", "-lc", "claude"]}, {"pid": 10, "cmdline": ["claude"]},
+            {"pid": 11, "cmdline": ["/usr/bin/gitea-mcp", "-t", "stdio"]},
+            {"pid": 12, "cmdline": ["npx", "some-mcp"]}, {"pid": 13, "cmdline": ["node", "/x/server.ts"]}]}
+        self.assertEqual(kt._command(w, stat), "")
+        # a build in the same window that claude didn't start still counts
+        w["foreground_processes"].append({"pid": 20, "cmdline": ["make", "-j8"]})
+        self.assertEqual(kt._command(w, stat), "make")
+        # with no agent there, the same server is a running command
+        self.assertEqual(kt._command({"foreground_processes": [
+            {"pid": 11, "cmdline": ["gitea-mcp"]}]}, stat), "gitea-mcp")
+
     def test_all_idle_prints_nothing(self):
         self.assertEqual(kt.busy([tab(win()), tab(win(procs=[["less"]]))]), [])
 

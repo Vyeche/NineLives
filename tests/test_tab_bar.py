@@ -422,6 +422,370 @@ class Buttons(TabBarCase):
         self.assertFalse(self.tb._sidebar_click(tm, c0 * 10 + 5, 5, 0, 2))
         self.assertEqual(len(ran), 1)
 
+class SearchField(TabBarCase):
+    """A click on the search field turns it into an input: keys go into it (never to the terminal),
+    Enter opens the search box with the words typed in, Esc / a click elsewhere / another tab put the
+    button back."""
+    ESC, ENTER, BACKSPACE, KP_ENTER, F1 = 57344, 57345, 57347, 57414, 57364
+    SHIFT, ALT, CTRL, SUPER = 1, 2, 4, 8
+
+    def setUp(self):
+        super().setUp()
+        fdt = sys.modules["kitty.fast_data_types"]
+        for name, value in {"GLFW_MOUSE_BUTTON_LEFT": 0, "GLFW_MOUSE_BUTTON_RIGHT": 1, "GLFW_PRESS": 1,
+                            "GLFW_RELEASE": 0, "GLFW_MOD_SHIFT": 1, "GLFW_MOD_ALT": 2, "GLFW_MOD_CONTROL": 4,
+                            "GLFW_MOD_SUPER": 8, "GLFW_MOD_HYPER": 16, "GLFW_MOD_META": 32,
+                            "GLFW_FKEY_ESCAPE": self.ESC, "GLFW_FKEY_ENTER": self.ENTER,
+                            "GLFW_FKEY_BACKSPACE": self.BACKSPACE, "GLFW_FKEY_KP_ENTER": self.KP_ENTER,
+                            "is_modifier_key": lambda k: 57441 <= k <= 57452}.items():
+            setattr(fdt, name, value)
+        fdt.GLFW_RELEASE = 0
+        self.orig_keys = []           # keys kitty itself handled (shortcuts, or on to the terminal)
+        self.shortcut = False         # what kitty's own handling answers
+
+        test = self
+
+        class Boss:
+            os_window_map = property(lambda self: test.boss.os_window_map)
+
+            def dispatch_possible_special_key(self, ev):
+                test.orig_keys.append(ev)
+                return test.shortcut
+        R = types.SimpleNamespace
+        C, S = self.CTRL, self.SHIFT
+        self.keymap = {(C, 9): [R(definition="next_tab")],                       # what kitty.conf maps
+                       (C | S, ord("v")): [R(definition="paste_from_clipboard")],
+                       (C | S, ord("u")): [R(definition="kitten unicode_input")],
+                       (C | S, ord("x")): [R(definition="send_text all hello")]}
+        Boss.mappings = R(keyboard_mode_stack=[], keyboard_modes={"": R(keymap=self.keymap)})
+        keys = types.ModuleType("kitty.keys")
+        keys.get_shortcut = lambda km, ev: km.get((ev.mods, ev.key))
+        clip = types.ModuleType("kitty.clipboard")
+        self.clipboard = ""
+        clip.get_clipboard_string = lambda: self.clipboard
+        clip.get_primary_selection = lambda: ""
+        sys.modules.update({"kitty.keys": keys, "kitty.clipboard": clip})
+        sys.modules["kitty.boss"].Boss = Boss
+        self.tb._patch_field_keys()
+        self.kboss = Boss()
+        self.ran = []
+        self.boss.combine = lambda a: self.ran.append(a)
+        open(self.kitty_path("tab-finder.py"), "w").close()
+        self.tabs = [FakeTab(), FakeTab()]
+        self.tm = self.window(*self.tabs)
+        self.boss.os_window_map = {1: self.tm}
+        R = types.SimpleNamespace
+        self.tm.tab_bar = R(window_geometry=R(left=0, right=310, top=0, bottom=400), cell_width=10,
+                            cell_height=20, tab_extents=[R(tab_id=-2, y=R(start=0, end=2)),
+                                                         R(tab_id=self.tabs[0].id, y=R(start=3, end=4)),
+                                                         R(tab_id=self.tabs[1].id, y=R(start=5, end=6))])
+        self.tb._search_row(30, 1, tall=True)
+
+    def click(self, x=50, y=25, button=0):
+        self.tb._sidebar_click(self.tm, x, y, button, 1)
+        return self.tb._sidebar_click(self.tm, x, y, button, 0)
+
+    def key(self, key, text="", mods=0):
+        ev = types.SimpleNamespace(key=key, text=text, mods=mods, action=1)
+        return self.kboss.dispatch_possible_special_key(ev)
+
+    def type(self, words):
+        return [self.key(ord(c.lower()), c, self.SHIFT if c.isupper() else 0) for c in words]
+
+    def test_type_then_enter_opens_the_search_box_with_the_words(self):
+        self.assertTrue(self.click())
+        self.assertEqual(self.ran, [])                       # no search box yet: typing
+        self.assertEqual(self.type("Api x"), [True] * 5)
+        self.assertEqual(self.orig_keys, [])                 # not one key reached kitty or the terminal
+        self.assertTrue(self.key(self.BACKSPACE))
+        self.assertTrue(self.key(self.BACKSPACE))
+        row = self.tb._search_row(30, 1)
+        self.assertIn(" Api" + self.tb._row_colours()["caret"], row)
+        self.assertNotIn("Search tabs", self.tb._visible(row))
+        self.assertTrue(self.key(self.ENTER))
+        self.assertEqual(len(self.ran), 1)
+        self.assertIn("launch --env=NINELIVES_FINDER_QUERY=Api ", self.ran[0])
+        self.assertTrue(self.ran[0].endswith(self.tb.ACTIONS["search"][len("launch "):]))
+        self.assertEqual(self.tb._field, {})
+        self.assertFalse(self.key(ord("q"), "q"))            # the button is back: keys go on as usual
+        self.assertEqual(len(self.orig_keys), 1)
+
+    def test_words_reach_the_search_box_whole(self):
+        self.click()
+        self.type("a b")
+        self.key(ord("4"), "$", self.SHIFT)
+        self.type("HOME")
+        self.key(self.KP_ENTER)
+        q = self.ran[0].split("--env=NINELIVES_FINDER_QUERY=")[1].split(" ")[0]
+        self.assertEqual(q, "a%20b%24HOME")                  # kitty's --env strips and expands $VARS
+        from urllib.parse import unquote
+        self.assertEqual(unquote(q), "a b$HOME")
+
+    def test_enter_on_an_empty_field_opens_the_search_box(self):
+        self.click()
+        self.key(self.ENTER)
+        self.assertIn("--env=NINELIVES_FINDER_QUERY= ", self.ran[0])
+
+    def test_escape_and_ctrl_c_put_the_button_back_without_a_search(self):
+        for k, mods in ((self.ESC, 0), (ord("c"), self.CTRL), (ord("g"), self.CTRL)):
+            self.click()
+            self.type("zz")
+            self.assertTrue(self.key(k, "", mods))
+            self.assertEqual(self.tb._field, {})
+            self.assertIn("Search tabs", self.tb._visible(self.tb._search_row(30, 1)))
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.orig_keys, [])
+
+    def test_shortcuts_still_run_and_other_keys_never_leak(self):
+        self.click()
+        self.assertTrue(self.key(ord("x"), "", self.CTRL))  # not a kitty shortcut: dropped
+        self.assertTrue(self.key(self.F1))                   # a key with no text: dropped
+        self.assertTrue(self.key(57441))                     # Shift alone
+        # shortcuts that would write to the terminal: dropped (send_text, a kitten that types)
+        self.assertTrue(self.key(ord("x"), "", self.CTRL | self.SHIFT))
+        self.assertTrue(self.key(ord("u"), "", self.CTRL | self.SHIFT))
+        self.assertTrue(self.tb._field)
+        self.assertEqual(self.orig_keys, [])                  # none of those reached kitty
+        self.shortcut = True                                  # Ctrl+Tab: kitty runs it
+        self.assertTrue(self.key(9, "", self.CTRL))
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(len(self.orig_keys), 1)
+
+    def test_ctrl_shift_w_is_kittys_close_tab_not_delete_a_word(self):
+        self.keymap[(self.CTRL | self.SHIFT, ord("w"))] = [types.SimpleNamespace(definition="close_tab")]
+        self.click()
+        self.type("fix the parser")
+        self.assertTrue(self.key(ord("w"), "", self.CTRL))                # Ctrl+W: a word goes
+        self.assertEqual(self.tb._field["text"], "fix the ")
+        self.assertEqual(self.orig_keys, [])
+        self.shortcut = True
+        self.assertTrue(self.key(ord("w"), "", self.CTRL | self.SHIFT))   # Ctrl+Shift+W: kitty's close_tab
+        self.assertEqual(len(self.orig_keys), 1)
+        self.assertEqual(self.tb._field, {})
+        self.click()
+        self.type("ab")
+        self.key(ord("u"), "", self.CTRL | self.SHIFT)                     # (kitten unicode_input: dropped)
+        self.assertEqual(self.tb._field["text"], "ab")
+        self.key(self.BACKSPACE, "", self.SHIFT)                           # Shift+Backspace still deletes
+        self.assertEqual(self.tb._field["text"], "a")
+
+    def test_a_right_click_on_a_tab_or_on_the_tooltip_puts_the_button_back(self):
+        self.click()
+        self.assertTrue(self.tb._sidebar_click(self.tm, 50, 85, 1, 1))    # right press on a tab: its tooltip
+        self.assertTrue(self.tb._tip)
+        self.assertEqual(self.tb._field, {})
+        self.tb._sidebar_click(self.tm, 50, 85, 1, 0)
+        self.tb._tip["rows"] = (5, 9)
+        self.click()
+        self.assertTrue(self.tb._field)
+        self.tb._tip.update(os=1, tab=self.tabs[1].id, rows=(5, 9))       # still open: a click on it
+        self.assertTrue(self.tb._sidebar_click(self.tm, 50, 125, 0, 1))
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(self.tb._tip, {})
+
+    def test_a_paste_goes_into_the_field_not_the_terminal(self):
+        self.click()
+        self.type("x ")
+        self.clipboard = "two\nwords\x1b[2J"
+        self.assertTrue(self.key(ord("v"), "", self.CTRL | self.SHIFT))
+        self.assertEqual(self.tb._field["text"], "x two words[2J")
+        self.assertEqual(self.orig_keys, [])
+
+    def test_an_unreadable_keymap_drops_the_key(self):
+        self.click()
+        sys.modules["kitty.boss"].Boss.mappings = None
+        self.shortcut = True
+        self.assertTrue(self.key(9, "", self.CTRL))
+        self.assertTrue(self.tb._field)
+        self.assertEqual(self.orig_keys, [])
+
+    def test_ctrl_u_and_ctrl_w_edit_the_words(self):
+        self.click()
+        self.type("fix the parser")
+        self.key(ord("w"), "", self.CTRL)
+        self.assertEqual(self.tb._field["text"], "fix the ")
+        self.key(ord("u"), "", self.CTRL)
+        self.assertEqual(self.tb._field["text"], "")
+
+    def test_another_tab_a_click_elsewhere_or_a_pause_puts_it_back(self):
+        self.click()
+        self.tm.active_tab = self.tabs[1]                    # another tab (Ctrl+Tab, a click)
+        self.assertFalse(self.key(ord("a"), "a"))            # the key goes on as usual
+        self.assertEqual(self.tb._field, {})
+        self.tm.active_tab = self.tabs[0]
+        self.click()
+        self.tb._sidebar_click(self.tm, 50, 90, 0, 1)        # a press on a tab
+        self.assertEqual(self.tb._field, {})
+        self.click()
+        self.tb._field_mouse(None, {"button": 0, "repeat_count": 1})   # a click in the terminal
+        self.assertEqual(self.tb._field, {})
+        self.click()
+        self.tb._field_mouse(None, {"button": -1, "repeat_count": 0})   # a move: still typing
+        self.assertTrue(self.tb._field)
+        self.tb._field["at"] -= self.tb.FIELD_IDLE + 1
+        self.tb._tick()
+        self.assertEqual(self.tb._field, {})
+        self.click()
+        self.focused = 2                                     # another kitty window has the focus
+        self.tb._tick()
+        self.assertEqual(self.tb._field, {})
+
+    def test_without_the_key_patch_or_tab_finder_the_click_opens_the_box(self):
+        sys.modules["kitty.boss"].Boss.dispatch_possible_special_key = lambda self, ev: False
+        self.click()
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(self.ran, [self.tb.ACTIONS["search"]])
+        self.tb._patch_field_keys()
+        os.remove(self.kitty_path("tab-finder.py"))
+        self.click()
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(self.ran[-1], self.tb.ACTIONS["search"])
+
+    def test_a_failing_hook_lets_kitty_have_the_key(self):
+        self.click()
+        with mock.patch.object(self.tb, "_field_ours", side_effect=RuntimeError):
+            self.assertFalse(self.key(ord("a"), "a"))
+        self.assertEqual(self.tb._field, {})
+        self.assertEqual(len(self.orig_keys), 1)
+
+    def test_long_words_show_their_end(self):
+        self.click()
+        self.type("a" * 30 + "END")
+        row = self.tb._visible(self.tb._search_row(30, 1))
+        self.assertIn("…", row)
+        self.assertIn("END", row)
+        self.assertEqual(self.tb._cells(row), 30)
+
+    def test_the_typing_field_reads_in_both_themes(self):
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(self.tb, "_theme", lambda t=theme: dict(t)):
+                c = self.tb._row_colours()
+            for part in ("input", "input_hint"):
+                bg, fg = rgb_pairs(c[part])
+                self.assertGreaterEqual(self.tb._contrast(fg, bg), 4.5, part)
+            caret, field = rgb_pairs(c["caret"])[0], rgb_pairs(c["input"])[0]
+            self.assertGreaterEqual(self.tb._contrast(caret, field), 3)
+
+
+class TallButtons(TabBarCase):
+    """The search row's buttons stand on a half row above and below (▄ / ▀ in their fill)."""
+    def test_three_lines_with_half_blocks_in_each_buttons_fill(self):
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(self.tb, "_theme", lambda t=theme: dict(t)):
+                c = self.tb._row_colours()
+                text, cols = self.tb._row_layout(30, 2, tall=True)
+                flat, _ = self.tb._row_layout(30, 2)
+            top, mid, bottom = text.split("\n")
+            self.assertEqual(mid, flat)                        # the middle line is the old row
+            self.assertEqual(self.tb._visible(top), " " + "▄" * 16 + " ▄▄▄▄ ▄▄▄ ▄▄▄")   # under field and chips
+            self.assertEqual(self.tb._cells(self.tb._visible(top)), 30)
+            self.assertEqual(self.tb._visible(bottom).replace("▀", "▄"), self.tb._visible(top))
+            for part in ("field", "chip", "warn"):
+                fill = rgb_pairs(c[part])[0]
+                self.assertIn(self.tb._sgr_fg(fill), top)
+                # kitty recolours glyphs under 2:1 against their cell (text_fg_override_threshold):
+                # each button must stand that far from the row, or its half blocks change colour
+                self.assertGreaterEqual(self.tb._contrast(fill, c["rgb"]["row"]), self.tb.EDGE_MIN, part)
+                bg, fg = rgb_pairs(c[part])
+                self.assertGreaterEqual(self.tb._contrast(fg, bg), 4.5, part)
+
+    def test_sidebar_txt_points_at_the_middle_row(self):
+        self.tb._search_row(30, 7, tall=True)
+        self.assertTrue(self.tb._buttons["tall_by"][7])
+        self.tb._search_row(30, 7)
+        self.assertFalse(self.tb._buttons["tall_by"][7])
+
+
+class TabTooltip(TabBarCase):
+    """kitty 0.51 reports no pointer moves over the sidebar, so a right-click on a tab explains its
+    marks instead of a hover tooltip."""
+    def info(self, **k):
+        d = {"number": 7, "icon": "⚠", "kind": "blocked", "extra": "", "agent": "✳", "bell": False,
+             "folder": "code/api", "branch": "fix-parser", "took": "3m"}
+        d.update(k)
+        return d
+
+    def test_says_what_each_mark_means_in_plain_words(self):
+        words = dict(self.tb._tip_lines(self.info()))
+        self.assertEqual(words["7"], "tab number: Alt+7 jumps here")
+        self.assertEqual(words["⚠"], "needs you: Claude is waiting for your answer")
+        self.assertEqual(words["✳"], "Claude runs here")
+        self.assertEqual(words["⌥"], "git branch fix-parser (not main)")
+        self.assertEqual(words["3m"], "how long it has been waiting")
+        self.assertEqual(words[""], "code/api: its folder")
+
+    def test_only_the_marks_the_tab_has(self):
+        marks = [m for m, _ in self.tb._tip_lines(self.info(icon="◐", kind="working", agent="", branch="",
+                                                              took="", number=12))]
+        self.assertEqual(marks, ["12", "◐", ""])
+        words = dict(self.tb._tip_lines(self.info(icon="◐", kind="working", agent="π", branch="")))
+        self.assertEqual(words["◐"], "working: omp is busy")
+        self.assertEqual(dict(self.tb._tip_lines(self.info(icon="•", kind="", agent=""))).get("•"),
+                         "new output since you last looked")
+
+    def test_lines_fit_the_sidebar(self):
+        for width in (12, 20, 30):
+            for row in self.tb._tip_rows(self.info(folder="a-very-long-client-name/inner-project"), width):
+                self.assertLessEqual(self.tb._cells(row), width, (width, row))
+
+    def test_readable_in_both_themes(self):
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(self.tb, "_theme", lambda t=theme: dict(t)):
+                for sgr in self.tb._tip_colours():
+                    bg, fg = rgb_pairs(sgr)
+                    self.assertGreaterEqual(self.tb._contrast(fg, bg), 4.5)
+                t = dict(theme)
+                self.assertGreaterEqual(self.tb._contrast(self.tb._border_rgb(), t["inactive_tab_background"]), 3)
+
+    def test_right_click_shows_it_and_any_click_or_key_hides_it(self):
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.GLFW_MOUSE_BUTTON_LEFT, fdt.GLFW_MOUSE_BUTTON_RIGHT, fdt.GLFW_PRESS, fdt.GLFW_RELEASE = 0, 1, 1, 0
+        a, b = FakeTab(), FakeTab()
+        tm = self.window(a, b)
+        R = types.SimpleNamespace
+        tm.tab_bar = R(window_geometry=R(left=0, right=310, top=0, bottom=400), cell_width=10, cell_height=20,
+                       tab_extents=[R(tab_id=a.id, y=R(start=0, end=1)), R(tab_id=b.id, y=R(start=2, end=3))])
+        self.assertTrue(self.tb._sidebar_click(tm, 50, 45, 1, 1))       # right press on tab b: ours
+        self.assertEqual(self.tb._tip.get("tab"), b.id)
+        self.assertTrue(self.tb._sidebar_click(tm, 50, 45, 1, 0))       # and its release
+        self.assertFalse(self.tb._sidebar_click(tm, 50, 5, 0, 1))       # a left press on a tab: kitty's
+        self.assertEqual(self.tb._tip, {})
+        self.tb._sidebar_click(tm, 50, 45, 1, 1)
+        self.tb._field_key(None, None, None)                             # any key
+        self.assertEqual(self.tb._tip, {})
+        # a click on the tooltip itself only closes it: the tab drawn under it isn't clicked
+        self.tb._sidebar_click(tm, 50, 5, 1, 1)
+        self.tb._sidebar_click(tm, 50, 5, 1, 0)
+        self.tb._tip["rows"] = (2, 9)
+        self.assertTrue(self.tb._sidebar_click(tm, 50, 65, 0, 1))
+        self.assertEqual(self.tb._tip, {})
+        self.assertTrue(self.tb._sidebar_click(tm, 50, 65, 0, 0))
+
+    def test_tip_txt_is_written_by_the_timer_not_while_drawing(self):
+        a = FakeTab()
+        tm = self.window(a)
+        R = types.SimpleNamespace
+        drawn = []
+        screen = R(columns=31, lines=40, cursor=R(x=0, y=0, reset_display_attrs=lambda: None))
+        bar = R(os_window_id=1, screen=screen, tab_extents=[R(tab_id=a.id, y=R(start=0, end=1))])
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: drawn.append(text)
+        self.boss.active_tab_manager = tm
+        self.tb._shown_marks[a.id] = {"number": 1, "icon": "", "kind": "", "folder": "w/x"}
+        self.tb._tip.update(os=1, tab=a.id, at=time.monotonic())
+        path = os.path.join(self.tmp.name, "state", "tip.txt")
+        with mock.patch.object(self.tb, "_write_atomic") as write:
+            self.tb._tip_draw(bar)
+            self.assertTrue(drawn)
+            write.assert_not_called()                                      # no file I/O in a redraw
+        self.tb._tip_tick(time.monotonic())
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("tab: 1\n"))
+        self.tb._tip_hide()
+        self.tb._tip_tick(time.monotonic())
+        with open(path) as f:
+            self.assertEqual(f.read(), "tab: none\n")
+
+
 class NarrowSidebar(TabBarCase):
     """A small window or a big font makes kitty's sidebar narrower (at most a third of the window):
     the search row, its buttons, "+ New tab" and the × follow the real width."""
@@ -1422,7 +1786,12 @@ class Draw(TabBarCase):
         line1, line2 = out.split("\n")
         plain1 = self.strip(line1)
         self.assertTrue(plain1.startswith(" 12   Write release notes"), plain1)
-        self.assertEqual(self.strip(line2), "      work/beta")
+        self.assertEqual(self.strip(line2).rstrip(), "      work/beta")
+        # a thin line under the tab: underlined in the border colour across the whole row, and off
+        # again at the end (kitty fills the next tab's rows with what's left on)
+        self.assertIn(self.tb._border_sgr(), line2)
+        self.assertTrue(line2.endswith("\x1b[24m\x1b[59m"), line2)
+        self.assertEqual(self.tb._cells(self.strip(line2)), 30)
 
     def test_long_names_fit_the_sidebar(self):
         a = FakeTab()
@@ -1450,7 +1819,7 @@ class Draw(TabBarCase):
         names = {b.windows[0].id: "claude"}
         with mock.patch.object(self.tb, "_foreground_name", lambda w: names.get(w.id, "bash")):
             line2 = self.strip(self.tb.draw_title(self.data(b, 2, "✳ Fix", "/w/x")).split("\n")[1])
-            self.assertEqual(line2, "    ✳ w/x")
+            self.assertEqual(line2.rstrip(), "    ✳ w/x")
             self.assertEqual(self.tb._agent_mark(a.id), "")
 
     def test_agent_found_after_an_option_value(self):

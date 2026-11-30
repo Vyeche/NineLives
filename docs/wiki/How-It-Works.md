@@ -40,6 +40,22 @@ running the ssh kitten, kitty would run them on the remote host.
 `osascript` notifications (the text as arguments, never in the script) and the process lookups above.
 The Linux code paths are unchanged.
 
+**The search field.** A click on the field turns it into an input (`_field_start`); the key patch
+below hands keys to `_field_key`, which keeps every key while the field is on. **Enter** runs the
+search box's own `launch` with `--env=NINELIVES_FINDER_QUERY=…` (the words %-encoded, since kitty's
+`--env` strips values and expands `$VARS`); `tab-finder.py search` starts with that query and, opened
+this way, replaces a box already open instead of closing it. The box's command line is unchanged, so
+the toggle and the quest still recognise it. Without the patch (kitty renamed what it relies on) or
+without `tab-finder.py`, a click opens the search box as before. Text from an input method (IME:
+Chinese, Japanese, compose sequences) is written to the window by kitty before Python sees it, so the
+field can't catch it: type plain keys there.
+
+**Tooltips.** kitty 0.51 hands Python no pointer moves over the sidebar (`mouse.c`,
+`handle_tab_bar_mouse` reports motion only during a tab drag or a text selection), has no call for the
+pointer's position over it, and `redirect_mouse_handling` would take every click from kitty. So a
+tab's tooltip comes on a right-click (kitty ignores right-clicks on tabs): `_tip_draw` writes it over
+the rows below the tab after each layout, from what the tab's row last showed (`_shown_marks`).
+
 ## 3. Patches to kitty
 These are installed once per kitty process. Each checks that what it relies on exists, and skips itself
 if not.
@@ -49,11 +65,13 @@ if not.
 | `TabBar.update_vertical` | the gap row under a tab belongs to that tab, for clicks and drags; after each sidebar layout, the drawn cat's place (the floor, small by "+ New tab", or its face) and its pictures put back |
 | `TabManager.tab_bar_data` | the search field and buttons on top; "+ New tab" label, the cat (a click on it opens the helper cat), the quest line |
 | `Boss.dispatch_action` | notice shortcuts for quests |
+| `Boss.dispatch_possible_special_key` | typing in the search field: kitty offers every key press here before the window gets it (`keys.c`, `on_key_input`; a True answer keeps the key, and its release, from the window). While the field is on, the keys go into it; a kitty shortcut still runs (and puts the button back), anything else is dropped. Off at once when the tab, window or focus changes, after 30 s without a key, or if the hook fails |
+| `Window.on_mouse_event` | a click in a terminal window puts the search field's button back (and the tab tooltip away) |
 | drag image functions | the high-contrast drag card (X11) |
 
 **Reload safety.** Ctrl+Shift+F5 runs the file again, but a patch stays the version first installed. So
 patches call the current load's code through attributes on `kitty.tab_bar` (`_vye_quest_action`,
-`_vye_new_tab_label`, `_vye_hooks`). The timer is replaced on every reload, so sounds never double.
+`_vye_new_tab_label`, `_vye_field_key`, `_vye_field_mouse`, `_vye_hooks`). The timer is replaced on every reload, so sounds never double.
 
 ## 4. Quests
 `dispatch_action` reports every shortcut. `ACTION_QUEST` maps action names to quests. Progress is

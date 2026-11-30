@@ -86,6 +86,58 @@ class Rows(unittest.TestCase):
         self.assertTrue(r[0]["active"])
 
 
+class ClosedBoxes(unittest.TestCase):
+    def test_a_tab_is_described_by_the_window_under_its_closed_old_box(self):
+        # `kitty @ ls` was read before the old box was closed: kitty's tab title, the active window
+        # and the folder were the old box's (an overlay starts in kitty's own folder)
+        term = win("✳ Fix the login bug", cwd="/w/webapp", state="blocked", active=False,
+                   procs=[("bash",), ("claude",)])
+        term["id"] = 5
+        old = win("✳ Fix the login bug", cwd="/", procs=[("python3", "/c/kitty/tab-finder.py", "search")])
+        old["id"] = 77
+        mine = win("search", cwd="/", me=True, active=False)
+        mine["id"] = 78
+        t1 = tab(term, old, active=True)
+        t1["title"] = "python3"
+        term2 = win("~/w/api", cwd="/w/api", active=False)
+        term2["id"] = 6
+        old2 = win("✳ x", cwd="/", procs=[("python3", "/c/kitty/tab-finder.py", "search")])
+        old2["id"] = 79
+        t2 = tab(term2, old2)
+        t2["title"] = "search tabs"
+        data = ls(t1, t2)
+        data[0]["tabs"][0]["windows"].append(mine)
+        closed = tf.other_search_boxes(data)
+        self.assertEqual(sorted(closed), [77, 79])
+        tf.drop_windows(data, closed)
+        r = tf.rows(data)
+        self.assertEqual((r[0]["name"], r[0]["folder"], r[0]["state"], r[0]["agent"]),
+                         ("Fix the login bug", "w/webapp", "blocked", "✳"))
+        self.assertEqual((r[1]["name"], r[1]["folder"]), ("api", "w/api"))
+        self.assertEqual(tf.other_search_boxes(data), [])
+
+
+class StartQuery(unittest.TestCase):
+    """The sidebar's search field opens the box with what you typed (NINELIVES_FINDER_QUERY)."""
+    def test_decodes_what_the_field_typed(self):
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": "a%20b%24HOME"}), "a b$HOME")
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": ""}), "")      # Enter on an empty field
+        self.assertIsNone(tf.start_query({}))                                     # the key, not the field
+
+    def test_only_printable_and_short(self):
+        self.assertEqual(tf.start_query({"NINELIVES_FINDER_QUERY": "ok%1B%5B2J%0A"}), "ok[2J")
+        self.assertEqual(len(tf.start_query({"NINELIVES_FINDER_QUERY": "x" * 500})), 80)
+
+    def test_the_command_line_still_reads_as_a_search_box(self):
+        # the query rides in the environment, so the box's command line is the one it always was
+        tb = open(os.path.join(HERE, "..", "config", "tab_bar.py"), encoding="utf-8").read()
+        action = re.search(r'"search": f"(launch [^"]+)"', tb).group(1)
+        cmd = re.search(r"sh -c '(.*)'", action).group(1).replace("{_FINDER}", '"/c/kitty/tab-finder.py"')
+        self.assertTrue(tf._is_search_box(["sh", "-c", cmd]))
+        self.assertIn("NINELIVES_FINDER_QUERY", tb)
+        self.assertEqual(tf.QUERY_ENV, "NINELIVES_FINDER_QUERY")
+
+
 class Waiting(unittest.TestCase):
     def tabs(self, states, active):
         return [{"n": i + 1, "id": i + 1, "name": "", "folder": "", "state": s, "active": i == active}
