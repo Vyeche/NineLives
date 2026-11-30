@@ -57,7 +57,7 @@ startled and hops up the sidebar's right edge to the tab to point at it with its
 spoken in the last few minutes it says so in its speech bubble too (**Go there ↵** goes there). Press **Ctrl+Alt+U** (or click the `⚠1`) to go straight there; press it again for the
 next one.
 
-![Step 4: tab 4 has an amber block with ⚠ and the search row shows ⚠1; Nine has hopped up to tab 4 and points at it, and its speech bubble says Tab 4 “Migrate database schema” has a question for you. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
+![Step 4: tab 4 has an amber block with ⚠ and the search row shows ⚠1; Nine has hopped up to tab 4 and points at it, and its speech bubble says Psst, tab 4 “Migrate database schema” has a question. Go there?, with a Go there button](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/4-needs-you.png)
 
 ![Step 5: after Ctrl+Alt+U the waiting tab is the current one (orange), Nine's bubble has closed and it sits on the floor again, and the line under New tab announces the First Responder badge](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/5-jumped.png)
 

@@ -68,8 +68,9 @@ stand at least 2.2:1 apart from the sidebar (more where the words still read at 
 kitty's `text_fg_override_threshold` (2:1 in NineLives' `kitty.conf`) would recolour half blocks that
 stood out less. The three rows need `tab_title_max_lines 3` in `kitty.conf`; a kitty that hasn't
 read that yet draws the one-row buttons.
-- **Search tabs**: click the field and type: the words show in the field with a caret (the field
-  turns into an input, framed in the accent colour), and **Enter** opens the search box (the same
+- **Search tabs**: click the field and type: the words show in the field with a block caret after
+  them (the field keeps its size, turns a shade nearer the sidebar and gets a thin accent line
+  under the words), and **Enter** opens the search box (the same
   box as **Ctrl+Shift+Space**) with them already typed in, so it lists only the tabs that match (there, ↑/↓ choose and **Enter**
   goes to the tab).
   **Enter** on an empty field opens it as before. **Backspace** deletes, **Ctrl+W** a word, **Ctrl+U**
@@ -89,11 +90,23 @@ sends the tab bar no mouse moves (only while a tab is dragged or text in it is s
 way to ask where the pointer is, so nothing can change as the mouse passes over (kitty does show a
 hand pointer there). For the same reason only the current tab has a ×.
 
-## Lines between tabs
-A thin line runs under every tab (an underline in a quiet shade of the tab text, at least 3:1 against
-the sidebar), so the list reads as separate tabs. It costs no row, so it stays when kitty runs out of
-room for the blank row it leaves between tabs, and as many tabs fit as before. The tab you're on has
-no line: its accent fill already sets it apart.
+## Space between tabs
+Each tab is a card a shade lighter than the sidebar, and a blank row in the sidebar's colour keeps
+the cards apart. kitty leaves that row between tabs while they all fit with it, and drops all of
+them when they don't. Then each tab other than the one you're on gives up its folder line to the
+gap, so every tab is still a card with space under it, in the same two rows (as many tabs fit as
+before, and clicks and **Alt+N** go where they did). The search row moves onto the sidebar's colour
+too, so the first tab doesn't run into it. The tab you're on keeps its folder line: its accent fill
+sets it apart, and it shows where you are. The other tabs' folder, agent and branch are on their
+tooltip (right-click a tab).
+
+There is no line under the tabs. A line in the sidebar's colour would look like a thin gap, but
+kitty's `text_fg_override_threshold` (2:1 in NineLives' `kitty.conf`) recolours an underline that
+stands out less than 2:1 from its cell, so on a card it would come out as a light grey line.
+
+The cat on the sidebar's floor never costs those blank rows: when they and the cat don't both fit,
+the cat sits small at the end of **+ New tab** instead. It takes the floor without them only when
+kitty would drop them anyway.
 
 ## What the marks mean (right-click a tab)
 **Right-click** a tab to see what its marks mean, in plain words, over the rows below it: its number
@@ -149,7 +162,8 @@ their title, which counts as working. For a plain shell tab, "working" means a c
 foreground (not full-screen programs like vim, htop or less, and not an idle agent).
 
 ## More tabs than fit
-In a short window kitty first drops the blank lines between tabs. If the tabs still don't fit, the
+In a short window kitty first drops the blank lines between tabs (each tab but yours then gives its
+folder line to the gap: [Space between tabs](#space-between-tabs)). If the tabs still don't fit, the
 sidebar keeps the ones that matter: **+ New tab** with the cat, the tab you're on, every tab waiting
 for you, tabs with an error, then the tabs nearest yours. The last line names the rest, e.g.
 `⋯ hidden: 1–2, 10`; click that line to go to the first hidden tab. Tabs keep their real numbers, so

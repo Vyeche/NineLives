@@ -434,18 +434,60 @@ print(" ".join(str(i + 1) for i, t in enumerate(json.load(sys.stdin)[0]["tabs"])
     if grep -q "❯ zqpaste" <<< "$shown" && [ "$leaked" = 0 ]; then
       ok "a paste (Ctrl+Shift+V) while typing in the search field goes into the field, not the terminal"
     else fail "paste in the search field: the box showed '$(tr '\n' ' ' <<< "$shown")', the terminal has it $leaked time(s)"; fi
-    # the buttons stand on half rows (▄ above, ▀ below), and a line runs under each tab
+    # the buttons stand on half rows (▄ above, ▀ below), and the tabs are spaced: this sidebar is too
+    # full for kitty's blank rows, so each tab but the current one gives its folder line to a gap in
+    # the sidebar's colour (spacing: in sidebar.txt), every pixel of it across the sidebar's width
+    gap_rows() {  # gap_rows SHOT ROW... -> "full/expected" pixels of the sidebar's colour on those rows
+      local l; l="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
+      read -r _ gx gy gw gh gc <<< "$(grep '^cells: ' <<< "$l")"
+      read -r _ sr sg sb <<< "$(grep '^sidebar: ' <<< "$l")"
+      local shot="$1"; shift
+      ffmpeg -loglevel error -i "$NL_TEST_DIR/shots/$shot.png" -vf "crop=$(( ${gw:-10} * ${gc:-31} )):ih:${gx:-0}:0" \
+        -f rawvideo -pix_fmt rgb24 - 2>/dev/null | python3 -c 'import sys
+d = sys.stdin.buffer.read(); w, top, ch, r, g, b = (int(x) for x in sys.argv[1:7]); rows = [int(x) for x in sys.argv[7:]]
+n = 0
+for row in rows:
+    for y in range(top + row * ch, top + (row + 1) * ch):
+        for x in range(w):
+            i = (y * w + x) * 3
+            n += abs(d[i] - r) < 8 and abs(d[i + 1] - g) < 8 and abs(d[i + 2] - b) < 8
+print(f"{n}/{len(rows) * ch * w}")' "$(( ${gw:-10} * ${gc:-31} ))" "${gy:-0}" "${gh:-20}" "${sr:-0}" "${sg:-0}" "${sb:-0}" "$@"
+    }
+    # (a 600 px window: too short for kitty's blank rows between these 11 tabs whatever the font's
+    # cell height, yet tall enough for all of them)
+    bash scripts/test-kitty.sh k resize-os-window --width 1100 --height 600 --unit pixels >/dev/null 2>&1
+    for _ in $(seq 1 20); do grep -q '^spacing: folded' "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null && break; sleep 0.25; done
+    sleep 0.5
     lay="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
     read -r _ _ p1 p2 <<< "$(grep '^drawn pads: ' <<< "$lay")"
-    read -r _ br bgc bb <<< "$(grep '^border: ' <<< "$lay")"
-    read -r _ px _ cw _ cols <<< "$(grep '^cells: ' <<< "$lay")"
-    bash scripts/test-kitty.sh shot borders null >/dev/null 2>&1
-    lines="$(ffmpeg -loglevel error -i "$NL_TEST_DIR/shots/borders.png" -vf "crop=$(( ${cw:-10} * ${cols:-31} )):ih:${px:-0}:0" \
-      -f rawvideo -pix_fmt rgb24 - 2>/dev/null | python3 -c 'import sys; d = sys.stdin.buffer.read(); c = [int(x) for x in sys.argv[1:4]]
-print(sum(1 for i in range(0, len(d) - 2, 3) if abs(d[i] - c[0]) < 8 and abs(d[i + 1] - c[1]) < 8 and abs(d[i + 2] - c[2]) < 8))' "${br:-0}" "${bgc:-0}" "${bb:-0}")"
-    if [ "${p1:-0}" -gt 10 ] && [ "${p2:-0}" -gt 10 ] && [ "${lines:-0}" -gt 1000 ]; then
-      ok "the buttons stand on half rows ($p1 ▄, $p2 ▀) and a line runs under each tab ($lines pixels)"
-    else fail "tall buttons and tab lines: pads '$p1' '$p2', border pixels '$lines' (colour $br $bgc $bb)"; fi
+    read -r -a folded <<< "$(sed -n 's/^spacing: folded//p' <<< "$lay")"
+    crow="$(sed -n 's/^button close: //p' <<< "$lay")"
+    bash scripts/test-kitty.sh shot spaced null >/dev/null 2>&1
+    full="$(gap_rows spaced "${folded[@]}")"
+    tabs_n="$(sed -n 's/^tabs: //p' <<< "$lay" | wc -w)"
+    bash scripts/test-kitty.sh k resize-os-window --width 1100 --height 760 --unit pixels >/dev/null 2>&1; sleep 1
+    if [ "${p1:-0}" -gt 10 ] && [ "${p2:-0}" -gt 10 ] && [ "$tabs_n" -ge 8 ] && [ "${#folded[@]}" -eq $(( tabs_n - 1 )) ] \
+        && [ "${full%/*}" = "${full#*/}" ] && [ "${full%/*}" -gt 0 ] && [ -n "$crow" ]; then
+      ok "the buttons stand on half rows ($p1 ▄, $p2 ▀); a full sidebar spaces its tabs: ${#folded[@]} gaps, edge to edge ($full pixels)"
+    else fail "tall buttons and spaced tabs: pads '$p1' '$p2', folded rows '${folded[*]}' of $tabs_n tabs, sidebar-coloured pixels $full"; fi
+    # with room for kitty's blank rows (a smaller font) nothing is drawn between the tabs: each keeps
+    # its folder line, and the blank rows are the gaps
+    bash scripts/test-kitty.sh k set-font-size 8 >/dev/null 2>&1
+    for _ in $(seq 1 20); do grep -q '^spacing: gaps' "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null && break; sleep 0.25; done
+    sleep 0.5
+    lay="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
+    starts="$(sed -n 's/^tabs: //p' <<< "$lay" | tr ' ' '\n' | cut -d: -f2)"
+    read -r -a between <<< "$(awk 'NR > 1 { print prev + 2 } { prev = $1 }' <<< "$starts" | tr '\n' ' ')"
+    read -r -a folders <<< "$(awk '{ print $1 + 1 }' <<< "$starts" | tr '\n' ' ')"
+    bash scripts/test-kitty.sh shot gaps null >/dev/null 2>&1
+    gfull="$(gap_rows gaps "${between[@]}")"; ffull="$(gap_rows gaps "${folders[@]}")"
+    bash scripts/test-kitty.sh k set-font-size 0 >/dev/null 2>&1; sleep 1
+    for _ in $(seq 1 20); do grep -q '^spacing: folded' "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null && break; sleep 0.25; done
+    glay="$lay"; lay="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"     # (the steps below read it)
+    if grep -q '^spacing: gaps' <<< "$glay" && [ "${#between[@]}" -gt 3 ] && [ "${gfull%/*}" = "${gfull#*/}" ] \
+        && [ "${ffull%/*}" -lt "${ffull#*/}" ]; then
+      ok "with room for kitty's blank rows nothing is drawn between tabs: ${#between[@]} blank rows ($gfull), folder lines kept"
+    else fail "spacing with blank rows: '$(grep '^spacing' <<< "$glay")', blank rows ${between[*]} ($gfull), folder lines ($ffull)"; fi
     # a right-click on a tab says what its marks mean (kitty reports no hover over the sidebar); a
     # key puts it away. Tab 7 waits for you, runs Claude, on branch fix-parser.
     tip7() { sed -n 's/^tabs: //p' "$NL_TEST_DIR/state/sidebar.txt" | tr ' ' '\n' | sed -n 's/^7://p'; }

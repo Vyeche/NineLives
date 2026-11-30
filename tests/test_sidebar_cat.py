@@ -121,11 +121,14 @@ class WhereItGoes(CatCase):
         b = sidebar(5)                                              # rows 0..19 used of 38
         self.assertEqual(tb._cat_choose(b, tb._cat_state(b), 0), ("floor", 0))
 
-    def test_the_blank_lines_go_before_the_floor(self):
+    def test_the_floor_never_costs_the_blank_lines(self):
         tb = self.tb
         b = sidebar(11)                                             # 25 rows and 12 blank lines: 37 of 38
         mode, pad = tb._cat_choose(b, tb._cat_state(b), 0)
-        self.assertEqual((mode, pad), ("floor", 6))                 # without the blank lines: room for 6
+        self.assertEqual((mode, pad), ("small", 0))                 # the blank lines stay; the cat goes small
+        b = sidebar(12)                                             # 27 rows and 13 blank lines: kitty drops them
+        mode, pad = tb._cat_choose(b, tb._cat_state(b), 0)
+        self.assertEqual((mode, pad), ("floor", 6))                 # so the floor takes their room: 6 rows
         pads = tb._pad_entries(b, (R(tab_id=-1, title="x", _replace=lambda **k: R(**k)),), 4)
         self.assertEqual(sum(p.title.count("\n") + 1 for p in pads), 4)
         self.assertTrue(all(p.tab_id <= tb.PAD_ID for p in pads))
@@ -1284,7 +1287,7 @@ class BubbleStaysPut(PicturesStay):
         tb = self.tb
         self.fdt.draw_single_line_of_text = lambda wid, s, col, *a: (bytes(4 * 7 * len(s) * 18), 7 * len(s))
         tb._cat_talk["tip_at"] = float("inf")
-        for lines, cols, cw, ch in ((38, 31, 10, 20), (25, 31, 10, 20), (38, 22, 10, 20), (25, 22, 16, 30)):
+        for lines, cols, cw, ch in ((38, 31, 10, 20), (22, 31, 10, 20), (38, 22, 10, 20), (22, 22, 16, 30)):
             with self.subTest(lines=lines, cols=cols, ch=ch):
                 rows = {-2: (0, 1)}
                 for t in range(1, 7):
