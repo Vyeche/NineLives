@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -604,6 +605,7 @@ class Actions(Base):
         acts = [a for a in sent if a[0] in ("focus-tab", "close-tab")]
         self.assertEqual(acts, [("focus-tab", "--match", "id:9"), ("close-tab", "--match", "id:7")])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux ptys (/dev/pts): the server drives an Xvfb test kitty")
     def test_done_is_written_through_one_descriptor_and_fails_if_the_window_goes(self):
         self.our_kitty()
         master, slave = os.openpty()
