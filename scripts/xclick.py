@@ -8,6 +8,8 @@ import ctypes
 import sys
 import time
 
+if len(sys.argv) < 4 or not sys.argv[1].startswith(":"):
+    sys.exit(__doc__)
 disp, x, y = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 drag = sys.argv[5:7] if len(sys.argv) > 6 and sys.argv[4] == "drag" else None
 move = sys.argv[4:5] == ["move"]

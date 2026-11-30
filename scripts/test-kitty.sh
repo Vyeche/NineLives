@@ -124,8 +124,21 @@ PY
   rm -f "$CONF"/*-theme.auto.conf           # keep the chosen theme
   Xvfb "$DISP" -screen 0 "${size}x24" >/dev/null 2>&1 & echo $! > "$T/xvfb.pid"
   echo "$size" > "$T/screen"               # shot grabs this size (an older ffmpeg's x11grab grabs 640x480)
-  # wait for the X server's socket rather than a fixed pause: a busy CI machine can take longer
-  for _ in $(seq 1 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.25; done
+  # wait until this Xvfb holds the display's socket (not just until a socket is there: another X
+  # server on the display would take kitty), rather than a fixed pause: a busy CI machine can take longer
+  owns_display() {
+    local pid inode; pid="$(cat "$T/xvfb.pid" 2>/dev/null)" || return 1
+    for inode in $(awk -v a="/tmp/.X11-unix/X${DISP#:}" -v b="@/tmp/.X11-unix/X${DISP#:}" \
+                       '$8 == a || $8 == b { print $7 }' /proc/net/unix 2>/dev/null); do
+      find "/proc/$pid/fd" -lname "socket:\[$inode\]" 2>/dev/null | grep -q . && return 0
+    done
+    return 1
+  }
+  for _ in $(seq 1 40); do owns_display && break; sleep 0.25; done
+  if ! owns_display; then
+    echo "Xvfb didn't take $DISP (another X server there?); kitty not started" >&2
+    kill "$(cat "$T/xvfb.pid")" 2>/dev/null || true; rm -f "$T/xvfb.pid"; exit 1
+  fi
   launch_kitty() {
     tenv setsid kitty -o allow_remote_control=socket-only -o remember_window_size=no \
         -o initial_window_width="${size%x*}" -o initial_window_height="${size#*x}" \

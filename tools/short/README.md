@@ -1,10 +1,11 @@
 # The NineLives YouTube Short
 
-A vertical (1080x1920) Short of NineLives and Nine, its cat: captions on top, the kitty window in the
+Vertical (1080x1920) Shorts of NineLives and Nine, its cat: captions on top, the kitty window in the
 middle at 1:1 (1080x460, kitty's own font size 12: four tabs and Nine's floor under them), and below
-it a close-up that follows what happens: the whole sidebar from top to floor (about 1.4x), the last
-two tabs and Nine's floor with their pixels doubled, Nine itself at 3x, and the settings list while
-it's open (about 1.2x). Recorded live from the real program in the hidden test kitty, with the
+it a close-up that follows what happens: the whole sidebar from top to floor (about 1.4x), part of it
+with its pixels doubled (or tripled: the search field, Nine itself), and the search box or the
+settings list while it's open (about 1.2x). Every click shows as a ring that spreads from the
+pointer (two rings for a right-click), on the window and in the close-up. Recorded live from the real program in the hidden test kitty, with the
 real shortcuts pressed and NineLives' own sounds mixed in where they played, over an original music
 bed made with the same synth as the sounds.
 
@@ -12,21 +13,42 @@ Two steps, both re-runnable:
 
 | Step | What | Writes |
 | --- | --- | --- |
-| `capture.sh WORK_DIR [take1 take2 take3]` | starts the hidden test kitty (`scripts/test-kitty.sh`: display `:97`, its own socket, stubbed sounds), builds each take's made-up tabs with `scripts/record.sh`'s helpers, presses the shortcuts with `scripts/xkey.py`, drives Nine with `tests/cat_ctl.py`, moves the pointer with XTest, and records the display losslessly | per take: `NAME.mkv`, `NAME.meta.json` (captions, keys, state changes, close-up boxes and the stub-logged sounds, all in seconds since the first frame, and the sidebar's cell grid), `NAME.stub.log`, `NAME.text.txt` (every window's text, for the privacy check) |
-| `compose_short.py WORK_DIR OUT.mp4 [--thumb PNG] [--no-music]` | cuts the takes together, draws captions, keycaps, the close-up, a ring round the pointer while it moves and an end card with Nine's own drawing, holds a dimmed frame over a restart's black (none of today's takes restarts), mixes the sounds over the music bed (`music.py`) and encodes | the MP4 (H.264 + AAC, 30 fps), a thumbnail, and in `WORK_DIR` the mix and its stems (`stem-sounds.wav`, `stem-music.wav`) |
+| `capture.sh WORK_DIR [TAKE…]` | starts the hidden test kitty (`scripts/test-kitty.sh`: display `:97`, its own socket, stubbed sounds), builds each take's made-up tabs with `scripts/record.sh`'s helpers, presses the shortcuts with `scripts/xkey.py`, drives Nine with `tests/cat_ctl.py`, moves the pointer and clicks with XTest (`glide`, `clickat`), and records the display losslessly. Refuses to start while the test kitty is in use | per take: `NAME.mkv`, `NAME.meta.json` (captions, keys, clicks, state changes, close-up boxes and the stub-logged sounds, all in seconds since the first frame, and the sidebar's cell grid), `NAME.stub.log`, `NAME.text.txt` (every window's text, and the sidebar's, cat's, menu's and tooltip's state files at the moments the take noted them, for the privacy check) |
+| `compose_short.py WORK_DIR [OUT.mp4] [--cut v16\|v15] [--thumb PNG] [--thumb-wide PNG] [--srt SRT] [--no-music]` | cuts the takes together (`--cut`: which Short), draws captions, keycaps, the close-up, a ring round the pointer while it moves, one for each click, and an end card with Nine's own drawing, holds a dimmed frame over a restart's black (none of today's takes restarts), mixes the sounds over the music bed (`music.py`) and encodes | the MP4 (H.264 + AAC, 30 fps), a 9:16 cover (`--thumb`, 1080x1920: YouTube takes a custom Shorts thumbnail, 9:16 recommended), a 16:9 one (`--thumb-wide`, 1280x720, for posts), English captions timed to the on-screen ones (`--srt`), and in `WORK_DIR` the mix and its stems (`stem-sounds.wav`, `stem-music.wav`) |
 
 ```bash
-W="$HOME/Videos/ninelives-short/work"              # anywhere outside the repo
-bash tools/short/capture.sh "$W"                   # about a minute and a half; take1-3 (or name some)
-python3 tools/short/compose_short.py "$W" --preview 4 24 43      # a few frames as PNGs in $W
-python3 tools/short/compose_short.py "$W" "$W/../ninelives_short.mp4" \
-    --thumb "$W/../ninelives_short_thumb.png"
+W="$HOME/Videos/ninelives-short/v16/work"          # anywhere outside the repo
+bash tools/short/capture.sh "$W"                   # about two minutes: search menu climb marks (or name some)
+python3 tools/short/compose_short.py "$W" --preview 4 14 29 37   # a few frames as PNGs in $W
+python3 tools/short/compose_short.py "$W" "$W/../ninelives_v16_short.mp4" --thumb "$W/../thumb_9x16.png" \
+    --thumb-wide "$W/../thumb_16x9.png" --srt "$W/../ninelives_v16_short.en.srt"
+# the first Short: capture.sh "$W1" take1 take2 take3; compose_short.py "$W1" OUT.mp4 --cut v15
 ```
 
 Needs Xvfb, kitty, ffmpeg (libx264), numpy and pycairo (`python3-cairo`). Fonts: DejaVu Sans and
 DejaVu Sans Mono.
 
-## The story
+## The story (v16, the default: what's new in v1.5.0–v1.6.1)
+- **search** (a fresh test kitty, dark): four sessions (Claude ✳, omp π). A click on **Search tabs**,
+  `mig` typed into the field (its caret and underline at 3x), **Enter** opens the search box with
+  the words already in it (only *Migrate database schema* left), **Enter** again goes there.
+- **menu** (dark, `cat-talk` events, Nine frozen so the clicks find it): a right-click on Nine opens
+  its menu (talks, meows, eyes, size, she/he, hide, all settings); **Size: small**, a right-click
+  again and **large**; a click on Nine and it talks, a word at a time (`mrrp.oga`).
+- **climb** (dark, `cat-talk` off so its line comes on cue): tab 4 finishes (✓, `done.oga`, Nine
+  hops); tab 3 needs you (⚠1, `needs-you.oga`), and 1.6 s later (a sound within 1.2 s of a more
+  important one isn't played) `cat_ctl.py say`: the bubble opens by tab 3 and keeps still while Nine
+  walks over and hops up to it (`meow.oga`); a click on **Go there**. The close-up: tab 3 to the
+  floor at 2x.
+- **marks** (light): a right-click on tab 2 (it needs you) shows what its marks mean (Nine is small
+  in this take: kitty draws its picture over the tooltip, and a large Nine would cover the
+  tooltip's last rows); a click away closes it;
+  four clicks on **+** fill the list: cards with gaps between them, then, crowded, one line each with
+  a gap in the sidebar's colour (Nine becomes its little face at the end of **+ New tab**).
+- the end card. Each take checks that its sounds were logged (`need_sounds`); NineLives has no click
+  sound, and `purr.oga` has no trigger on the sidebar's cat.
+
+## The first Short's story (`--cut v15`)
 - **take1** (a fresh test kitty): four sessions at work (Claude ✳, omp π) and Nine on the floor under
   them. The close-up moves to the last two tabs and Nine (2x) as it winks; one tab finishes (sparkle,
   ✓, Nine hops and waves, `done.oga`), the other needs you (amber pulse, `⚠1`, `needs-you.oga`): the
@@ -85,7 +107,8 @@ moves with `glide X Y [SECONDS]`, which logs where it goes for the ring. The cut
   bass, tiny wooden ticks, a glockenspiel note per bar from the second time), a three-bar lead-in,
   and a rolled C major chord that rings out on the end card. Deterministic.
   `python3 tools/short/music.py OUT.wav DURATION END_CARD_AT` writes it alone.
-- The bed sits 6 dB under the sounds (`MUSIC_UNDER`) and ducks 8 dB more around each one (`DUCK`,
+- The bed sits 6 dB under the sounds (`MUSIC_UNDER`; 10 dB in the v16 cut, which has only four
+  sounds, so their loudness over the whole cut is low) and ducks 8 dB more around each one (`DUCK`,
   a sidechain-style envelope from the logged times), so every chime stands out; the end of a render
   prints, per sound, how far it rises over the bed just before it. `--no-music` leaves the bed out.
 - Quests are switched off in the test kitty (`quests-off`), so no badge pops up mid-story.

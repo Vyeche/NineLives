@@ -32,6 +32,7 @@ How to test: [docs/wiki/Testing.md](docs/wiki/Testing.md).
 | --- | --- | --- |
 | hidden test kitty | Xvfb display `:97`, socket `unix:@ninelives-test-kitty`, stubbed sounds, its own config and state | `bash scripts/test-kitty.sh start [dark\|light] [WxH]`, `k …`, `shot NAME`, `sounds`, `stop` |
 | dev kitty | a visible window with its own config (`~/.cache/ninelives-dev`), muted | `bash scripts/dev-kitty.sh start\|reload\|stop` |
+| cat MCP server | the hidden test kitty, driven by an agent: Nine's clicks, menu, bubble, drag, hover, keys, settings, screenshots, clips, a smoke test | `claude mcp add --scope local ninelives-cat -- python3 tools/cat-mcp/server.py` (the owner registers it), then its tools (`start`, `cat_click`, `clip`, `smoke_test`, …) |
 | unit tests | fake kitty modules, no display | `python3 -m unittest discover -s tests` |
 | everything | syntax, unit tests, install, sounds and loudness, links, test-kitty E2E | `bash scripts/check.sh` (`--quick` skips the test kitty) |
 
