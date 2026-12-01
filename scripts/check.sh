@@ -2,7 +2,8 @@
 # check.sh — run every NineLives check before committing. Touches nothing outside a temp folder.
 #   bash scripts/check.sh          everything (the last step needs Xvfb, ffmpeg and kitty)
 #   bash scripts/check.sh --quick  skip the test-kitty step
-# Steps: syntax · unit tests (tests/, no kitty needed) · install + kitty's config check · sound files
+# Steps: syntax · odd things (hidden characters, binaries, run permissions, imports, sudo, unpinned
+# actions) · unit tests (tests/, no kitty needed) · install + kitty's config check · sound files
 # and loudness · wiki/README links · tab_bar.py's process lookups against real processes (kitty's own
 # Python, both its Linux and its macOS branch) · a hidden test kitty (no errors, the right sounds, a
 # working cat) · upgrade in place (the last release, still running, under this install; then its
@@ -28,29 +29,24 @@ EOF
 )"; then ok "python parses"; else fail "python: $out"; fi
 bad=""; for f in config/*.sh scripts/*.sh; do bash -n "$f" 2>/dev/null || bad="$bad $f"; done
 [ -z "$bad" ] && ok "shell scripts parse" || fail "shell syntax:$bad"
-# every tracked file that starts with #! keeps its run permission in git (100755), so a pull request
-# that turns a script into 644 fails here (fix: git update-index --chmod=+x FILE)
+
+echo "Odd things (a pull request shouldn't slip these in)"
+# Read from what git has staged (the index and its blobs), so a working copy that differs can't hide
+# anything, and NUL-separated, so odd names come through as they are. Each failure lists the files and
+# the fix (paths shell-quoted). The checks themselves are scripts/odd-things.py. The guard files (this
+# script, odd-things.py, the workflows, AGENTS.md, ...) are watched by the Tripwire (.github/workflows/tripwire.yml), so a PR can't switch these off unseen.
 if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
-  # (NUL-separated paths, so odd names aren't quoted; the staged blob, not the working copy; the fix
-  # command shell-quoted)
-  noexec="$(git -C "$REPO" ls-files -s -z | python3 -c '
-import shlex, subprocess, sys
-bad = []
-for entry in sys.stdin.buffer.read().split(b"\0"):
-    if not entry:
-        continue
-    info, path = entry.split(b"\t", 1)
-    mode, blob = info.split()[:2]
-    if mode != b"100644":
-        continue
-    staged = subprocess.run(["git", "-C", sys.argv[1], "cat-file", "blob", blob.decode()],
-                            capture_output=True, check=True).stdout
-    if staged[:2] == b"#!":
-        bad.append(shlex.quote(path.decode("utf-8", "surrogateescape")))
-print(" ".join(bad))' "$REPO" 2>&1)"
-  [ -z "$noexec" ] && ok "scripts keep their run permission" \
-    || fail "scripts lost their run permission (fix: git update-index --chmod=+x $noexec; it stages each file as it is now, so commit or stash other edits to them first)"
-else skip "run permissions (not a git checkout)"; fi
+  out="$(PYTHONDONTWRITEBYTECODE=1 python3 "$REPO/scripts/odd-things.py" "$REPO" 2>&1)"; rc=$?
+  while IFS=$'\t' read -r kind msg; do
+    case "$kind" in
+      ok) ok "$msg" ;;
+      fail) fail "$msg" ;;
+      skip) skip "$msg" ;;
+      detail) printf '          %s\n' "$msg" ;;
+    esac
+  done <<< "$out"
+  [ "$rc" = 0 ] || fail "odd things: the check itself broke: $(tail -3 <<< "$out" | tr '\n' ' ')"
+else skip "odd things (not a git checkout)"; fi
 
 echo "Unit tests"
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests 2>&1)"; then
