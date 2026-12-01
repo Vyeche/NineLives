@@ -54,10 +54,11 @@ pictures, files over 2 MB, run permissions that don't match a `#!`, Python impor
 standard library, kitty and NineLives' own files (nothing that goes online), dynamic imports, `sudo`,
 downloads piped into a shell or writes into system folders in scripts, and workflow actions not
 pinned to a commit SHA. It reads what git has staged, so `git add` your change before you run it.
+The import checks need Python 3.10 or newer (older ones skip them; the Gauntlet always runs them).
 The **Tripwire** (`.github/workflows/tripwire.yml`) guards the files that hold these checks
 (`.github/`, `scripts/check.sh`, `scripts/check-macos.sh`, `.coderabbit.yaml`, `AGENTS.md`,
 `.gitattributes`): a pull request from outside the project that changes one fails it until a
-maintainer has looked and added the `gauntlet-ok` label. That's not a verdict on the change, just a
+maintainer has looked and added the `gauntlet-ok` label (after a new push, they add it again). That's not a verdict on the change, just a
 second pair of eyes.
 
 ## Code review

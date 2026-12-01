@@ -7,7 +7,7 @@ bash scripts/check.sh --quick   # without the test kitty
 ```
 It checks:
 - **Syntax:** the Python and shell scripts parse.
-- **Odd things:** from what git has staged: no invisible or right-to-left control characters, no symlinks, binary files only in `config/sounds`, `config/cat` and `docs/images`, nothing over 2 MB, `#!` and the run permission go together, Python imports only the standard library, kitty and NineLives' own files (nothing that goes online; `cat-float.py` may use a unix socket to kitty), no dynamic imports, no `sudo`, downloads piped into a shell or system folders in scripts, and every workflow action pinned to a commit SHA (`pull_request_target` only in the Tripwire, without a checkout). Skipped outside a git checkout.
+- **Odd things:** from what git has staged: no invisible or right-to-left control characters, no symlinks, binary files only in `config/sounds`, `config/cat` and `docs/images`, nothing over 2 MB, `#!` and the run permission go together, Python imports only the standard library, kitty and NineLives' own files (nothing that goes online; `cat-float.py` may use a unix socket to kitty), no dynamic imports, no `sudo`, downloads piped into a shell or system folders in scripts, and every workflow action pinned to a commit SHA (`pull_request_target` only in the Tripwire, without a checkout). The import checks need Python 3.10 or newer. Skipped outside a git checkout.
 - **Unit tests:** `tests/`, which need no kitty, display or speakers (below).
 - **Install:** into a temp folder, with kitty's config check, and every file arrives.
 - **Sounds:** all eleven (the cat's meow, mrrp and purr too) are present and on their loudness targets.

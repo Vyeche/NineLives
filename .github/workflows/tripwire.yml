@@ -34,30 +34,35 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          ACTION: ${{ github.event.action }}
+          ADDED: ${{ github.event.label.name }}
         run: |
           case "$ASSOCIATION" in
             OWNER|MEMBER|COLLABORATOR) echo "From the project ($ASSOCIATION): nothing to check."; exit 0 ;;
           esac
-          case " $LABELS " in
-            *" gauntlet-ok "*) echo "A maintainer added gauntlet-ok: passing."; exit 0 ;;
-          esac
-          # every file name, and the old name of a renamed file
-          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          # The label approves the commit a maintainer looked at, not later ones: only the run started
+          # by adding gauntlet-ok passes on it. A new push (synchronize) checks again, and the
+          # maintainer adds the label again (remove, then add) once they've looked at the new commits.
+          if [ "$ACTION" = labeled ] && [ "$ADDED" = gauntlet-ok ]; then
+            echo "A maintainer added gauntlet-ok to this commit: passing."; exit 0
+          fi
+          # one listing, kept as JSON: one line per file record (a name with a newline in it stays one
+          # record), the old name of a renamed file included
+          records="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // empty)] | @json')"
+          listed="$(printf '%s' "$records" | grep -c '^\[' || true)"
+          total="$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files')"
           # GitHub lists at most 3,000 files; a shorter list than the PR's count can't prove the guard
           # files are untouched
-          listed="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' | wc -l)"
-          total="$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files')"
           if [ "$listed" -lt "$total" ]; then
             echo "::error::This pull request changes $total files, more than GitHub lists ($listed), so the Tripwire can't check them all. A maintainer will look and add the gauntlet-ok label."
             exit 1
           fi
-          guarded="$(printf '%s\n' "$files" | grep -E '^(\.github/|scripts/check\.sh$|scripts/check-macos\.sh$|\.coderabbit\.yaml$|AGENTS\.md$|\.gitattributes$)' | sort -u || true)"
+          guarded="$(printf '%s\n' "$records" | jq -r '.[] | select(test("^(\\.github/|scripts/check\\.sh$|scripts/check-macos\\.sh$|\\.coderabbit\\.yaml$|AGENTS\\.md$|\\.gitattributes$)")) | @json' | sort -u)"
           if [ -z "$guarded" ]; then echo "No guard files changed."; exit 0; fi
           token="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
           echo "::stop-commands::$token"
           echo "This pull request changes files that guard the checks:"
           printf '  %s\n' "$guarded"
           echo "::$token::"
-          echo "::error::This pull request changes the files that guard NineLives' checks. That's fine, a maintainer just needs to look first: they'll add the gauntlet-ok label, and this check passes."
+          echo "::error::This pull request changes the files that guard NineLives' checks. That's fine, a maintainer just needs to look first: they'll add the gauntlet-ok label, and this check passes. After a new push, they add it again."
           exit 1

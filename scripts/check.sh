@@ -49,7 +49,12 @@ def report(name, hits, fix):
         emit("detail", h)
     if len(hits) > 20:
         emit("detail", f"... and {len(hits) - 20} more")
-q = shlex.quote
+def q(path):                 # shell-quoted, on one line: control characters as $'\\x09' escapes
+    if not any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return shlex.quote(path)
+    out = "".join(c if 32 <= ord(c) < 127 and c not in "'\\" else "\\x%02x" % ord(c) if ord(c) < 128
+                  else c for c in path)
+    return "$'" + out + "'"
 
 files, blob = [], {}         # [(mode, path)], path -> staged sha
 for entry in subprocess.run(["git", "-C", repo, "ls-files", "-s", "-z"], capture_output=True, check=True).stdout.split(b"\0"):
@@ -75,8 +80,8 @@ for sha in want:
         i = nl + 1
 def data(f):
     return content.get(blob[f], b"")
-def is_binary(b):            # a NUL near the start, or not UTF-8 text
-    if b"\0" in b[:8192]:
+def is_binary(b):            # a NUL anywhere, or not UTF-8 text
+    if b"\0" in b:
         return True
     try:
         b.decode("utf-8")
@@ -88,7 +93,7 @@ text = {f: data(f).decode("utf-8") for m, f in regular if not is_binary(data(f))
 
 # 1. Invisible and right-to-left control characters can make code read differently than it runs
 #    ("Trojan Source"); and a symlink or a submodule can point a reader somewhere else.
-hidden = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+hidden = re.compile("[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 hits = []
 for f, t in text.items():
     for n, line in enumerate(t.splitlines(), 1):
@@ -153,6 +158,8 @@ else:
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 mod = node.module or ""
+                if mod == "importlib" and any(a.name == "import_module" for a in node.names):
+                    dyn.append(f"{f}:{node.lineno}: from importlib import import_module")
                 names = [f"{mod}.{a.name}" for a in node.names] if mod == "urllib" else [mod]
             for n in names:
                 top = n.split(".")[0]
@@ -194,14 +201,25 @@ shells = [f for f in text if f != "scripts/check.sh" and (f.endswith(".sh") or
 rules = [(re.compile(r"(^|[;&|({`]|\$\()\s*sudo\b|\b(then|else|do|if|elif|while|until|exec|time|xargs|env|command|nohup)\s+sudo\b|(^|\s)!\s+sudo\b"), "sudo"),
          (re.compile(r"\b(curl|wget)\b[^#\n]*\|\s*(sudo\s+)?(env\s+)?(ba|z|da|k)?sh\b"
                      r"|\b(ba|z|da|k)?sh\b[^#\n]*(<\(|\$\()\s*(curl|wget)\b"), "a download run by a shell"),
-         (re.compile(r"(([0-9&]?>>?\|?)\s*|\b(cp|mv|install|tee|ln|rm|mkdir|touch|chmod|chown|dd|rsync)\b[^#\n]*\s)"
-                     r"[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"), "a system folder")]
+         # a write into a system folder: a redirect, a command that writes to every path it's given, or
+         # the destination (the last operand) of a copy; reading from /etc into $HOME is fine
+         (re.compile(r"([0-9&]?>>?\|?)\s*[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
+                     r"|\b(tee|touch|mkdir|chmod|chown|rm|truncate)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
+                     r"|\b(cp|mv|install|ln|rsync)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/[^\s;&|#]*)?[\"']?\s*($|[;&|#])"
+                     r"|\bdd\b[^#;&|\n]*\bof=[\"']?/(etc|usr|opt|var|boot)\b"), "a system folder")]
 hits = []
 for f in shells:
-    for n, line in enumerate(text[f].splitlines(), 1):
-        if line.lstrip().startswith("#"):
+    lines, start, buf = text[f].splitlines(), None, ""
+    for n, line in enumerate(lines, 1):     # whole commands: a backslash-newline joins the next line
+        if start is None:
+            if line.lstrip().startswith("#"):
+                continue
+            start = n
+        buf += line[:-1] + " " if line.endswith("\\") else line
+        if line.endswith("\\") and n < len(lines):
             continue
-        hits += [f"{f}:{n}: {what}" for rx, what in rules if rx.search(line) and not (what == "sudo" and f in SUDO_OK)]
+        hits += [f"{f}:{start}: {what}" for rx, what in rules if rx.search(buf) and not (what == "sudo" and f in SUDO_OK)]
+        start, buf = None, ""
 report("scripts stay per user (no sudo, no download piped into a shell, no system folders)", hits,
        "everything lives under ~/.config, ~/.cache and ~/.local/share")
 
