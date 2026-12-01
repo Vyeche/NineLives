@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 3
     permissions:
       pull-requests: read
+      actions: read            # to see whether this commit already passed (an approval that stays)
     steps:
       - name: Guard files changed by someone outside the project?
         env:
@@ -36,6 +37,7 @@ jobs:
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
           ACTION: ${{ github.event.action }}
           ADDED: ${{ github.event.label.name }}
+          HAS_OK: ${{ contains(github.event.pull_request.labels.*.name, 'gauntlet-ok') }}
         run: |
           case "$ASSOCIATION" in
             OWNER|MEMBER|COLLABORATOR) echo "From the project ($ASSOCIATION): nothing to check."; exit 0 ;;
@@ -45,6 +47,16 @@ jobs:
           # maintainer adds the label again (remove, then add) once they've looked at the new commits.
           if [ "$ACTION" = labeled ] && [ "$ADDED" = gauntlet-ok ]; then
             echo "A maintainer added gauntlet-ok to this commit: passing."; exit 0
+          fi
+          # Other events (another label added or removed) keep that approval while the label is still
+          # there and the pull request is still at a commit the Tripwire already passed. Removing
+          # gauntlet-ok takes it back; a new push is a new commit with no pass yet.
+          if [ "$HAS_OK" = true ]; then
+            head="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')"
+            passed="$(gh api "repos/$REPO/actions/workflows/tripwire.yml/runs?head_sha=$head&status=success&per_page=1" --jq '.total_count')"
+            if [ "${passed:-0}" -gt 0 ]; then
+              echo "gauntlet-ok is on and this commit already passed: passing."; exit 0
+            fi
           fi
           # one listing, kept as JSON: one line per file record (a name with a newline in it stays one
           # record), the old name of a renamed file included

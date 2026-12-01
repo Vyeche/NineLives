@@ -144,6 +144,14 @@ else:
     pyfiles = [f for f in text if f.endswith(".py")]
     unix_only = {"socket", "AF_UNIX", "SOCK_STREAM", "timeout", "error"}
     hits, dyn = [], []
+    def importers(tree):      # the names import_module and importlib go by in this file
+        funcs, mods = set(), {"importlib"}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom) and n.module == "importlib":
+                funcs |= {a.asname or a.name for a in n.names if a.name == "import_module"}
+            elif isinstance(n, ast.Import):
+                mods |= {a.asname or a.name for a in n.names if a.name == "importlib"}
+        return funcs, mods
     for f in pyfiles:
         folder = f.rsplit("/", 1)[0] if "/" in f else ""
         siblings = {p.rsplit("/", 1)[-1][:-3] for p in pyfiles if (p.rsplit("/", 1)[0] if "/" in p else "") == folder}
@@ -152,6 +160,7 @@ else:
             tree = ast.parse(text[f], f)
         except SyntaxError as e:
             hits.append(f"{f}:{e.lineno}: doesn't parse"); continue
+        dyn_funcs, dyn_mods = importers(tree)
         for node in ast.walk(tree):
             names = []
             if isinstance(node, ast.Import):
@@ -172,7 +181,9 @@ else:
                     hits.append(f"{f}:{node.lineno}: import {n} (not on the list)")
             if isinstance(node, ast.Call):
                 fn = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ""
-                if fn in ("__import__", "import_module"):
+                if (isinstance(node.func, ast.Name) and (fn == "__import__" or fn in dyn_funcs)) or \
+                        (isinstance(node.func, ast.Attribute) and fn == "import_module"
+                         and getattr(node.func.value, "id", "") in dyn_mods):
                     dyn.append(f"{f}:{node.lineno}: {fn}()")
                 # the one socket: unix sockets only (socket.socket() alone would be the internet)
                 if "socket" in extra.get(f, ()) and isinstance(node.func, ast.Attribute) and node.func.attr == "socket" \
@@ -204,8 +215,8 @@ rules = [(re.compile(r"(^|[;&|({`]|\$\()\s*sudo\b|\b(then|else|do|if|elif|while|
          # a write into a system folder: a redirect, a command that writes to every path it's given, or
          # the destination (the last operand) of a copy; reading from /etc into $HOME is fine
          (re.compile(r"([0-9&]?>>?\|?)\s*[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
-                     r"|\b(tee|touch|mkdir|chmod|chown|rm|truncate)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
-                     r"|\b(cp|mv|install|ln|rsync)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/[^\s;&|#]*)?[\"']?\s*($|[;&|#])"
+                     r"|\b(tee|touch|mkdir|chmod|chown|rm|truncate|mv)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
+                     r"|\b(cp|install|ln|rsync)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/[^\s;&|#>]*)?[\"']?(\s+[0-9&]?>>?\s*\S+)*\s*($|[;&|#])"
                      r"|\bdd\b[^#;&|\n]*\bof=[\"']?/(etc|usr|opt|var|boot)\b"), "a system folder")]
 hits = []
 for f in shells:
@@ -215,7 +226,7 @@ for f in shells:
             if line.lstrip().startswith("#"):
                 continue
             start = n
-        buf += line[:-1] + " " if line.endswith("\\") else line
+        buf += line[:-1] if line.endswith("\\") else line      # (bash drops it: cu\<newline>rl is curl)
         if line.endswith("\\") and n < len(lines):
             continue
         hits += [f"{f}:{start}: {what}" for rx, what in rules if rx.search(buf) and not (what == "sudo" and f in SUDO_OK)]
