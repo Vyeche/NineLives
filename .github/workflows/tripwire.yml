@@ -39,6 +39,8 @@ jobs:
           ADDED: ${{ github.event.label.name }}
           HAS_OK: ${{ contains(github.event.pull_request.labels.*.name, 'gauntlet-ok') }}
         run: |
+          # any failed call or step in a pipeline fails the check, never an empty list that passes
+          set -euo pipefail
           case "$ASSOCIATION" in
             OWNER|MEMBER|COLLABORATOR) echo "From the project ($ASSOCIATION): nothing to check."; exit 0 ;;
           esac
