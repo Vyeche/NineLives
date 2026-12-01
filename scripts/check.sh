@@ -49,7 +49,7 @@ for entry in sys.stdin.buffer.read().split(b"\0"):
         bad.append(shlex.quote(path.decode("utf-8", "surrogateescape")))
 print(" ".join(bad))' "$REPO" 2>&1)"
   [ -z "$noexec" ] && ok "scripts keep their run permission" \
-    || fail "scripts lost their run permission (fix: git update-index --chmod=+x $noexec)"
+    || fail "scripts lost their run permission (fix: git update-index --chmod=+x $noexec; it stages each file as it is now, so commit or stash other edits to them first)"
 else skip "run permissions (not a git checkout)"; fi
 
 echo "Unit tests"
