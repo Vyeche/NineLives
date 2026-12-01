@@ -62,10 +62,10 @@ jobs:
           fi
           guarded="$(printf '%s\n' "$records" | jq -r '.[] | select(test("^(\\.github/|scripts/check\\.sh$|scripts/odd-things\\.py$|scripts/check-macos\\.sh$|\\.coderabbit\\.yaml$|AGENTS\\.md$|\\.gitattributes$)")) | @json' | sort -u)"
           if [ -z "$guarded" ]; then echo "No guard files changed."; exit 0; fi
-          token="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
-          echo "::stop-commands::$token"
+          marker="tripwire-$RANDOM$RANDOM"   # file names are shown as plain text, never as workflow commands
+          echo "::stop-commands::$marker"
           echo "This pull request changes files that guard the checks:"
           printf '  %s\n' "$guarded"
-          echo "::$token::"
+          echo "::$marker::"
           echo "::error::This pull request changes the files that guard NineLives' checks. That's fine, a maintainer just needs to look first: they'll add the gauntlet-ok label, and this check passes. After a new push, they add it again."
           exit 1
