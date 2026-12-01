@@ -33,6 +33,9 @@ changes, take screenshots in both themes: `bash scripts/test-kitty.sh start dark
 Don't run `scripts/kitty-relaunch.sh` against your own kitty to test a change: it restarts the kitty
 you run it in. `bash scripts/test-kitty.sh relaunch` runs it on the test kitty only.
 
+A script (any file starting with `#!`) must stay executable in git: `check.sh` fails if one turns 644
+(fix: `git update-index --chmod=+x FILE`).
+
 **Every fix ships with a regression test**: a unit test in `tests/` or a check in `scripts/check.sh`
 that fails without the fix.
 
