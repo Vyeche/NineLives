@@ -82,12 +82,15 @@ else skip "ffmpeg not found: loudness"; fi
 
 echo "The cat's frames"
 # (scripts/make-cat.py draws them; the sidebar and the helper show them with kitty's graphics protocol;
-# the list is cat-helper.py's: every pose, the walk cycle both ways, and the mouths laid over the body)
+# the list is cat-helper.py's: every pose, the walk cycle both ways, and the mouths laid over the body;
+# and nine.py's eye patches)
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 - <<'EOF'
 import importlib.util, os, struct
 spec = importlib.util.spec_from_file_location("ch", "config/cat-helper.py"); ch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ch)
-frames = list(ch.FRAMES) + [f"mouth-{m}" for m in ch.MOUTHS]
+spec = importlib.util.spec_from_file_location("nine", "config/nine.py"); nine = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nine)
+frames = list(ch.FRAMES) + [f"mouth-{m}" for m in ch.MOUTHS] + [f"eyes-{e}" for e in nine.EYES]
 bad, total = [], 0
 for size in (96, 192, 384):
     for f in frames:
