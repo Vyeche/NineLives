@@ -316,9 +316,10 @@ class Splits(unittest.TestCase):
 
     def test_a_zoomed_tab_keeps_its_splits_from_kittys_own_save(self):
         # Ctrl+Alt+Z: `kitty @ ls` shows only the stack layout; kitty's save_as_session keeps the splits
+        import json
         t = split_tab(wid(1, "/l", active=False), wid(2, "/r", active=True), pairs=None, layout="stack",
                       extra={"class": "Stack", "opts": {}})
-        saved_text = ("new_tab\nlayout stack\nset_layout_state " + __import__("json").dumps({
+        saved_text = ("new_tab\nlayout stack\nset_layout_state " + json.dumps({
             "class": "Stack", "opts": {}, "last_used_layout": "splits",
             "all_windows": {"active_group_idx": 1, "window_groups": [{"id": 1, "window_ids": [1]}, {"id": 2, "window_ids": [2]}]},
             "other_layouts": {"splits": {"class": "Splits", "pairs": {"bias": 0.3, "one": 1, "two": 2},
@@ -327,7 +328,6 @@ class Splits(unittest.TestCase):
             "\nlaunch 'kitty-unserialize-data={\"id\": 1}' bash\n")
         saved = kt.saved_layout_states(saved_text)
         lines = session([t], saved)
-        import json
         state = json.loads(next(l for l in lines if l.startswith("set_layout_state "))[17:])
         self.assertEqual(state["other_layouts"]["splits"]["pairs"], {"bias": 0.3, "one": 1, "two": 2})
         self.assertIn("layout stack", lines)

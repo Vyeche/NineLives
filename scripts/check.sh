@@ -2,7 +2,8 @@
 # check.sh — run every NineLives check before committing. Touches nothing outside a temp folder.
 #   bash scripts/check.sh          everything (the last step needs Xvfb, ffmpeg and kitty)
 #   bash scripts/check.sh --quick  skip the test-kitty step
-# Steps: syntax · unit tests (tests/, no kitty needed) · install + kitty's config check · sound files
+# Steps: syntax · odd things (hidden characters, binaries, run permissions, imports, sudo, unpinned
+# actions) · unit tests (tests/, no kitty needed) · install + kitty's config check · sound files
 # and loudness · wiki/README links · tab_bar.py's process lookups against real processes (kitty's own
 # Python, both its Linux and its macOS branch) · a hidden test kitty (no errors, the right sounds, a
 # working cat) · upgrade in place (the last release, still running, under this install; then its
@@ -28,29 +29,216 @@ EOF
 )"; then ok "python parses"; else fail "python: $out"; fi
 bad=""; for f in config/*.sh scripts/*.sh; do bash -n "$f" 2>/dev/null || bad="$bad $f"; done
 [ -z "$bad" ] && ok "shell scripts parse" || fail "shell syntax:$bad"
-# every tracked file that starts with #! keeps its run permission in git (100755), so a pull request
-# that turns a script into 644 fails here (fix: git update-index --chmod=+x FILE)
+
+echo "Odd things (a pull request shouldn't slip these in)"
+# Read from what git has staged (the index and its blobs), so a working copy that differs can't hide
+# anything, and NUL-separated, so odd names come through as they are. Each failure lists the files and
+# the fix (paths shell-quoted). The guard files (this script, the workflows, AGENTS.md, ...) are
+# watched by the Tripwire (.github/workflows/tripwire.yml), so a PR can't switch these off unseen.
 if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
-  # (NUL-separated paths, so odd names aren't quoted; the staged blob, not the working copy; the fix
-  # command shell-quoted)
-  noexec="$(git -C "$REPO" ls-files -s -z | python3 -c '
-import shlex, subprocess, sys
-bad = []
-for entry in sys.stdin.buffer.read().split(b"\0"):
-    if not entry:
+  out="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$REPO" <<'EOF' 2>&1
+import ast, re, shlex, subprocess, sys
+repo = sys.argv[1]
+def emit(kind, text):        # one line per message, for the bash loop below
+    print(f"{kind}\t" + text.replace("\n", "\\n").replace("\t", " "))
+def report(name, hits, fix):
+    if not hits:
+        return emit("ok", name)
+    emit("fail", f"{name} ({fix}):")
+    for h in hits[:20]:
+        emit("detail", h)
+    if len(hits) > 20:
+        emit("detail", f"... and {len(hits) - 20} more")
+q = shlex.quote
+
+files, blob = [], {}         # [(mode, path)], path -> staged sha
+for entry in subprocess.run(["git", "-C", repo, "ls-files", "-s", "-z"], capture_output=True, check=True).stdout.split(b"\0"):
+    if entry:
+        meta, path = entry.decode("utf-8", "surrogateescape").split("\t", 1)
+        mode, sha = meta.split()[:2]
+        files.append((mode, path))
+        blob[path] = sha
+# every staged blob in one go (symlinks are read as their target; submodules have none)
+want = [blob[f] for mode, f in files if mode != "160000"]
+raw = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="".join(s + "\n" for s in want).encode(),
+                     capture_output=True, check=True).stdout
+content, i = {}, 0
+for sha in want:
+    nl = raw.index(b"\n", i)
+    head = raw[i:nl].split()
+    if len(head) == 3:
+        size = int(head[2])
+        content[sha] = raw[nl + 1:nl + 1 + size]
+        i = nl + 1 + size + 1
+    else:
+        content[sha] = b""
+        i = nl + 1
+def data(f):
+    return content.get(blob[f], b"")
+def is_binary(b):            # a NUL near the start, or not UTF-8 text
+    if b"\0" in b[:8192]:
+        return True
+    try:
+        b.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+regular = [(m, f) for m, f in files if m in ("100644", "100755")]
+text = {f: data(f).decode("utf-8") for m, f in regular if not is_binary(data(f))}
+
+# 1. Invisible and right-to-left control characters can make code read differently than it runs
+#    ("Trojan Source"); and a symlink or a submodule can point a reader somewhere else.
+hidden = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+hits = []
+for f, t in text.items():
+    for n, line in enumerate(t.splitlines(), 1):
+        m = hidden.search(line)
+        if m:
+            hits.append(f"{f}:{n}: U+{ord(m.group()):04X}")
+report("no invisible or right-to-left control characters", hits, "delete them; type the text plainly")
+report("no symlinks or submodules", [f"{f} ({'symlink' if m == '120000' else 'submodule'})" for m, f in files
+                                     if m in ("120000", "160000")], "commit the real file instead")
+
+# 2. Binary files live only where NineLives keeps them: the sounds, the cat's frames and the docs'
+#    pictures. Nothing over 2 MB (the biggest file is a docs gif of about 300 KB). An exception for one
+#    path goes in BIG_OK, with the reason, after a maintainer has looked.
+binary_ok = re.compile(r"^(config/sounds/[^/]+\.oga|config/cat/(he/)?(96|192|384)/[^/]+\.png"
+                       r"|docs/images/(steps/)?[^/]+\.png|docs/images/gifs/[^/]+\.gif)$")
+BIG_OK = {}
+report("binary files only where NineLives keeps them (sounds, the cat's frames, docs pictures)",
+       [f for m, f in regular if f not in text and not binary_ok.match(f)],
+       "keep binaries out of the repo; text files must be UTF-8")
+report("no file over 2 MB", [f"{f} ({len(data(f)) // 1024} KB)" for m, f in regular
+                             if len(data(f)) > BIG_OK.get(f, 2 * 1024 * 1024)], "shrink it or leave it out")
+
+# 3. Run permission both ways: a script (#!) is executable (100755), and only scripts are.
+#    (The fix stages each file as it is now, so commit or stash other edits to them first.)
+noexec = [f for m, f in files if m == "100644" and data(f)[:2] == b"#!"]
+report("scripts (#!) keep their run permission", noexec,
+       "git update-index --chmod=+x " + " ".join(q(f) for f in noexec) + "; it stages each file as it is now")
+onlyexec = [f for m, f in files if m == "100755" and data(f)[:2] != b"#!"]
+report("only scripts (#!) are executable", onlyexec,
+       "git update-index --chmod=-x " + " ".join(q(f) for f in onlyexec) + "; it stages each file as it is now")
+
+# 4. Imports from an allow-list. NineLives runs inside kitty and never goes online (README,
+#    "Authoring"): the standard library, kitty's own modules and the files beside it, nothing that
+#    talks to a network. Per file: config/cat-float.py draws its bubble with pycairo when it's there
+#    (it falls back without) and talks to kitty's remote control over a unix socket (AF_UNIX only);
+#    scripts/make-cat.py draws the cat's frames with pycairo; scripts/vmouse.py is a virtual mouse for
+#    testing (evdev). tests/ and tools/ may also use pycairo and numpy (tools/short's video).
+if not hasattr(sys, "stdlib_module_names"):
+    emit("skip", "imports from an allow-list (needs Python 3.10+)")
+else:
+    net = {"socket", "socketserver", "ssl", "http", "urllib", "ftplib", "smtplib", "poplib", "imaplib",
+           "nntplib", "telnetlib", "xmlrpc", "webbrowser", "asyncio", "requests", "httpx", "aiohttp",
+           "urllib3", "websocket", "websockets", "paramiko"}
+    base = (set(sys.stdlib_module_names) | {"kitty", "kittens"}) - net
+    extra = {"config/cat-float.py": {"cairo", "socket"}, "scripts/make-cat.py": {"cairo"},
+             "scripts/vmouse.py": {"evdev"}}
+    wider = {"cairo", "numpy"}            # tests/ and tools/
+    pyfiles = [f for f in text if f.endswith(".py")]
+    unix_only = {"socket", "AF_UNIX", "SOCK_STREAM", "timeout", "error"}
+    hits, dyn = [], []
+    for f in pyfiles:
+        folder = f.rsplit("/", 1)[0] if "/" in f else ""
+        siblings = {p.rsplit("/", 1)[-1][:-3] for p in pyfiles if (p.rsplit("/", 1)[0] if "/" in p else "") == folder}
+        ok_here = base | siblings | extra.get(f, set()) | (wider if f.startswith(("tests/", "tools/")) else set())
+        try:
+            tree = ast.parse(text[f], f)
+        except SyntaxError as e:
+            hits.append(f"{f}:{e.lineno}: doesn't parse"); continue
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                mod = node.module or ""
+                names = [f"{mod}.{a.name}" for a in node.names] if mod == "urllib" else [mod]
+            for n in names:
+                top = n.split(".")[0]
+                if n == "urllib.parse" or n.startswith("urllib.parse."):
+                    continue      # string handling, no network
+                # (the network ban wins over a file of the same name beside it, such as config/http.py)
+                if top in net and top not in extra.get(f, set()):
+                    hits.append(f"{f}:{node.lineno}: import {n} (goes online)")
+                elif top not in ok_here:
+                    hits.append(f"{f}:{node.lineno}: import {n} (not on the list)")
+            if isinstance(node, ast.Call):
+                fn = node.func.id if isinstance(node.func, ast.Name) else node.func.attr if isinstance(node.func, ast.Attribute) else ""
+                if fn in ("__import__", "import_module"):
+                    dyn.append(f"{f}:{node.lineno}: {fn}()")
+                # the one socket: unix sockets only (socket.socket() alone would be the internet)
+                if "socket" in extra.get(f, ()) and isinstance(node.func, ast.Attribute) and node.func.attr == "socket" \
+                        and getattr(node.func.value, "id", "") == "socket":
+                    fam = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "family"), None)
+                    if not (isinstance(fam, ast.Attribute) and fam.attr == "AF_UNIX"):
+                        hits.append(f"{f}:{node.lineno}: socket.socket() without AF_UNIX")
+            if "socket" in extra.get(f, ()) and isinstance(node, ast.Attribute) \
+                    and getattr(node.value, "id", "") == "socket" and node.attr not in unix_only:
+                hits.append(f"{f}:{node.lineno}: socket.{node.attr} (only unix sockets to kitty)")
+            if "socket" in extra.get(f, ()) and isinstance(node, ast.ImportFrom) and node.module == "socket":
+                hits.append(f"{f}:{node.lineno}: from socket import ... (use socket.X, unix sockets only)")
+            if "socket" in extra.get(f, ()) and isinstance(node, ast.Import) \
+                    and any(a.name == "socket" and a.asname for a in node.names):
+                hits.append(f"{f}:{node.lineno}: import socket as ... (keep the name socket, so the unix-only check sees it)")
+    report("Python imports only the standard library, kitty and its own files, nothing that goes online",
+           hits, "no new dependencies or network access; the list is in scripts/check.sh")
+    report("no dynamic imports (__import__, importlib.import_module)", dyn, "import it by name at the top")
+
+# 5. Scripts stay per user: no sudo, nothing downloaded piped into a shell, no writes into system
+#    folders. (Not this script, which names them. scripts/ci-apt.sh and scripts/ci-ffmpeg.sh install
+#    packages on the Gauntlet's throwaway runner and may use sudo: SUDO_OK.)
+SUDO_OK = {"scripts/ci-apt.sh", "scripts/ci-ffmpeg.sh"}
+shells = [f for f in text if f != "scripts/check.sh" and (f.endswith(".sh") or
+          re.match(r"#!\s*\S*(/|env\s+)(ba|z|da|k)?sh\b", text[f]))]
+rules = [(re.compile(r"(^|[;&|({`]|\$\()\s*sudo\b|\b(then|else|do|if|elif|while|until|exec|time|xargs|env|command|nohup)\s+sudo\b|(^|\s)!\s+sudo\b"), "sudo"),
+         (re.compile(r"\b(curl|wget)\b[^#\n]*\|\s*(sudo\s+)?(env\s+)?(ba|z|da|k)?sh\b"
+                     r"|\b(ba|z|da|k)?sh\b[^#\n]*(<\(|\$\()\s*(curl|wget)\b"), "a download run by a shell"),
+         (re.compile(r"(([0-9&]?>>?\|?)\s*|\b(cp|mv|install|tee|ln|rm|mkdir|touch|chmod|chown|dd|rsync)\b[^#\n]*\s)"
+                     r"[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"), "a system folder")]
+hits = []
+for f in shells:
+    for n, line in enumerate(text[f].splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        hits += [f"{f}:{n}: {what}" for rx, what in rules if rx.search(line) and not (what == "sudo" and f in SUDO_OK)]
+report("scripts stay per user (no sudo, no download piped into a shell, no system folders)", hits,
+       "everything lives under ~/.config, ~/.cache and ~/.local/share")
+
+# 6. Workflows: every action pinned to a full commit SHA (./ actions are the repo's own), and
+#    pull_request_target (which runs with the repo's secrets) only in the Tripwire, which never checks
+#    out or runs a pull request's code.
+hits = []
+checkout = re.compile(r"actions/checkout|\bgit\s+(clone|checkout|fetch|pull|switch|worktree)\b"
+                      r"|\bgh\s+(pr\s+checkout|repo\s+clone)\b|pull_request\.head\.(sha|ref)|\bhead_ref\b")
+for f in text:
+    if not re.match(r"^\.(github|gitea)/workflows/[^/]+\.ya?ml$", f):
         continue
-    info, path = entry.split(b"\t", 1)
-    mode, blob = info.split()[:2]
-    if mode != b"100644":
-        continue
-    staged = subprocess.run(["git", "-C", sys.argv[1], "cat-file", "blob", blob.decode()],
-                            capture_output=True, check=True).stdout
-    if staged[:2] == b"#!":
-        bad.append(shlex.quote(path.decode("utf-8", "surrogateescape")))
-print(" ".join(bad))' "$REPO" 2>&1)"
-  [ -z "$noexec" ] && ok "scripts keep their run permission" \
-    || fail "scripts lost their run permission (fix: git update-index --chmod=+x $noexec; it stages each file as it is now, so commit or stash other edits to them first)"
-else skip "run permissions (not a git checkout)"; fi
+    for n, line in enumerate(text[f].splitlines(), 1):
+        m = re.match(r"^\s*(-\s+)?['\"]?uses['\"]?\s*:\s*['\"]?([^'\"\s#]+)", line)
+        if m and not (m.group(2).startswith("./") or re.search(r"@[0-9a-f]{40}$", m.group(2))
+                      or re.match(r"docker://.+@sha256:[0-9a-f]{64}$", m.group(2))):
+            hits.append(f"{f}:{n}: {m.group(2)} isn't pinned to a full commit SHA")
+    code = "\n".join(l for l in text[f].splitlines() if not l.lstrip().startswith("#"))
+    if "pull_request_target" in code:
+        if f != ".github/workflows/tripwire.yml":
+            hits.append(f"{f}: pull_request_target (only tripwire.yml may use it)")
+        elif checkout.search(code):
+            hits.append(f"{f}: checks out code ({checkout.search(code).group()}) under pull_request_target")
+report("workflows pin every action and keep pull request code away from secrets", hits,
+       "pin actions to a 40-character commit SHA; use pull_request")
+EOF
+)"; rc=$?
+  while IFS=$'\t' read -r kind msg; do
+    case "$kind" in
+      ok) ok "$msg" ;;
+      fail) fail "$msg" ;;
+      skip) skip "$msg" ;;
+      detail) printf '          %s\n' "$msg" ;;
+    esac
+  done <<< "$out"
+  [ "$rc" = 0 ] || fail "odd things: the check itself broke: $(tail -3 <<< "$out" | tr '\n' ' ')"
+else skip "odd things (not a git checkout)"; fi
 
 echo "Unit tests"
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests 2>&1)"; then

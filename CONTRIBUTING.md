@@ -33,8 +33,8 @@ changes, take screenshots in both themes: `bash scripts/test-kitty.sh start dark
 Don't run `scripts/kitty-relaunch.sh` against your own kitty to test a change: it restarts the kitty
 you run it in. `bash scripts/test-kitty.sh relaunch` runs it on the test kitty only.
 
-A script (any file starting with `#!`) must stay executable in git: `check.sh` fails if one turns 644
-(fix: `git update-index --chmod=+x FILE`).
+A script (any file starting with `#!`) must stay executable in git, and only scripts may be: `check.sh`
+fails if one turns 644 (fix: `git update-index --chmod=+x FILE`), or if another file is 755.
 
 **Every fix ships with a regression test**: a unit test in `tests/` or a check in `scripts/check.sh`
 that fails without the fix.
@@ -47,6 +47,18 @@ runner with the official kitty for macOS. Its `required` check sums up all four 
 runs with a read-only token and no secrets. HOL Guard's repository scan runs on `main`
 (and weekly), not on pull requests. A PR is merged once the Gauntlet is green and the change has
 been reviewed.
+
+`check.sh` also looks for **odd things** a pull request shouldn't slip in: invisible or right-to-left
+control characters, symlinks, binary files outside the sounds, the cat's frames and the docs'
+pictures, files over 2 MB, run permissions that don't match a `#!`, Python imports beyond the
+standard library, kitty and NineLives' own files (nothing that goes online), dynamic imports, `sudo`,
+downloads piped into a shell or writes into system folders in scripts, and workflow actions not
+pinned to a commit SHA. It reads what git has staged, so `git add` your change before you run it.
+The **Tripwire** (`.github/workflows/tripwire.yml`) guards the files that hold these checks
+(`.github/`, `scripts/check.sh`, `scripts/check-macos.sh`, `.coderabbit.yaml`, `AGENTS.md`,
+`.gitattributes`): a pull request from outside the project that changes one fails it until a
+maintainer has looked and added the `gauntlet-ok` label. That's not a verdict on the change, just a
+second pair of eyes.
 
 ## Code review
 [CodeRabbit](https://coderabbit.ai) reviews every pull request to `main` and leaves comments; its
