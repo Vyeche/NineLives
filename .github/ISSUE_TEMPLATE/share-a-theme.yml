@@ -1,0 +1,72 @@
+name: Share a colour theme
+description: A light or dark look for the sidebar that others can use.
+title: "[theme] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for making a theme! A theme is a copy of `config/cosmic-dark.conf` (or `cosmic-light.conf`)
+        with your colours. Text needs at least 4.5:1 contrast against its background.
+
+        To screenshot it in the hidden test kitty, keep your theme in its own file (e.g. `~/mytheme.conf`)
+        and use a clone with no changes of yours (`git status` shows nothing). Copy your file over
+        `config/cosmic-dark.conf` (`config/cosmic-light.conf` for a light theme), then run
+        `bash scripts/test-kitty.sh start dark` (or `start light`) and `bash scripts/test-kitty.sh shot mytheme`.
+        Afterwards `git checkout -- config/cosmic-dark.conf` (or `cosmic-light.conf`) puts just that file
+        back. More in [Testing](https://github.com/Vyeche/NineLives/wiki/Testing).
+  - type: input
+    id: name
+    attributes:
+      label: Theme name
+      placeholder: e.g. Nord dark
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Light or dark?
+      options:
+        - Dark
+        - Light
+        - Both (a pair)
+    validations:
+      required: true
+  - type: textarea
+    id: theme
+    attributes:
+      label: The theme
+      description: Paste the whole theme file here, or link to it (a gist or a branch).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: shot
+    attributes:
+      label: Screenshot
+      description: Drag the picture in here. Show the sidebar with a few tabs and Nine.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where do the colours come from?
+      description: Your own picks, or a published palette (name and link).
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      description: The palette's licence (e.g. MIT), or "my own, under this project's licence".
+    validations:
+      required: true
+  - type: checkboxes
+    id: own
+    attributes:
+      label: Yours to share
+      options:
+        - label: These are my own colours, or a palette whose licence allows this. No brand's colours, logo or name.
+          required: true
+        - label: I'm happy to open a pull request with the theme file (or for someone else to)
