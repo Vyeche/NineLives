@@ -28,6 +28,14 @@ EOF
 )"; then ok "python parses"; else fail "python: $out"; fi
 bad=""; for f in config/*.sh scripts/*.sh; do bash -n "$f" 2>/dev/null || bad="$bad $f"; done
 [ -z "$bad" ] && ok "shell scripts parse" || fail "shell syntax:$bad"
+# every tracked file that starts with #! keeps its run permission in git (100755), so a pull request
+# that turns a script into 644 fails here (fix: git update-index --chmod=+x FILE)
+if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  noexec="$(git -C "$REPO" ls-files -s | while read -r mode _ _ f; do
+              [ "$mode" = 100644 ] && [ "$(head -c2 "$REPO/$f" 2>/dev/null)" = '#!' ] && echo "$f"; done)"
+  [ -z "$noexec" ] && ok "scripts keep their run permission" \
+    || fail "scripts lost their run permission (fix: git update-index --chmod=+x $(echo $noexec))"
+else skip "run permissions (not a git checkout)"; fi
 
 echo "Unit tests"
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests 2>&1)"; then
