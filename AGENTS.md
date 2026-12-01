@@ -3,6 +3,7 @@
 Instructions for AI coding agents (Claude Code and others) changing this repo. What the product is
 and why: [PRODUCT.md](PRODUCT.md). How it works: [docs/wiki/How-It-Works.md](docs/wiki/How-It-Works.md).
 How to test: [docs/wiki/Testing.md](docs/wiki/Testing.md).
+On the maintainer's own mirror, `.gitea/AGENTS.md` (when it exists) adds what applies only there.
 
 ## The owner is using this machine: don't disturb them
 - **Never touch the real kitty**: the one you are running in (`$KITTY_LISTEN_ON`), the owner's
