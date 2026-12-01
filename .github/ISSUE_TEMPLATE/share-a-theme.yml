@@ -11,11 +11,11 @@ body:
         with your colours. Text needs at least 4.5:1 contrast against its background.
 
         To screenshot it in the hidden test kitty, keep your theme in its own file (e.g. `~/mytheme.conf`)
-        and copy it over `config/cosmic-dark.conf` in your clone (`config/cosmic-light.conf` for a light
-        theme), then run `bash scripts/test-kitty.sh start dark` (or `start light`) and
-        `bash scripts/test-kitty.sh shot mytheme`. Afterwards `git checkout -- config/cosmic-dark.conf`
-        (or `cosmic-light.conf`) puts just that file back. More in
-        [Testing](https://github.com/Vyeche/NineLives/wiki/Testing).
+        and use a clone with no changes of yours (`git status` shows nothing). Copy your file over
+        `config/cosmic-dark.conf` (`config/cosmic-light.conf` for a light theme), then run
+        `bash scripts/test-kitty.sh start dark` (or `start light`) and `bash scripts/test-kitty.sh shot mytheme`.
+        Afterwards `git checkout -- config/cosmic-dark.conf` (or `cosmic-light.conf`) puts just that file
+        back. More in [Testing](https://github.com/Vyeche/NineLives/wiki/Testing).
   - type: input
     id: name
     attributes:
