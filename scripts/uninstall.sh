@@ -23,8 +23,16 @@ case "${1:-}" in
 esac
 GIT=0; command -v git >/dev/null && git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 && GIT=1
 
+same() {  # same A B: the two files hold the same bytes (cmp, which some minimal systems lack, else
+          # sha256sum, else python3)
+  if command -v cmp >/dev/null 2>&1; then cmp -s -- "$1" "$2"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]
+  else python3 -c 'import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))' "$1" "$2"
+  fi
+}
 ours() {  # ours NAME FILE: is FILE a NineLives version of config/NAME?
-  [ -e "$SRC/$1" ] && cmp -s "$SRC/$1" "$2" && return 0
+  [ -e "$SRC/$1" ] && same "$SRC/$1" "$2" && return 0
   [ "$GIT" = 1 ] || return 1
   local h; h="$(git hash-object -- "$2")"
   git -C "$REPO" log --all --format= --raw --no-abbrev -- "config/$1" | awk '{print $4}' | grep -xF "$h" >/dev/null
@@ -70,7 +78,7 @@ if [ -n "$wavs" ]; then
   python3 "$REPO/scripts/make-sounds.py" --wav "$WAVS" >/dev/null 2>&1 || true
   while IFS= read -r w; do
     [ -n "$w" ] || continue
-    if cmp -s "$WAVS/$(basename "$w")" "$w"; then act "remove  sounds/$(basename "$w")" rm -f -- "$w"; removed=$((removed + 1))
+    if same "$WAVS/$(basename "$w")" "$w"; then act "remove  sounds/$(basename "$w")" rm -f -- "$w"; removed=$((removed + 1))
     else echo "  keep    sounds/$(basename "$w")   (changed since it was installed: yours now)"; kept=$((kept + 1)); fi
   done <<< "$wavs"
 fi
