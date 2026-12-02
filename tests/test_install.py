@@ -280,6 +280,25 @@ class NoCmp(Uninstall):
     def test_cmp_is_really_gone(self):
         self.assertFalse(os.path.exists(os.path.join(self.bin, "cmp")))
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_files_it_cant_read_are_never_the_same(self):
+        for script in (INSTALL, UNINSTALL):
+            with open(script, encoding="utf-8") as f:
+                src = f.read()
+            func = src[src.index("same() {"):src.index("\n}\n", src.index("same() {")) + 3]
+            a, b = os.path.join(self.tmp.name, "a"), os.path.join(self.tmp.name, "b")
+            for p in (a, b):
+                with open(p, "w") as f:
+                    f.write("x")
+                os.chmod(p, 0)
+            try:
+                r = subprocess.run(["bash", "-c", func + 'same "$1" "$2"', "-", a, b],
+                                   env=dict(os.environ, PATH=self.bin), capture_output=True)
+            finally:
+                for p in (a, b):
+                    os.chmod(p, 0o600)
+            self.assertNotEqual(r.returncode, 0, script)
+
     def test_a_second_install_changes_nothing(self):
         out = self.run_script(INSTALL)
         self.assertIn("same    tab_bar.py", out)

@@ -27,7 +27,8 @@ same() {  # same A B: the two files hold the same bytes (cmp, which some minimal
           # sha256sum, else python3)
   if command -v cmp >/dev/null 2>&1; then cmp -s -- "$1" "$2"
   elif command -v sha256sum >/dev/null 2>&1; then
-    [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]
+    local a b                    # (a file it can't read is never "the same")
+    a="$(sha256sum < "$1")" && b="$(sha256sum < "$2")" && [ -n "$a" ] && [ "$a" = "$b" ]
   else python3 -c 'import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))' "$1" "$2"
   fi
 }
