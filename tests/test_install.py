@@ -243,6 +243,68 @@ class KittyAppBundle(unittest.TestCase):
                 self.assertEqual(f.read().split(), ["--version", "+runpy"])
 
 
+def path_without(*names):
+    """A folder of links to every program on PATH except `names`, for a PATH as on a minimal system
+    (some minimal containers have no cmp). The caller removes it."""
+    d = tempfile.mkdtemp()
+    for folder in os.environ["PATH"].split(os.pathsep):
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            continue
+        for n in entries:
+            src, dst = os.path.join(folder, n), os.path.join(d, n)
+            if n not in names and not os.path.lexists(dst) and os.access(src, os.X_OK) and not os.path.isdir(src):
+                os.symlink(src, dst)
+    return d
+
+
+class NoCmp(Uninstall):
+    """Without cmp (diffutils): install.sh still sees an unchanged file as the same, and uninstall.sh
+    still knows its own files. Every Uninstall test again, plus a second install."""
+    def setUp(self):
+        self.bin = path_without("cmp")
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        import shutil
+        shutil.rmtree(self.bin, ignore_errors=True)
+
+    def run_script(self, script, *args):
+        e = dict(os.environ, KITTY_CONFIG_DIRECTORY=self.dest, PATH=self.bin)
+        r = subprocess.run(["bash", script, *args], env=e, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_cmp_is_really_gone(self):
+        self.assertFalse(os.path.exists(os.path.join(self.bin, "cmp")))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_files_it_cant_read_are_never_the_same(self):
+        for script in (INSTALL, UNINSTALL):
+            with open(script, encoding="utf-8") as f:
+                src = f.read()
+            func = src[src.index("same() {"):src.index("\n}\n", src.index("same() {")) + 3]
+            a, b = os.path.join(self.tmp.name, "a"), os.path.join(self.tmp.name, "b")
+            for p in (a, b):
+                with open(p, "w") as f:
+                    f.write("x")
+                os.chmod(p, 0)
+            try:
+                r = subprocess.run(["bash", "-c", func + 'same "$1" "$2"', "-", a, b],
+                                   env=dict(os.environ, PATH=self.bin), capture_output=True)
+            finally:
+                for p in (a, b):
+                    os.chmod(p, 0o600)
+            self.assertNotEqual(r.returncode, 0, script)
+
+    def test_a_second_install_changes_nothing(self):
+        out = self.run_script(INSTALL)
+        self.assertIn("same    tab_bar.py", out)
+        self.assertNotIn("update", out)
+
+
 def kitty_conf(os_name, *names):
     """Options from config/kitty.conf as kitty itself reads it on os_name ("linux" or "macos"), by
     kitty's own parser (kitty +runpy). None when there is no kitty 0.50+ here."""

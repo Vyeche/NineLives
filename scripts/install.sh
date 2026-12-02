@@ -27,6 +27,15 @@ OLD_KITTY=""
 KEEP="${NL_KEEP_BACKUPS:-3}"
 case "$KEEP" in all) ;; *[!0-9]*|""|0) echo "NL_KEEP_BACKUPS: a number from 1, or all" >&2; exit 2 ;; esac
 pruned=0
+same() {  # same A B: the two files hold the same bytes (cmp, which some minimal systems lack, else
+          # sha256sum, else python3)
+  if command -v cmp >/dev/null 2>&1; then cmp -s -- "$1" "$2"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    local a b                    # (a file it can't read is never "the same")
+    a="$(sha256sum < "$1")" && b="$(sha256sum < "$2")" && [ -n "$a" ] && [ "$a" = "$b" ]
+  else python3 -c 'import filecmp, sys; sys.exit(not filecmp.cmp(sys.argv[1], sys.argv[2], shallow=False))' "$1" "$2"
+  fi
+}
 prune() {  # prune DEST-FILE [PENDING]: delete its own backups (<file>.bak-YYYYMMDD-HHMMSS) except the
   # newest $KEEP and the very oldest (likely your config from before NineLives). PENDING=1 in a dry
   # run counts the backup this update would make.
@@ -63,7 +72,7 @@ changed=0
 while IFS= read -r f; do          # every file, sounds/ included (not __pycache__)
   name="${f#"$SRC"/}"
   dest="$DEST/$name"
-  if [ -e "$dest" ] && cmp -s "$f" "$dest"; then
+  if [ -e "$dest" ] && same "$f" "$dest"; then
     echo "  same    $name"
     prune "$dest"
     continue
@@ -87,7 +96,7 @@ if [ "$(uname -s)" = Darwin ]; then
   if python3 "$REPO/scripts/make-sounds.py" --wav "$WAVS" >/dev/null; then
     for f in "$WAVS"/*.wav; do
       name="sounds/$(basename "$f")"; dest="$DEST/$name"
-      if [ -e "$dest" ] && cmp -s "$f" "$dest"; then echo "  same    $name"; prune "$dest"; continue; fi
+      if [ -e "$dest" ] && same "$f" "$dest"; then echo "  same    $name"; prune "$dest"; continue; fi
       changed=$((changed + 1))
       pending=0
       if [ -e "$dest" ]; then
