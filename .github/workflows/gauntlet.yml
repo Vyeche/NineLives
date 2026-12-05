@@ -53,7 +53,7 @@ env:
 
 jobs:
   lint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -70,7 +70,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -color
 
   quick:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
 
   kitty:
     needs: quick
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30   # ci-apt.sh may need three tries (up to ~14 min) on a slow mirror
     permissions:
       contents: read
@@ -162,7 +162,7 @@ jobs:
   required:
     if: always()
     needs: [lint, quick, kitty, macos]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
     steps:

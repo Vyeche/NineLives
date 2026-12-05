@@ -1,0 +1,6 @@
+# actionlint's settings (the Gauntlet's lint job). actionlint 1.7.12, the newest release, doesn't know
+# GitHub's ubuntu-26.04 runner label yet; declaring it here keeps runs-on: ubuntu-26.04 from failing
+# the lint. Drop the entry once a pinned actionlint lists the label itself.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

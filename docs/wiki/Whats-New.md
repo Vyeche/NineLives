@@ -3,6 +3,9 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-12-05
+- **Checks ready for Ubuntu 26.04:** `check.sh`'s live process lookup failed there, though agent marks work: its stand-in agent was `sleep` under the name `claude`, and Ubuntu 26.04's `sleep` (uutils, written in Rust) won't run under a name that isn't its own, so it quit at once and left no agent to find. The stand-in is now `bash` under that name. NineLives itself reads `/proc` directly and never runs coreutils to find agents, so the sidebar's marks were never affected. The Gauntlet's lint also accepts the `ubuntu-26.04` runner label, which actionlint 1.7.12 doesn't know yet (`.github/actionlint.yaml`).
+
 ## 2026-11-30
 - **Fix: a big Nine hid the end of a tab's tooltip.** Right-clicking a tab near the bottom of the sidebar, with Nine on the floor at a large size, opened the tooltip over the cat's rows, and the cat was drawn over its last lines (the branch, the time, *click anywhere to close*). The tooltip now opens above that tab when the rows below it run into the floor, so every line stays readable; higher up it still opens below the tab, as before.
 - **For the v1.6 Short:** `tools/short/` records a new Short about what's new since v1.5 (typing in the search field, Nine's right-click menu, the bubble that keeps still while Nine climbs, a tab's marks explained, the space between tabs) and shows every click as a ring on the window and in the close-up (two rings for a right-click). `compose_short.py` also writes a 9:16 and a 16:9 cover and an English captions file (`--thumb`, `--thumb-wide`, `--srt`), and `--cut v15` still makes the first Short. `capture.sh` won't start while someone else is using the test kitty.
