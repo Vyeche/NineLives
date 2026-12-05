@@ -7,8 +7,8 @@ and on Linux the real /proc:
 --mac-path takes tab_bar.py's macOS branch on any system (kitty.child exists on Linux too, where it
 reads /proc), so check.sh tries that branch against real processes on Linux as well.
 
-It starts bash in a terminal of its own (a pty, as kitty does) running a fake agent (sleep under
-the name claude) and checks that tab_bar.py finds the agent below the bash that leads the
+It starts bash in a terminal of its own (a pty, as kitty does) running a fake agent (bash under
+the name claude, in a sleep) and checks that tab_bar.py finds the agent below the bash that leads the
 terminal's foreground process group, as it must for a tab kitty-relaunch.sh reopened. Prints one
 line per check; exits 1 if any failed. scripts/check.sh runs it on Linux, scripts/check-macos.sh on
 the Gauntlet's macOS runner. (Not a unittest module: it needs kitty's Python, not python3.)
@@ -93,12 +93,17 @@ if "--mac-path" in sys.argv[1:]:
     tb.IS_MACOS = True
     print("      (tab_bar.py's macOS branch, through kitty.child)")
 with tempfile.TemporaryDirectory() as tmp:
-    claude = os.path.join(tmp, "claude")
-    os.symlink(shutil.which("sleep"), claude)            # a fake agent: sleep, named claude
     bash = shutil.which("bash") or "/bin/bash"
+    # a fake agent: bash under the name claude, waiting in a sleep (`claude -c 'sleep 60; :'`; the
+    # `; :` keeps bash from exec'ing sleep in its place). Not sleep itself under that name: Ubuntu
+    # 26.04's sleep is uutils, which won't run under a name that isn't its own ("Security
+    # violation: Requested utility `claude` does not match executable name") and exits at once,
+    # leaving no agent to find.
+    claude = os.path.join(tmp, "claude")
+    os.symlink(bash, claude)
 
     # a restored tab: bash leads the foreground group, the agent runs below it in the same group
-    pid, fd = in_terminal([bash, "-c", f"'{claude}' 60; :"])
+    pid, fd = in_terminal([bash, "-c", f"'{claude}' -c 'sleep 60; :'; :"])
     try:
         w = window(pid, fd)
         got = until(lambda: os.tcgetpgrp(fd), pid)
@@ -113,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # a background job (its own group: job control is on while it starts) is not what the tab
     # shows; bash leads the foreground again (job control off) with a non-agent below it
-    pid, fd = in_terminal([bash, "-c", f"set -m; '{claude}' 15 & set +m; sleep 60; :"])
+    pid, fd = in_terminal([bash, "-c", f"set -m; '{claude}' -c 'sleep 15; :' & set +m; sleep 60; :"])
     try:
         w = window(pid, fd)
         until(lambda: os.path.basename((tb._proc_argv(pid) or [""])[0]), "bash")
