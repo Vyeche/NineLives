@@ -458,6 +458,30 @@ class Drawing(SettingsCase):
         self.assertIn("restart kitty · ↑", out.split("\r\n")[s.TOP - 2])
 
 
+class Header(SettingsCase):
+    """_header: the title's right side, kitty's version and the config folder as ~/ (render draws it)."""
+
+    def test_the_version_and_a_config_folder_under_home(self):
+        with mock.patch("subprocess.run") as run:
+            run.return_value.stdout = "kitty 0.51.6 (6f00b1f5)\n"
+            self.assertEqual(self.s._header(self.conf), "kitty 0.51.6 · ~/kitty")
+        self.assertEqual(run.call_args.args[0], ["kitty", "--version"])
+
+    def test_without_a_version_only_the_folder_shows(self):
+        for fail in (FileNotFoundError("kitty"), subprocess.TimeoutExpired("kitty", 5)):
+            with mock.patch("subprocess.run", side_effect=fail):
+                self.assertEqual(self.s._header(self.conf), "~/kitty")
+        with mock.patch("subprocess.run") as run:            # no number in what it printed
+            run.return_value.stdout = "kitty\n"
+            self.assertEqual(self.s._header(self.conf), "~/kitty")
+
+    def test_a_folder_outside_home_and_home_itself(self):
+        with mock.patch("subprocess.run") as run:
+            run.return_value.stdout = "kitty 0.51.4\n"
+            self.assertEqual(self.s._header("/w/proj/kitty"), "kitty 0.51.4 · /w/proj/kitty")
+            self.assertEqual(self.s._header(os.path.expanduser("~")), "kitty 0.51.4 · ~")
+
+
 class EditAndToggle(SettingsCase):
     def test_edit_asks_kitty_for_its_editor(self):
         os.environ["KITTY_LISTEN_ON"] = "fd:7"
