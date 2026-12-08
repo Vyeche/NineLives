@@ -317,5 +317,28 @@ class RelaunchStatus(unittest.TestCase):
         self.assertNotIn(MARK, out[0])
 
 
+class Helpers(unittest.TestCase):
+    def test_folder_like_recognizes_prompt_folders_and_rejects_commands(self):
+        for title in (
+            "",
+            "   ",
+            "~/proj",
+            "/var/log",
+            "…/sub",
+            "prodbox: ~/proj",
+            "[prodbox] /tmp",
+            "alice@prodbox:~/app",
+        ):
+            self.assertTrue(ct.folder_like(title), title)
+
+        for title in ("make test", "✳ Fix the login bug", "python3 -m pytest"):
+            self.assertFalse(ct.folder_like(title), title)
+
+    def test_sanitize_strips_control_chars_and_collapses_whitespace(self):
+        self.assertEqual(ct.sanitize("  git\x07   push   origin  "), "git push origin")
+        self.assertEqual(ct.sanitize("a\t\nb"), "ab")
+        self.assertEqual(ct.sanitize(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()
