@@ -2,9 +2,17 @@
   "projectName": "NineLives",
   "projectOwner": "Vyeche",
   "repoType": "github",
-  "files": ["README.md"],
+  "files": [
+    "README.md"
+  ],
   "imageSize": 64,
   "commit": false,
   "contributorsPerLine": 7,
-  "contributors": []
+  "contributors": [],
+  "types": {
+    "mentoring": {
+      "symbol": "🎓",
+      "description": "Mentoring"
+    }
+  }
 }
