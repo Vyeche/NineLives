@@ -66,6 +66,11 @@ second pair of eyes.
 settings are in `.coderabbit.yaml`, which points it at the rules in AGENTS.md and PRODUCT.md. Reply
 to a comment with `@coderabbitai` to ask it something. Its review is advice: the maintainer decides.
 
+## Credit
+The README's Contributors list is kept by the [All Contributors](https://allcontributors.org) bot. A
+maintainer adds you by commenting `@all-contributors please add @name for code, doc` (or test, ideas,
+design…) on an issue or pull request, and the bot opens a pull request for it.
+
 ## Style
 - Plain, friendly, short words in everything people read (docs, tips, messages).
 - Keep README, the wiki (`docs/wiki/`, with a line in `Whats-New.md`), the F1 sheet

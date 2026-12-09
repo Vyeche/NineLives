@@ -120,9 +120,19 @@ class OddThings(unittest.TestCase):
                                                    "      - run: git fetch origin\n")
         hits = self.hits("workflows pin every action")
         self.assertIn(".github/workflows/a.yml:5: actions/checkout@v4 isn't pinned to a full commit SHA", hits)
-        self.assertIn(".github/workflows/a.yml: pull_request_target (only tripwire.yml may use it)", hits)
+        self.assertIn(".github/workflows/a.yml: pull_request_target (only tripwire.yml and welcome.yml may use it)", hits)
         self.assertIn(".github/workflows/tripwire.yml: checks out code (git fetch) under pull_request_target", hits)
         self.assertFalse([h for h in hits if "./local" in h])
+
+    def test_the_welcome_note_may_use_pull_request_target_but_never_check_out(self):
+        pin = "actions/first-interaction@" + "1" * 40
+        self.put(".github/workflows/welcome.yml", "on: pull_request_target\njobs:\n  j:\n    steps:\n"
+                                                  f"      - uses: {pin}\n")
+        self.assertEqual(self.hits("workflows pin every action"), [])
+        self.put(".github/workflows/welcome.yml", "on: pull_request_target\njobs:\n  j:\n    steps:\n"
+                                                  f"      - uses: {pin}\n      - run: gh pr checkout 1\n")
+        self.assertEqual(self.hits("workflows pin every action"),
+                         [".github/workflows/welcome.yml: checks out code (gh pr checkout) under pull_request_target"])
 
 
 if __name__ == "__main__":

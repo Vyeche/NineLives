@@ -3,6 +3,9 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-12-09
+- **For contributors: a welcome note, a security score and clearer reporting.** Your first issue or pull request gets a short welcome with what helps (the Welcome workflow; it only posts a comment and never runs the pull request's code). OpenSSF Scorecard rates the repository's security habits every week, Release Drafter keeps a draft of the next release's notes, and the README shows a row of badges (licence, checks, CodeQL, Scorecard, Renovate, CodeRabbit, release, Sponsor). [SECURITY.md](https://github.com/Vyeche/NineLives/blob/main/SECURITY.md) now asks for vulnerabilities only through private reporting, and says how disclosure works: an answer within 7 days, a plan within 14, a fix aimed for within 90, then an advisory that credits you.
+
 ## 2026-12-05
 - **Checks ready for Ubuntu 26.04:** `check.sh`'s live process lookup failed there, though agent marks work: its stand-in agent was `sleep` under the name `claude`, and Ubuntu 26.04's `sleep` (uutils, written in Rust) won't run under a name that isn't its own, so it quit at once and left no agent to find. The stand-in is now `bash` under that name. NineLives itself reads `/proc` directly and never runs coreutils to find agents, so the sidebar's marks were never affected. The Gauntlet's lint also accepts the `ubuntu-26.04` runner label, which actionlint 1.7.12 doesn't know yet (`.github/actionlint.yaml`).
 
