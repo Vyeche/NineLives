@@ -202,9 +202,12 @@ report("scripts stay per user (no sudo, no download piped into a shell, no syste
        "everything lives under ~/.config, ~/.cache and ~/.local/share")
 
 # 6. Workflows: every action pinned to a full commit SHA (./ actions are the repo's own), and
-#    pull_request_target (which runs with the repo's secrets) only in the Tripwire, which never checks
-#    out or runs a pull request's code.
+#    pull_request_target (which runs with the repo's secrets) only in the Tripwire and the welcome note,
+#    which never check out or run a pull request's code.
 hits = []
+# the Tripwire reads file names and labels; the welcome note posts a comment (a fork's PR gets no token
+# that may comment otherwise). Neither may check out code.
+PULL_REQUEST_TARGET_OK = {".github/workflows/tripwire.yml", ".github/workflows/welcome.yml"}
 checkout = re.compile(r"actions/checkout|\bgit\s+(clone|checkout|fetch|pull|switch|worktree)\b"
                       r"|\bgh\s+(pr\s+checkout|repo\s+clone)\b|pull_request\.head\.(sha|ref)|\bhead_ref\b")
 for f in text:
@@ -217,8 +220,8 @@ for f in text:
             hits.append(f"{f}:{n}: {m.group(2)} isn't pinned to a full commit SHA")
     code = "\n".join(l for l in text[f].splitlines() if not l.lstrip().startswith("#"))
     if "pull_request_target" in code:
-        if f != ".github/workflows/tripwire.yml":
-            hits.append(f"{f}: pull_request_target (only tripwire.yml may use it)")
+        if f not in PULL_REQUEST_TARGET_OK:
+            hits.append(f"{f}: pull_request_target (only tripwire.yml and welcome.yml may use it)")
         elif checkout.search(code):
             hits.append(f"{f}: checks out code ({checkout.search(code).group()}) under pull_request_target")
 report("workflows pin every action and keep pull request code away from secrets", hits,

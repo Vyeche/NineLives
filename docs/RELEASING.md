@@ -111,7 +111,9 @@ Work happens in the private workbench; GitHub mirrors it.
    `@coderabbitai review` (CodeRabbit only reviews by itself once the repo has 10 stars). Answer its
    findings.
 4. **Merge** once the Gauntlet's `required` check is green. Write the release notes to `notes.md`
-   (what changed for users, how to update), then on `main`:
+   (what changed for users, how to update); Release Drafter keeps a draft of the next release on the
+   Releases page, built from the merged pull requests' titles and labels, as a starting point. Then on
+   `main` (and delete Release Drafter's draft afterwards; it starts a new one on the next merge):
    `gh release create vX.Y.Z --target main --title "NineLives X.Y.Z" --notes-file notes.md`, and tag
    the same workbench commit `vX.Y.Z`. Publish the wiki if docs changed.
 5. **Announce** every release (no "Generated with" footers):

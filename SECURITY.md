@@ -47,7 +47,10 @@ Realistic problems we want to hear about:
   bugs (semgrep's security rules) and dependencies with known holes (trivy). It reports; findings are
   read and fixed by hand.
 - **On GitHub:** for every pull request the Gauntlet runs `scripts/check.sh` on Linux (unit tests, a
-  hidden test kitty, the restart) and `scripts/check-macos.sh` on macOS, and CodeQL scans the code.
+  hidden test kitty, the restart) and `scripts/check-macos.sh` on macOS, and the Tripwire holds a
+  pull request from outside the project that changes the files guarding the checks until a maintainer
+  has looked. Also on: CodeQL code scanning, [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Vyeche/NineLives),
+  Dependabot security updates (and pinned-action updates), and secret scanning with push protection.
 
 ## Supported versions
 
@@ -58,23 +61,27 @@ Realistic problems we want to hear about:
 
 ## Reporting a vulnerability
 
-**Preferred: report it privately** through GitHub's private vulnerability reporting:
-[Security → Report a vulnerability](../../security/advisories/new). Only the maintainer sees it.
-
-If you're comfortable with it being public (for example a low-risk hardening idea), a normal
-[issue](../../issues) is fine too.
+**Report it privately** through GitHub's private vulnerability reporting:
+[Security → Report a vulnerability](https://github.com/Vyeche/NineLives/security/advisories/new).
+Only the maintainer sees it. Please don't open a public issue, discussion or pull request about a
+vulnerability before it's fixed.
 
 Please include:
 - your kitty version (`kitty --version`) and the output of `ninelives` (run it in kitty);
 - the steps to reproduce: the tab title, folder name or file that triggers it, and the commands you ran;
 - for restart problems, the relevant lines of `~/.cache/ninelives/kitty-relaunch.log`.
 
-## What to expect
+## How disclosure works
 
-- A first answer within a week.
-- A fix in the next release, with a regression test, and a GitHub security advisory when it
-  affects users.
-- Credit in the advisory and in the release notes, unless you'd rather not be named.
+1. **Within 7 days:** we acknowledge your report.
+2. **Within 14 days:** we confirm the problem (or explain why we don't think it is one) and agree a
+   plan and a timeline with you.
+3. **Within 90 days:** we aim to release a fix, with a regression test.
+4. **Then:** we publish a GitHub Security Advisory (with a CVE when one applies) that credits you,
+   unless you'd rather not be named, and mention it in the release notes.
+
+Until the advisory is out, this is coordinated disclosure: please keep the details private, and
+we'll keep you posted at each step.
 
 ## Out of scope
 

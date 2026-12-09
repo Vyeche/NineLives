@@ -1,6 +1,13 @@
 # NineLives
 
+[![License](https://img.shields.io/github/license/Vyeche/NineLives)](LICENSE)
+[![checks](https://github.com/Vyeche/NineLives/actions/workflows/gauntlet.yml/badge.svg?branch=main)](https://github.com/Vyeche/NineLives/actions/workflows/gauntlet.yml)
+[![CodeQL](https://github.com/Vyeche/NineLives/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Vyeche/NineLives/security/code-scanning)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Vyeche/NineLives/badge)](https://scorecard.dev/viewer/?uri=github.com/Vyeche/NineLives)
+[![dependencies: Renovate](https://img.shields.io/badge/dependencies-Renovate-1f6feb)](renovate.json)
 [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Vyeche/NineLives?utm_source=oss&utm_medium=github&utm_campaign=Vyeche%2FNineLives&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+[![release](https://img.shields.io/github/v/release/Vyeche/NineLives?include_prereleases&sort=semver)](https://github.com/Vyeche/NineLives/releases)
+[![Sponsor](https://img.shields.io/github/sponsors/Vyeche?label=Sponsor&logo=GitHub)](https://github.com/sponsors/Vyeche)
 [![security scan: gitleaks · semgrep · trivy](docs/badges/security-scan.svg)](SECURITY.md#how-the-code-is-checked)
 
 A [kitty](https://sw.kovidgoyal.net/kitty/) terminal setup for watching many AI coding sessions at

@@ -4,11 +4,11 @@
 # The checks live in those files, so without this a pull request could switch them off in the same
 # change. Pull requests from the project (OWNER, MEMBER, COLLABORATOR) pass at once.
 #
-# Why pull_request_target here (and only here): it runs this file as it is on main, so a pull request
-# can't edit the tripwire away. That trigger is only safe because this job never checks out or runs
-# the pull request's code: it reads the list of changed file names and the labels, with a read-only
-# token. Keep it that way (check.sh fails if any other workflow uses pull_request_target, or if this
-# one gains a checkout).
+# Why pull_request_target here: it runs this file as it is on main, so a pull request can't edit the
+# tripwire away. That trigger is only safe because this job never checks out or runs the pull
+# request's code: it reads the list of changed file names and the labels, with a read-only token.
+# Keep it that way (check.sh fails if a workflow other than this one and welcome.yml uses
+# pull_request_target, or if either gains a checkout).
 name: Tripwire
 
 on:
