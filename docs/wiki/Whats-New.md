@@ -3,6 +3,9 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-12-10
+- **Fix: the search row no longer looks cut off at the top.** When the window's height wasn't a whole number of rows, kitty split the spare few pixels between the top and the bottom of the sidebar, so a thin darker strip ran above the search row and its light band looked clipped (light theme mostly; in the dark one it was there too, just harder to see). The sidebar's rows now start right at the top and the spare pixels all go under the cat, in the sidebar's colour.
+
 ## 2026-12-09
 - **For contributors: issues and pull requests start in plain words.** The issue forms and the pull request template now open with a sentence anyone can follow, what kind of change it is (bug fix, new feature, improvement, docs, maintenance or security), who will notice it and why, and leave the technical details for the end. [CONTRIBUTING](https://github.com/Vyeche/NineLives/blob/main/CONTRIBUTING.md#writing-an-issue-or-a-pull-request) explains the order, and AI agents follow it too. Renovate's update requests say in plain words that they're routine.
 - **Checks: a slow pattern made fast.** The "Odd things" check (`scripts/odd-things.py`), which stops scripts writing into system folders, used a pattern that could take hours on a line full of `>>` redirects (CodeQL alert py/redos). A redirect's target can no longer start with `>`, so each line is read one way only, and a test feeds it such a line.
