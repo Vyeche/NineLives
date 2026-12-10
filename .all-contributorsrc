@@ -8,7 +8,26 @@
   "imageSize": 64,
   "commit": false,
   "contributorsPerLine": 7,
-  "contributors": [],
+  "contributors": [
+    {
+      "login": "mir-ashiq",
+      "name": "mir-ashiq",
+      "avatar_url": "https://avatars.githubusercontent.com/u/128612922?v=4",
+      "profile": "https://github.com/mir-ashiq",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "RajGahoi",
+      "name": "RajGahoi",
+      "avatar_url": "https://avatars.githubusercontent.com/u/191273099?v=4",
+      "profile": "https://github.com/RajGahoi",
+      "contributions": [
+        "code"
+      ]
+    }
+  ],
   "types": {
     "mentoring": {
       "symbol": "🎓",

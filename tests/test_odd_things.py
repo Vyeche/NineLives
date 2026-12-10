@@ -113,6 +113,16 @@ class OddThings(unittest.TestCase):
                          ["scripts/p.sh:2: sudo", "scripts/p.sh:3: a download run by a shell",
                           "scripts/p.sh:5: a system folder", "scripts/p.sh:6: a system folder"])
 
+    def test_a_long_hostile_line_takes_no_time(self):
+        # Each ' >>!' could split as '>>' + '!' or '>' + '>!' in the old copy pattern: 2^n tries
+        # (CodeQL py/redos). 40 of them took hours; now the whole check stays well under a second.
+        import time
+        self.put("scripts/q.sh", "#!/bin/sh\ncp a /etc" + " >>!" * 40 + " x\n"
+                                 "cp b /etc" + "\t>>!" * 40 + "\tx\n", 0o755)
+        start = time.monotonic()
+        self.assertEqual(self.hits("scripts stay per user"), [])
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_workflows_pin_actions_and_keep_pr_code_away(self):
         self.put(".github/workflows/a.yml", "on: pull_request_target\njobs:\n  j:\n    steps:\n"
                                             "      - uses : actions/checkout@v4\n      - uses: ./local\n")

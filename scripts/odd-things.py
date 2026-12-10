@@ -181,9 +181,10 @@ rules = [(re.compile(r"(^|[;&|({`]|\$\()\s*sudo\b|\b(then|else|do|if|elif|while|
                      r"|\b(ba|z|da|k)?sh\b[^#\n]*(<\(|\$\()\s*(curl|wget)\b"), "a download run by a shell"),
          # a write into a system folder: a redirect, a command that writes to every path it's given, or
          # the destination (the last operand) of a copy; reading from /etc into $HOME is fine
+         # (a redirect's target can't start with '>', so '>>x' parses one way only: CodeQL py/redos)
          (re.compile(r"([0-9&]?>>?\|?)\s*[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
                      r"|\b(tee|touch|mkdir|chmod|chown|rm|truncate|mv)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/|[\"'\s;]|$)"
-                     r"|\b(cp|install|ln|rsync)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/[^\s;&|#>]*)?[\"']?(\s+[0-9&]?>>?\s*\S+)*\s*($|[;&|#])"
+                     r"|\b(cp|install|ln|rsync)\b[^#;&|\n]*\s[\"']?/(etc|usr|opt|var|boot)(/[^\s;&|#>]*)?[\"']?(\s+[0-9&]?>>?\s*[^\s>]\S*)*\s*($|[;&|#])"
                      r"|\bdd\b[^#;&|\n]*\bof=[\"']?/(etc|usr|opt|var|boot)\b"), "a system folder")]
 hits = []
 for f in shells:

@@ -164,6 +164,20 @@ star, a real bug report or telling a colleague helps just as much.
 Thank you to everyone who has helped NineLives, with code, docs, testing or ideas:
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mir-ashiq"><img src="https://avatars.githubusercontent.com/u/128612922?v=4?s=64" width="64px;" alt="mir-ashiq"/><br /><sub><b>mir-ashiq</b></sub></a><br /><a href="https://github.com/Vyeche/NineLives/commits?author=mir-ashiq" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/RajGahoi"><img src="https://avatars.githubusercontent.com/u/191273099?v=4?s=64" width="64px;" alt="RajGahoi"/><br /><sub><b>RajGahoi</b></sub></a><br /><a href="https://github.com/Vyeche/NineLives/commits?author=RajGahoi" title="Code">💻</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
 <!-- ALL-CONTRIBUTORS-LIST:END -->
 
 ## License
