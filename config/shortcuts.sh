@@ -90,6 +90,7 @@ s 3 "⚠" "needs you"           "Permission prompt or question: amber block, pul
 s 1 "✗" "error"               "Something failed"
 k "‖  /  •"                 "Paused  /  new output in a background tab"
 k "3m  /  1h05"             "Right of the folder: how long it has been working / waiting / done"
+k "webapp  /  code/"        "A tab named after its folder shows only where that folder is under it"
 k "click the cat"           "Nine, in the sidebar: what needs you (Go there), quest, tip; drag it about (kitty-cat talk/sounds)"
 k "Ctrl+Alt+M"              "Mute / unmute the sounds (kitty-sounds plays each one)" mute
 h "Learn as you go"

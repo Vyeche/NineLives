@@ -2,6 +2,7 @@
 """Unit tests for config/tab-finder.py (search tabs, jump to the tab waiting for you). Fake
 `kitty @ ls` data, no kitty needed:  python3 tests/test_tab_finder.py"""
 import importlib.util
+import json
 import os
 import re
 import unittest
@@ -210,12 +211,93 @@ class Search(unittest.TestCase):
     def test_keys_split_a_burst(self):
         self.assertEqual(list(tf.keys("\x1b[B\x1b[Bab\x1b[Z\x1b")), ["\x1b[B", "\x1b[B", "a", "b", "\x1b[Z", "\x1b"])
 
+    def test_joiners_and_variation_selectors_take_no_cell(self):
+        self.assertEqual(tf.cells("a\u200db"), 2)                  # a zero-width joiner
+        self.assertEqual(tf.cells("e\u0301"), 1)                    # a combining accent
+        self.assertEqual(tf.cells("\U0001F600\ufe0f"), 2)           # 😀 is wide already
+
+    def test_vs16_makes_a_narrow_character_an_emoji_two_cells_wide(self):
+        # as kitty 0.51 draws them (its wcswidth: "▶️" 2, "❤️" 2, "1️⃣" 2, "▶️"*6 12)
+        self.assertEqual(tf.cells("\u2764\ufe0f"), 2)               # ❤ plus VS16
+        self.assertEqual(tf.cells("\u25b6\ufe0f" * 6), 12)
+        self.assertEqual(tf.cells("1\ufe0f\u20e3"), 2)              # a keycap
+        self.assertEqual(tf._cut("\u25b6\ufe0f" * 6, 6), "\u25b6\ufe0f" * 2 + "…")
+        self.assertEqual(tf._cut("\u25b6\ufe0f" * 6, 6, from_start=True), "…" + "\u25b6\ufe0f" * 2)
+        self.assertEqual(tf._cut("e\u0301" * 9, 4), "e\u0301" * 3 + "…")   # (a mark stays with its letter)
+        tabs = [{"n": 1, "name": "\u25b6\ufe0f" * 40, "folder": "\u2764\ufe0f" * 30, "state": "", "active": True}]
+        import re
+        for cols in (30, 45, 60):
+            for line in tf.draw(tabs, "", 0, cols, 20).split("\r\n"):
+                self.assertLessEqual(tf.cells(re.sub("\x1b\\[[0-9;]*m", "", line)), cols, (cols, line))
+
+    def test_a_long_text_is_cut_quickly_and_to_width(self):
+        import time
+        start = time.monotonic()
+        out = tf._cut("x" * 50000, 30)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(out, "x" * 29 + "…")
+        self.assertEqual(tf._cut("abcdef", 4, from_start=True), "…def")
+        self.assertEqual(tf._cut("日本語テキスト", 6), "日本…")       # wide characters: 2 cells each
+
+    def test_a_blank_title_without_command_title_does_not_crash(self):
+        saved = tf._ct
+        tf._ct = None
+        try:
+            w = {"title": "   ", "last_reported_cmdline": ""}
+            self.assertEqual(tf.shown_title("   ", [w], w), "   ")
+        finally:
+            tf._ct = saved
+
     def test_rows_fit_the_width(self):
         tabs = [{"n": 1, "name": "日本語 " * 20, "folder": "a-very-long-client-name/inner", "state": "done",
                  "active": True}]
         lines = tf.draw(tabs, "", 0, 60, 20).split("\r\n")[5:]
         import re
         self.assertTrue(all(tf.cells(re.sub("\x1b\\[[0-9;]*m", "", l)) <= 60 for l in lines), lines)
+
+
+class Resize(unittest.TestCase):
+    """The search box redraws when its pane is resized, with no key pressed, and gives the old
+    SIGWINCH handler back when it closes."""
+    def test_a_resize_redraws_without_a_key_and_exit_restores_the_handler(self):
+        import io
+        import pty
+        import signal
+        from unittest import mock
+        size = [os.terminal_size((60, 20))]
+        drawn, seen = [], []
+        real_draw = tf.draw
+
+        def draw(tabs, query, sel, cols, lines, mode=0):
+            drawn.append((cols, lines))
+            return real_draw(tabs, query, sel, cols, lines, mode)
+
+        def read(fd, n):                                # waiting for a key, the pane grows; then Esc
+            size[0] = os.terminal_size((100, 30))
+            signal.raise_signal(signal.SIGWINCH)
+            seen.extend(drawn)
+            return b"\x1b"
+
+        def before(*_):
+            pass
+        master, slave = pty.openpty()
+        old = signal.signal(signal.SIGWINCH, before)
+        try:
+            stdin = mock.Mock(fileno=lambda: slave)
+            with mock.patch.object(tf, "kitty", lambda *a: json.dumps(ls(tab(win(), active=True)))), \
+                    mock.patch.object(tf, "draw", draw), mock.patch.object(tf.sys, "stdin", stdin), \
+                    mock.patch.object(tf.sys, "stdout", io.StringIO()), \
+                    mock.patch.object(tf.os, "read", read), \
+                    mock.patch.object(tf.os, "get_terminal_size", lambda *a: size[0]), \
+                    mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(tf.QUERY_ENV, None)
+                self.assertEqual(tf.search(), 1)
+            self.assertEqual(seen, [(60, 20), (100, 30)])           # redrawn before any key came
+            self.assertIs(signal.getsignal(signal.SIGWINCH), before)
+        finally:
+            signal.signal(signal.SIGWINCH, old)
+            os.close(master)
+            os.close(slave)
 
 
 if __name__ == "__main__":

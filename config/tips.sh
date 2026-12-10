@@ -12,7 +12,7 @@ _kitty_tips=(
   "Alt+1 … Alt+9 jumps straight to that tab"
   "Ctrl+Shift+Space searches your tabs by name or folder; Enter goes there"
   "Type in Search tabs at the top of the sidebar; Enter shows the matches"
-  "Right-click a tab in the sidebar to see what its marks mean"
+  "Right-click a tab in the sidebar for its whole folder and what its marks mean"
   "Right-click the cat for its menu: talk, meows, size, she or he"
   "Ctrl+Alt+U jumps to the tab waiting for you (press again for the next one)"
   "A git branch other than main shows after the folder: code/api ⌥ fix-parser"

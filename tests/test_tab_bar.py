@@ -7,6 +7,7 @@ temp folder, so nothing touches your real config, badges or speakers. Run:
 The fake kitty leaves out the internals tab_bar.py patches (TabManager, TabBar, …), which also checks
 the promise that it degrades safely when a kitty update renames them.
 """
+import collections
 import importlib.util
 import os
 import random
@@ -390,6 +391,27 @@ class Buttons(TabBarCase):
         self.assertEqual(line1.index("×"), 28)
         other = Draw.strip(self.tb.draw_title(Draw.data(self, b, 2, "other", "/w/x")).split("\n")[0])
         self.assertNotIn("×", other)
+
+    def test_the_close_click_closes_only_the_tab_it_was_pressed_on(self):
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.GLFW_MOUSE_BUTTON_LEFT, fdt.GLFW_PRESS, fdt.GLFW_RELEASE = 0, 1, 2
+        closed = []
+        R = types.SimpleNamespace
+        a, b = R(id=1), R(id=2)
+        tm = R(tab_bar=R(), active_tab=a, os_window_id=1)
+        saved = self.tb._region, self.tb._close_current
+        self.tb._region = lambda *_: ("close",)
+        self.tb._close_current = lambda t: closed.append(t.active_tab.id)
+        try:
+            self.tb._sidebar_click(tm, 5, 5, 0, 1)            # press on tab 1's ×
+            tm.active_tab = b                                  # another tab became current meanwhile
+            self.tb._sidebar_click(tm, 5, 5, 0, 2)
+            self.assertEqual(closed, [])
+            self.tb._sidebar_click(tm, 5, 5, 0, 1)            # a press and release on the same tab
+            self.tb._sidebar_click(tm, 5, 5, 0, 2)
+            self.assertEqual(closed, [2])
+        finally:
+            self.tb._region, self.tb._close_current = saved
 
     def test_clicks_run_actions_without_earning_badges(self):
         ran = []
@@ -853,6 +875,158 @@ class SpaceBetweenTabs(TabBarCase):
         self.tb._space_tabs(b, b.last_laid_out_tabs)
         self.assertEqual(grid[0][0][1], card)
 
+    def lay_out(self, lines, active=2, rows=None):
+        """_lay_out on a fake kitty: the search row (1 line), tabs 1-4 (2 lines; a third for the tab
+        named in kitty.tab_bar._vye_gap_after, as draw_title gives it), "+ New tab" (1 line).
+        kitty's rule: a blank row between entries while they all fit with them, else none.
+        rows (changed between redraws): "plus", "+ New tab"'s lines (2 with the quest line under
+        it); "gap": False when the gap line doesn't come (it can't be had)."""
+        rows = {"plus": 1, "gap": True} if rows is None else rows
+        kt = sys.modules["kitty.tab_bar"]
+        Entry = collections.namedtuple("Entry", "tab_id is_active title")
+        data = (Entry(-2, False, "search"),) + tuple(Entry(i, i == active, f"t{i}") for i in range(1, 5)) \
+            + (Entry(-1, False, "+"),)
+        b, grid = self.bar([(-2, 0, 0)], active=active, lines=lines)
+        b.max_tab_title_lines, b.os_window_id = 3, 1
+        kt.title_cache, kt._vye_gap_titles = {}, None
+        fresh, calls = [list(map(list, row)) for row in grid], []
+
+        def orig(bar, entries, *a, **k):
+            gap = getattr(kt, "_vye_gap_after", None)
+            calls.append(gap)
+            for y, line in enumerate(grid):                  # kitty draws the whole sidebar afresh
+                line[:] = [list(c) for c in fresh[y]]
+            # (kitty keeps each tab's title by its data, kitty.tab_bar.title_cache, and asks
+            # draw_title again only for a tab whose data it hasn't seen)
+            cache = kt.title_cache
+            h = [cache.setdefault(("dd", t, 0, -1), 3 if t.tab_id == gap and rows["gap"] else 2)
+                 if t.tab_id > 0 else rows["plus"] if t.tab_id == -1 else 1 for t in entries]
+            spacing = 1 if sum(h) + len(h) - 1 <= lines else 0
+            R, row, out = types.SimpleNamespace, 0, []
+            for t, n in zip(entries, h):
+                if row + n > lines:
+                    break
+                out.append(R(tab_id=t.tab_id, y=R(start=row, end=row + n - 1)))
+                row += n + spacing
+            bar.tab_extents = out
+            return "drawn"
+        return b, grid, data, orig, calls
+
+    def test_the_current_tab_gets_a_gap_too_when_folded(self):
+        """Folded, the current tab keeps its folder line; with a row to spare it gets a third,
+        blank line, so it doesn't run into the tab under it (the other tabs' folder lines are gaps)."""
+        b, grid, data, orig, calls = self.lay_out(12)
+        r, hidden, fit = self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((r, hidden, fit), ("drawn", 0, True))
+        self.assertEqual(b._vye_gap, "on")
+        self.assertEqual(b._vye_folded, [2, 5, 7, 9])        # tabs 1-4, the current one (2) too
+        self.assertEqual(self.gap_rows(grid), [2, 5, 7, 9])
+        self.assertEqual(str(self.Line(grid[4])), "x" * 31)  # its folder line stays
+        self.assertIsNone(getattr(sys.modules["kitty.tab_bar"], "_vye_gap_after", None))
+        # its kept two-line title was dropped for the second layout, and the three-line one kept
+        cache = sys.modules["kitty.tab_bar"].title_cache
+        self.assertEqual(sorted((k[1].tab_id, v) for k, v in cache.items()), [(1, 2), (2, 3), (3, 2), (4, 2)])
+        calls.clear()                                        # the next redraw: one layout, with the gap
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual(calls, [2])
+        self.assertEqual(b._vye_folded, [2, 5, 7, 9])
+
+    def test_a_row_freed_later_gives_the_current_tab_its_gap(self):
+        # every row taken (the quest line under "+ New tab"): no gap. kitty-quests off takes that
+        # line away and nothing in the layout's key changes: the next redraw still finds the row
+        rows = {"plus": 2, "gap": True}
+        b, grid, data, orig, calls = self.lay_out(11, rows=rows)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None]))
+        rows["plus"] = 1
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [None, 2]))
+        calls.clear()                                        # then one layout a redraw again
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [2]))
+
+    def test_a_memo_from_before_a_reload_is_a_miss(self):
+        # (the bar keeps its memo across a config reload; an older one had no spare-row count)
+        b, grid, data, orig, calls = self.lay_out(12)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        b._vye_gap_memo = (b._vye_gap_memo[0], False)
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [None, 2]))
+
+    def test_a_gap_tried_and_not_had_is_not_tried_every_redraw(self):
+        rows = {"plus": 1, "gap": False}                     # a spare row, but the gap line never comes
+        b, grid, data, orig, calls = self.lay_out(12, rows=rows)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None, 2, None]))
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None]))     # one layout: already tried
+        rows.update(plus=2, gap=True)                        # the row count changed: decide again
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual(calls, [None, 2])
+
+    def test_no_spare_row_no_gap_and_no_tab_hidden_for_one(self):
+        b, grid, data, orig, calls = self.lay_out(10)        # every row taken: as before
+        r, hidden, fit = self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((hidden, fit, b._vye_gap), (0, True, "off"))
+        self.assertEqual(len(b.tab_extents), 6)
+        self.assertEqual(b._vye_folded, [2, 6, 8])
+        self.assertEqual(calls, [None])
+        b, grid, data, orig, calls = self.lay_out(12)        # titles of 2 lines at most: no gap possible
+        b.max_tab_title_lines = 2
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertIsNone(b._vye_gap)
+        self.assertEqual(calls, [None])
+
+    def test_with_kittys_blank_rows_nothing_changes(self):
+        b, grid, data, orig, calls = self.lay_out(20)
+        before = [list(map(list, row)) for row in grid]
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual(calls, [None])
+        self.assertIsNone(b._vye_gap)
+        self.assertIsNone(b._vye_folded)
+        self.assertEqual(grid, before)
+        self.assertEqual([(e.y.start, e.y.end) for e in b.tab_extents if e.tab_id == 2], [(5, 6)])
+
+    def test_draw_title_adds_the_gap_line_for_that_tab_only(self):
+        kt = sys.modules["kitty.tab_bar"]
+        kt._vye_gap_after = 7
+        try:
+            self.assertEqual(self.tb.draw_title({"index": 3, "title": "x", "tab_id": 7}), "  3    x\n\n ")
+            self.assertEqual(self.tb.draw_title({"index": 3, "title": "x", "tab_id": 8}), "  3    x")
+        finally:
+            kt._vye_gap_after = None
+
+    def test_the_cat_shrinks_before_the_current_tab_loses_its_gap(self):
+        """Folded, the cat on the floor leaves a row for the current tab's gap: a smaller cat, else
+        none on the floor (like kitty's blank rows between tabs); and a gap already
+        drawn isn't counted as a row the tabs need when kitty's blank rows would fit again."""
+        R = types.SimpleNamespace
+
+        def bar(lines, gap, on=False):
+            # the search row (3 lines), tabs 1-4 (2 lines; tab 2 has its gap line when on), "+ New tab" (2)
+            spans, row = [], 0
+            for tab_id, n in ((-2, 3), (1, 2), (2, 3 if on else 2), (3, 2), (4, 2), (-1, 2)):
+                spans.append(R(tab_id=tab_id, y=R(start=row, end=row + n - 1)))
+                row += n
+            return R(screen=R(lines=lines, columns=31), tab_extents=spans, tab_bar_align="start", _vye_gap=gap)
+        with mock.patch.object(self.tb, "_cat_hidden", lambda: False), \
+                mock.patch.object(self.tb, "_cat_possible", lambda: True), \
+                mock.patch.object(self.tb, "_cell", lambda b: (10, 20)), \
+                mock.patch.object(self.tb, "_cat_rows_wanted", lambda ch: [4, 3]):
+            # 13 rows of entries, 5 blank rows between them for kitty: folded at 17 rows
+            self.assertEqual(self.tb._cat_choose(bar(17, "off"), {}, 0), ("floor", 3))   # 13 + gap + 3
+            self.assertEqual(self.tb._cat_choose(bar(17, None), {}, 0), ("floor", 4))    # no gap wanted
+            # no room for both: the gap wins, as kitty's blank rows do (Nine sits small by "+ New tab")
+            self.assertNotEqual(self.tb._cat_choose(bar(16, "off"), {}, 0)[0], "floor")
+            self.assertEqual(self.tb._cat_choose(bar(16, None), {}, 0), ("floor", 3))    # (no gap possible)
+            self.assertEqual(self.tb._cat_choose(bar(17, "on", True), {}, 0), ("floor", 3))
+            # the window grew: kitty's blank rows and the cat fit (13 + 5 + 3), the gap line aside
+            self.assertEqual(self.tb._cat_choose(bar(21, "on", True), {}, 0), ("floor", 0))
+
 
     def test_cards_stand_out_from_the_gaps_in_both_themes(self):
         """The tabs' colour against the sidebar's (the gaps): enough to read as cards (the light
@@ -1200,6 +1374,19 @@ class Calm(TabBarCase):
         self.assertIn(self.tb._sgr_fg(self.tb._quiet(fg, bg, self.tb.QUIET_ICON)) + "✳", line2)
         self.assertNotIn("<fg5>", line2)              # no magenta branch: a detail, not a signal
         self.assertIn("⌥ fix-parser", Draw.strip(line2))
+
+    def test_the_folder_line_is_quieter_than_the_name(self):
+        # the name leads; the folder, branch and time under it are in the quiet text colour (just
+        # above 4.5:1), not the tab's own text colour, which in the light theme was nearly the name's
+        a, b = FakeTab(), FakeTab()
+        self.window(a, b, active=0)
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            fg, bg = theme["inactive_tab_foreground"], theme["inactive_tab_background"]
+            quiet = self.tb._sgr_fg(self.tb._quiet(fg, bg, self.tb.QUIET_TEXT))
+            with mock.patch.object(self.tb, "_theme", lambda: dict(theme)):
+                line2 = self.tb.draw_title(Draw.data(self, b, 2, "✳ Fix", "/w/code/api")).split("\n")[1]
+            self.assertIn(quiet + "code/api", line2)
+            self.assertGreaterEqual(self.tb._contrast(self.tb._quiet(fg, bg, self.tb.QUIET_TEXT), bg), 4.5)
 
     def test_the_active_tab_stays_one_colour(self):
         a = FakeTab()
@@ -2120,6 +2307,59 @@ class Draw(TabBarCase):
         self.tb._agents.clear()
         line2 = self.strip(self.tb.draw_title(self.data(b, 2, "x", "/w/other")).split("\n")[1])
         self.assertEqual(line2.split(), ["w/other"])
+
+    def lines(self, tab, title, wd, index=2):
+        return [self.strip(x).rstrip() for x in self.tb.draw_title(self.data(tab, index, title, wd)).split("\n")]
+
+    def test_the_folder_line_doesnt_repeat_the_name(self):
+        # a plain shell is named after its folder: "webapp" over "code/webapp" said it twice, so the
+        # line under it shows only where that folder is; the tooltip keeps the whole folder
+        a, b, c = FakeTab(), FakeTab(), FakeTab()
+        self.window(a, b, c, active=0)
+        home = self.tb.HOME
+        self.assertEqual(self.lines(b, "~/code/webapp", home + "/code/webapp"), ["  2   webapp", "      code/"])
+        self.assertEqual(self.tb._shown_marks[b.id]["folder"], "code/webapp")
+        # another webapp somewhere else still differs
+        self.assertEqual(self.lines(c, "~/old/webapp", home + "/old/webapp", 3)[1], "      old/")
+        # the current tab too
+        self.assertEqual(self.lines(a, "~/code/webapp", home + "/code/webapp", 1)[1], "      code/")
+        # an agent named after its folder (omp keeps its π in front), any case
+        self.assertEqual(self.lines(b, "π ⠋ mixer-gui", "/w/audio/mixer-gui")[1], "      audio/")
+        self.assertEqual(self.lines(b, "✳ WebApp", "/w/code/webapp")[1], "      code/")
+        # a name that says something else keeps the whole folder
+        self.assertEqual(self.lines(b, "✳ Fix the login bug", "/w/code/webapp")[1], "      code/webapp")
+        self.assertEqual(self.lines(b, "✳ webapp tests", "/w/code/webapp")[1], "      code/webapp")
+        # right under home, and at the top of the disk
+        self.assertEqual(self.lines(b, "~/notes", home + "/notes")[1], "      ~/")
+        self.assertEqual(self.lines(b, "/srv", "/srv")[1], "      /")
+
+    def test_a_cut_name_keeps_the_whole_folder(self):
+        # at 30 columns these two names are cut to the same start: the folder lines' last parts
+        # are what tell them apart, so they stay (the current tab, with its ×, too)
+        a, b, c = FakeTab(), FakeTab(), FakeTab()
+        self.window(a, b, c, active=0)
+        for tab, i in ((b, 2), (c, 3), (a, 1)):
+            for end in ("frontend", "backend"):
+                name = "customer-portal-component-" + end
+                lines = self.lines(tab, name, "/w/code/" + name, i)
+                self.assertTrue(lines[0].endswith(("compone…", "comp… ×")), lines)
+                self.assertTrue(lines[1].endswith("-component-" + end), lines)
+        self.assertEqual(self.lines(b, "~/code/webapp", self.tb.HOME + "/code/webapp")[1], "      code/")
+
+    def test_folder_line_edges(self):
+        f = self.tb._folder_line
+        self.assertEqual(f("~", "~"), "~")             # home itself: nothing to drop
+        self.assertEqual(f("/", "/"), "/")
+        self.assertEqual(f("srv", "srv"), "srv")       # no folder above it to show
+        self.assertEqual(f("code/webapp", ""), "code/webapp")
+        self.assertEqual(f("code/webapp", "π webapp"), "code/")
+
+    def test_the_folder_line_keeps_the_branch_and_time(self):
+        a = FakeTab()
+        self.window(FakeTab(), a, active=0)
+        wd = self.repo("feat")                         # …/repo-feat/src
+        line2 = self.lines(a, "src", wd)[1]
+        self.assertEqual(line2, "      repo-feat/ ⌥ feat")
 
     def test_no_overlay_no_change(self):
         a = FakeTab()

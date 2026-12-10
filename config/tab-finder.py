@@ -83,10 +83,34 @@ def tab_state(tab, win) -> str:
     return ""
 
 
-def cells(s: str) -> int:
+def _cell(c: str) -> int:
     import unicodedata
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
-               for c in s)
+    # marks and format characters (a zero-width joiner, variation selectors) take no cell
+    if unicodedata.combining(c) or unicodedata.category(c) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
+def _pieces(s: str) -> list:
+    """s in pieces that stay together, each with its cells as kitty (0.51) counts them: a character
+    with the marks, joiners and variation selectors after it. VS16 (U+FE0F) right after a one-cell
+    character asks for its emoji picture, two cells (▶️). kitty does that only for characters that
+    can be emoji; counting it for any other is the safe side (cut a cell early, never wrapped), as is
+    counting each emoji of a joined sequence (man, zero-width joiner, woman: kitty draws 2 cells, this
+    counts 4)."""
+    out = []
+    for c in s:
+        w = _cell(c)
+        if out and not w:
+            piece, pw = out[-1]
+            out[-1] = (piece + c, 2 if c == "\ufe0f" and len(piece) == 1 and pw == 1 else pw)
+        else:
+            out.append((c, w))
+    return out
+
+
+def cells(s: str) -> int:
+    return sum(w for _, w in _pieces(s))
 
 
 def tab_name(title: str, cwd: str, renamed: bool = False) -> str:
@@ -114,8 +138,8 @@ def shown_title(title: str, windows, w) -> str:
     if not title or full_commands():
         return title
     if _ct is None:                       # command_title.py missing: the program alone
-        if any(" ".join(title.split()) == " ".join((x.get("last_reported_cmdline") or "").split())
-               for x in windows or [w]):
+        if title.split() and any(" ".join(title.split()) == " ".join((x.get("last_reported_cmdline") or "").split())
+                                 for x in windows or [w]):
             return os.path.basename(title.split()[0])
         return title
     if not w.get("title_overridden"):     # (set by someone, or an overlay's copy: see below)
@@ -246,11 +270,16 @@ def matches(tabs, query: str, mode: int = 0) -> list:
 
 # ---- the search box ---------------------------------------------------------------------------
 def _cut(s: str, width: int, from_start: bool = False) -> str:
-    if cells(s) <= width:
+    pieces = _pieces(s)
+    if sum(w for _, w in pieces) <= width:
         return s
-    while s and cells(s) > width - 1:
-        s = s[1:] if from_start else s[:-1]
-    return "…" + s if from_start else s + "…"
+    keep, used = [], 0                            # one pass (a long pasted query stays quick)
+    for c, w in (reversed(pieces) if from_start else pieces):
+        if used + w > width - 1:
+            break
+        keep.append(c)
+        used += w
+    return "…" + "".join(reversed(keep)) if from_start else "".join(keep) + "…"
 
 
 def mode_bar(tabs, mode: int, cols: int) -> str:
@@ -418,13 +447,32 @@ def search() -> int:
     saved = termios.tcgetattr(fd)
     tty.setraw(fd)
     sys.stdout.write("\x1b[?25l")
+
+    import signal
+    drawing = {"on": False, "again": False}
+
+    def redraw(*_):
+        if drawing["on"]:                               # a resize mid-frame: once this frame is out
+            drawing["again"] = True
+            return
+        drawing["on"] = True
+        try:
+            while True:
+                drawing["again"] = False
+                size = os.get_terminal_size()
+                sys.stdout.write(draw(tabs, query, sel, size.columns, size.lines, mode))
+                sys.stdout.flush()
+                if not drawing["again"]:
+                    break
+        finally:
+            drawing["on"] = False
+    old_winch = signal.getsignal(signal.SIGWINCH)
     try:
+        signal.signal(signal.SIGWINCH, redraw)          # a resize redraws without waiting for a key
         while True:
-            size = os.get_terminal_size()
             found = matches(tabs, query, mode)
             sel = max(0, min(sel, len(found) - 1))
-            sys.stdout.write(draw(tabs, query, sel, size.columns, size.lines, mode))
-            sys.stdout.flush()
+            redraw()
             for ch in keys(os.read(fd, 1024).decode("utf-8", "ignore")):
                 found = matches(tabs, query, mode)
                 sel = max(0, min(sel, len(found) - 1))
@@ -449,6 +497,7 @@ def search() -> int:
                 elif ch and ch.isprintable():
                     query, sel = query + ch, 0
     finally:
+        signal.signal(signal.SIGWINCH, old_winch if old_winch is not None else signal.SIG_DFL)
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
         sys.stdout.write("\x1b[?25h")
 

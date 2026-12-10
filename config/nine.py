@@ -22,6 +22,7 @@ cat-helper.py's suggestions().
 """
 import hashlib
 import json
+import math
 import os
 import time
 
@@ -560,12 +561,20 @@ class Bubble:
         return self._w[s]
 
     def fit(self, s: str, width: int) -> str:
-        """s as it is if it's at most `width` px wide, else cut short with … to fit."""
+        """s as it is if it's at most `width` px wide, else cut short with … to fit. The cut is
+        found by halving, and the tries aren't kept (a long word would fill the cache with every
+        one of its beginnings)."""
         if self.width_of(s) <= width:
             return s
-        while s and self.width_of(s + "…") > width:
-            s = s[:-1]
-        return s.rstrip() + "…"
+        lo, hi = 0, len(s)                            # s[:lo] + … fits (or is just …); s[:hi] + … doesn't
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            t = s[:mid] + "…"
+            if (self._w[t] if t in self._w else self.text(t, (255, 255, 255))[1]) <= width:
+                lo = mid
+            else:
+                hi = mid
+        return s[:lo].rstrip() + "…"
 
     def wrap(self, s: str, width: int, most: int) -> list:
         """The words in lines at most `width` px wide, at most `most` lines (the last cut with …)."""
@@ -574,16 +583,15 @@ class Bubble:
             trial = f"{line} {word}" if line else word
             if line and self.width_of(trial) > width:
                 out.append(line)
-                line = word
+                line = self.fit(word, width)              # (a word wider than a line: cut with …)
+            elif not line:
+                line = self.fit(word, width)
             else:
                 line = trial
         if line:
             out.append(line)
         if len(out) > most:
-            last = " ".join(out[most - 1:])
-            while last and self.width_of(last + "…") > width:
-                last = last[:-1]
-            out = out[:most - 1] + [last.rstrip() + "…"]
+            out = out[:most - 1] + [self.fit(" ".join(out[most - 1:]), width)]   # (wider than a line: cut with …)
         return out
 
     def render(self, width: int, title: str, title_rgb, count: str, body: str, buttons, colours,
@@ -831,12 +839,21 @@ class Memory:
             try:
                 with open(path, encoding="utf-8") as f:
                     d = json.load(f)
-                self.said = {k: float(v) for k, v in d.get("said", {}).items()}
-                # (a file from before kept the words themselves: hashed now, so the next write drops them)
-                self.recent = [x if _is_fingerprint(x) else fingerprint(x)
-                               for x in (str(x) for x in d.get("recent", []))][-RECENT:]
-            except (OSError, ValueError, AttributeError):
-                pass
+            except (OSError, ValueError):
+                d = {}
+            d = d if isinstance(d, dict) else {}      # (a damaged file: what's good in it stays)
+            said = d.get("said")
+            for k, v in (said.items() if isinstance(said, dict) else ()):
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    continue                          # (one damaged time, e.g. a null: just that one goes)
+                if math.isfinite(v):
+                    self.said[str(k)] = v
+            recent = d.get("recent")
+            # (a file from before kept the words themselves: hashed now, so the next write drops them)
+            self.recent = [x if _is_fingerprint(x) else fingerprint(x)
+                           for x in (str(x) for x in (recent if isinstance(recent, list) else []))][-RECENT:]
 
     def fresh(self, item: dict, now=None) -> bool:
         now = time.time() if now is None else now

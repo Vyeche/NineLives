@@ -669,6 +669,20 @@ def _tab_folder(wd: str) -> str:
     return "/".join(wd.rstrip("/").split("/")[-2:])
 
 
+def _folder_line(folder: str, name: str) -> str:
+    """What the folder line shows: the folder, or only the folder it sits in ("code/") when the
+    tab's name already says the last part (a plain shell is named after its folder, and agents
+    often are too: "webapp" over "code/webapp" said webapp twice). The name reads first and the
+    line under it finishes the path; two "webapp" tabs in different places still differ."""
+    head, sep, last = folder.rpartition("/")
+    bare = name.strip()
+    if bare.startswith("π "):                  # omp's own mark, kept in front of its title
+        bare = bare[2:].strip()
+    if not sep or not last or last.casefold() != bare.casefold():
+        return folder
+    return head + "/"
+
+
 def _is_active(tab_id) -> bool:
     try:
         for tm in get_boss().all_tab_managers:
@@ -698,15 +712,24 @@ def draw_title(data) -> str:
     The number is right-aligned in 2 cells and the status icon has a fixed 2-cell slot, so every
     name and folder starts in the same column. Names are cut to the sidebar's width with …
     If anything here fails, the tab still shows its number and title (kitty would otherwise
-    drop the whole template)."""
+    drop the whole template). The current tab of a folded sidebar gets a third, blank line, its
+    gap (_lay_out sets kitty.tab_bar._vye_gap_after to its id while kitty lays the sidebar out)."""
     try:
-        return _draw_title(data)
+        text = _draw_title(data)
     except Exception:
         try:
             title = _row_title(data)
         except Exception:                      # never the raw title: it may be a command line
             title = "" if not _full["on"] else data.get("title") or ""
-        return f" {_tab_number(data):>2}    {title}"
+        text = f" {_tab_number(data):>2}    {title}"
+    try:
+        import kitty.tab_bar as kt
+        at = getattr(kt, "_vye_gap_after", None)
+        if at is not None and at == data.get("tab_id"):
+            text += "\n" * max(1, 2 - text.count("\n")) + " "   # (two lines, then the gap's)
+    except Exception:
+        pass
+    return text
 
 
 def _draw_title(data) -> str:
@@ -738,7 +761,8 @@ def _draw_title(data) -> str:
     icon, kind, extra = _status(data)
     data = dict(data, title=shown)
     slot = icon if _cells(icon) >= 2 else (icon + "  ")[:2]
-    name = (data.get("bell_symbol") or "") + extra + _tab_name(data.get("title") or "", wd, data.get("tab_id"))
+    bare = _tab_name(data.get("title") or "", wd, data.get("tab_id"))
+    name = (data.get("bell_symbol") or "") + extra + bare
     tab_fg = fmt.fg.tab
     active = _is_active(data.get("tab_id"))
     base = kind.partition("-")[0]
@@ -783,8 +807,12 @@ def _draw_title(data) -> str:
     else:
         if active:
             _buttons.setdefault("close_cols", {}).pop(data.get("tab_id"), None)   # no ×: nothing to click
-        line1 = f"{head}{slot}{tab_fg}{name_fg}{_fit(name, room)}{tab_fg}"
-    folder, took = _tab_folder(wd), _elapsed(data.get("tab_id"), kind)
+        shown = _fit(name, room)
+        line1 = f"{head}{slot}{tab_fg}{name_fg}{shown}{tab_fg}"
+    full, took = _tab_folder(wd), _elapsed(data.get("tab_id"), kind)
+    # (only under a name shown whole: a cut one keeps the folder's last part, which may be all
+    # that tells two long names apart)
+    folder = _folder_line(full, bare) if shown == name else full
     branch = _git_branch(wd)
     avail = room - (_cells(took) + 2 if took and room - _cells(took) - 2 >= 6 else 0)
     if took and avail == room:
@@ -809,9 +837,10 @@ def _draw_title(data) -> str:
         lead = " " * INDENT
     _shown_marks[data.get("tab_id")] = {
         "number": index, "icon": icon.strip(), "kind": kind, "extra": extra.strip(), "agent": mark,
-        "bell": bool(data.get("bell_symbol")), "folder": folder, "branch": branch if tail.startswith(" ⌥") else "",
-        "took": took}
-    line2 = f"{lead}{folder}{tail}"
+        "bell": bool(data.get("bell_symbol")), "folder": _fit_start(full, room),   # the tooltip: the whole folder
+        "branch": branch if tail.startswith(" ⌥") else "", "took": took}
+    # the folder line is detail: in the quiet text colour (just above 4.5:1), so the names lead
+    line2 = f"{lead}{quiet_text}{folder}{tail}{tab_fg if quiet_text else ''}"
     return f"{line1}\n{fmt.nobold}{line2}"
 
 
@@ -1457,6 +1486,89 @@ def _fit_vertical(bar, orig, data, *a, **k) -> tuple:
 
 
 def _lay_out(bar, orig, data, mode, pad, a, k) -> tuple:
+    """Lay out the sidebar (_lay_out_once). When the tabs are folded (_space_tabs: no room for
+    kitty's blank rows, so each tab gives its folder line to a gap) the current tab keeps its folder
+    line, and would run into the tab under it: it gets a third, blank line for its gap
+    (kt._vye_gap_after, read by draw_title), when the sidebar has a spare row for it (never by
+    hiding a tab, nor from the rows kept for the cat). bar._vye_gap: "on" (it has its gap), "off"
+    (folded, no room for it) or None (not folded), for _cat_choose. Which one is kept per layout
+    (bar._vye_gap_memo), so a redraw lays the sidebar out once, not twice."""
+    import kitty.tab_bar as kt
+    at = next((t.tab_id for t in data if t.tab_id > 0 and getattr(t, "is_active", False)), None)
+    s = bar.screen
+    key = (s.lines, s.columns, tuple(t.tab_id for t in data), at, mode, pad)
+
+    def once(gap):
+        kt._vye_gap_after = at if gap else None
+        _forget_titles(kt, at, gap)
+        try:
+            return _lay_out_once(bar, orig, data, mode, pad, a, k)
+        finally:
+            kt._vye_gap_after = None
+
+    def state(res, gap):
+        """"on", "off" (folded, it could have one: no spare row) or None (not folded, or it can't:
+        tabs hidden, the current one not shown, titles of fewer than 3 lines) for this layout, and
+        whether it is right: a gap only on a folded sidebar that shows every tab; none only when
+        there's no spare row for one. Then the spare rows under the tabs ("off" only, else None)."""
+        folded = getattr(bar, "_vye_folded", None) is not None
+        whole = res[1] == 0 and res[2] and getattr(bar, "_vye_hidden", None) is None
+        if gap:                                     # (and kitty gave it the third line)
+            tall = any(e.tab_id == at and e.y.end - e.y.start >= 2 for e in bar.tab_extents)
+            return "on", folded and whole and tall, None
+        ext = [e for e in bar.tab_extents if e.tab_id > PAD_ID]
+        if not (folded and whole and at is not None and any(e.tab_id == at for e in ext)
+                and int(getattr(bar, "max_tab_title_lines", 0) or 0) >= 3):
+            return None, True, None
+        spare = s.lines - (max(e.y.end for e in ext) + 1) - pad
+        return "off", spare < 1, spare
+
+    memo, res = getattr(bar, "_vye_gap_memo", None), None
+    if memo is not None and len(memo) == 3 and memo[0] == key:   # (an older one, kept over a reload: a miss)
+        res = once(memo[1])
+        bar._vye_gap, ok, spare = state(res, memo[1])
+        # (no gap and a spare row: it was tried with just as many spare rows and didn't fit. A row
+        # freed since, e.g. kitty-quests off took the quest line away under "+ New tab": try again)
+        if ok or (not memo[1] and spare == memo[2]):
+            return res
+        if memo[1]:
+            res = None                              # (a gap that's wrong now: start from none)
+    if res is None:
+        res = once(False)
+        bar._vye_gap, ok, spare = state(res, False)
+    if not ok:
+        res = once(True)
+        bar._vye_gap, ok, _ = state(res, True)
+        if ok:
+            bar._vye_gap_memo = (key, True, None)
+            return res
+        res = once(False)
+        bar._vye_gap, _, spare = state(res, False)
+    bar._vye_gap_memo = (key, False, spare)
+    return res
+
+
+def _forget_titles(kt, at, gap) -> None:
+    """kitty keeps each tab's drawn title (kitty.tab_bar.title_cache, by tab data) and doesn't ask
+    draw_title again while that is the same: when the current tab's gap line comes or goes, or
+    another tab becomes current, drop those tabs' kept titles so they are drawn with (or without) it."""
+    was = getattr(kt, "_vye_gap_titles", None)
+    if was == (at, gap):
+        return
+    kt._vye_gap_titles = (at, gap)
+    cache = getattr(kt, "title_cache", None)
+    if not isinstance(cache, dict):
+        return
+    ids = {at, was[0] if was else None} - {None}
+    try:
+        for key in [key for key in cache if isinstance(key, tuple) and len(key) > 1
+                    and getattr(key[1], "tab_id", None) in ids]:
+            cache.pop(key, None)
+    except Exception:
+        cache.clear()
+
+
+def _lay_out_once(bar, orig, data, mode, pad, a, k) -> tuple:
     """Lay out the sidebar; when kitty can't fit every tab, show the ones that matter
     (_pick_tabs) and name the hidden ones on the line under them (a click there goes to the first
     hidden tab: _hidden_line_click). `pad` rows are kept free at the bottom for the cat (made-up
@@ -1524,7 +1636,8 @@ def _space_tabs(bar, data=()) -> None:
     a blank row in the sidebar's own colour, across the sidebar's whole width: every tab is then
     its name row and a gap again, in the same rows (its click area, the cat's spot by it and the
     hidden-tabs line stay where they were). The current tab keeps its folder line: its accent
-    colour already sets it apart, and it says where you are. A tab's folder, agent and branch are
+    colour already sets it apart, and it says where you are; its gap is a third, blank line
+    (_lay_out), when the sidebar has a spare row for it. A tab's folder, agent and branch are
     on its tooltip (right-click). Not while kitty's blank rows are there: they space the tabs."""
     try:
         import kitty.tab_bar as kt
@@ -1535,10 +1648,13 @@ def _space_tabs(bar, data=()) -> None:
             return                                  # kitty's blank rows are there (or one entry)
         folded = bar._vye_folded = []
         active = {t.tab_id for t in data if getattr(t, "is_active", False)}
+        gap = getattr(kt, "_vye_gap_after", None)  # the current tab's third, blank line (_lay_out)
         bg = kt.color_as_int(bar.draw_data.default_bg)
         for e in ext:
-            if e.tab_id <= 0 or e.tab_id in active or e.y.end <= e.y.start or not 0 <= e.y.end < s.lines:
-                continue                            # our own rows, the current tab, one-line tabs
+            if e.tab_id in active and not (e.tab_id == gap and e.y.end - e.y.start >= 2):
+                continue                            # the current tab without its gap line
+            if e.tab_id <= 0 or e.y.end <= e.y.start or not 0 <= e.y.end < s.lines:
+                continue                            # our own rows, one-line tabs
             line = s.line(e.y.end)
             c = line.cursor_from(0)
             c.reset_display_attrs()
@@ -1647,6 +1763,7 @@ ACTIONS = {   # the same actions as the keys in kitty.conf
     "help": "launch --type=overlay --title current sh -c 'exec \"${KITTY_CONFIG_DIRECTORY:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}/shortcuts.sh\"'",
 }
 ROW_WIDTH = 30               # = tab_title_max_length: the row's width when nothing narrows the sidebar
+_press_tab: dict = {}        # per kitty window: the current tab when its × was pressed
 _buttons: dict = {}          # what the search row's columns do (per kitty window), the × columns (per tab)
 # the field's words, longest first: a narrow sidebar gets a shorter one (never cut), then none
 SEARCH_LABELS = ("Search tabs", "Search", "Find", "")
@@ -3092,6 +3209,8 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 return False
             _pressed[wid] = (button, here)
             _press_at[wid] = time.monotonic()
+            if here == ("close",):                  # the tab whose × was pressed (see the release)
+                _press_tab[wid] = getattr(tm.active_tab, "id", None)
             if here == ("cat",) and button == GLFW_MOUSE_BUTTON_LEFT and isinstance(st, dict) and st.get("mode") == "floor":
                 _cat_drag_start(tm, x, y)           # a click, or the start of carrying it
             if here[0] == "button" and button == GLFW_MOUSE_BUTTON_LEFT:
@@ -3099,6 +3218,7 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
             return True
         pressed = _pressed.pop(wid, None)
         _press_at.pop(wid, None)
+        press_tab = _press_tab.pop(wid, None)          # (cleared on every release)
         if pressed is None:
             return False                            # kitty saw the press: it gets the release
         if pressed[1][0] == "button":
@@ -3109,7 +3229,9 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
                 if tab is not None:
                     tm.set_active_tab(tab)
             elif here == ("close",):
-                _close_current(tm)
+                # only the tab whose × was pressed: another one current by now keeps its life
+                if press_tab == getattr(tm.active_tab, "id", None):
+                    _close_current(tm)
             elif here == ("cat",):
                 _cat_clicked(tm)
             elif here[0] == "bubble":
@@ -4480,7 +4602,11 @@ def _cat_choose(bar, st, hidden: int) -> tuple:
     real = sorted((e for e in bar.tab_extents if e.tab_id > PAD_ID), key=lambda e: e.y.start)
     if (not hidden and real and getattr(bar, "tab_bar_align", "start") == "start"
             and real[0].y.start == 0):
-        h = sum(e.y.end - e.y.start + 1 for e in real)
+        # (the rows without the current tab's gap line, if it has one: kitty's blank rows space
+        # the tabs instead; `extra`: that line, which a folded sidebar needs too, _lay_out)
+        gap = getattr(bar, "_vye_gap", None)
+        h = sum(e.y.end - e.y.start + 1 for e in real) - (gap == "on")
+        extra = 1 if gap in ("on", "off") else 0
         gaps = len(real) - 1                          # kitty's blank rows between the entries
         sizes = [r for r in _cat_rows_wanted(ch) if r >= 2 and r * ch * 1.5 <= cols * cw]
         for rows in sizes:                            # its size, smaller if that's what fits
@@ -4488,9 +4614,10 @@ def _cat_choose(bar, st, hidden: int) -> tuple:
                 st["rows"] = rows
                 return "floor", 0
         # the floor never costs the blank rows between tabs while they fit (without them the tabs
-        # run together: The Sidebar, "Space between tabs"); only when kitty drops them anyway
+        # run together: The Sidebar, "Space between tabs"); only when kitty drops them anyway.
+        # Nor the current tab's gap row then (_lay_out): a smaller cat, else small by "+ New tab"
         for rows in (sizes if h + gaps > lines else ()):
-            if h + rows <= lines:
+            if h + extra + rows <= lines:
                 st["rows"] = rows
                 return "floor", rows
     new = next((e for e in real if e.tab_id == -1), None)

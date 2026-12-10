@@ -74,11 +74,34 @@ def _name(arg: str) -> str:
     return os.path.basename(arg or "")
 
 
+# flags whose value is the next argument (`node --require ./x.js …/claude`): not the script. Each
+# runtime its own (tried on node 25 and bun 1.4): bun has no --experimental-loader or --input-type
+# (it runs the word after them), and its -c/--config takes a value only as --config=FILE
+RUNTIME_VALUE_FLAGS = {
+    "node": {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions",
+             "--env-file", "--title", "--input-type"},
+    "bun": {"-r", "--preload", "--require", "--import", "--conditions", "--env-file", "--title", "--cwd",
+            "-l", "--loader", "-d", "--define", "--tsconfig-override"},
+}
+# flags that run no script file: a package.json script (`node --run NAME`: a name, not a program,
+# and it starts its own worker) or code given inline
+NO_SCRIPT_FLAGS = {"--run", "-e", "--eval", "-p", "--print"}
+
+
 def _script_index(cmdline):
     """For `node [--flags] script …` the script's index, else None."""
     if not cmdline or _name(cmdline[0]) not in RUNTIMES:
         return None
-    return next((i for i, a in enumerate(cmdline[1:], 1) if not a.startswith("-")), None)
+    takes_value = RUNTIME_VALUE_FLAGS[_name(cmdline[0])]
+    i = 1
+    while i < len(cmdline):
+        a = cmdline[i]
+        if not a.startswith("-"):
+            return i
+        if a.split("=", 1)[0] in NO_SCRIPT_FLAGS:
+            return None
+        i += 2 if a in takes_value else 1
+    return None
 
 
 def _claude_args(cmdline):

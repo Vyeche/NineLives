@@ -90,6 +90,52 @@ class Memory(unittest.TestCase):
         self.assertEqual(cf.fresh([tip], said, 1000.0 + 60), [])
         self.assertEqual(cf.fresh([tip], said, 1000.0 + 86400), [tip])
 
+    def test_a_damaged_memory_value_counts_as_never_said(self):
+        tip = {"kind": "tip", "key": "tip:abc", "text": "x"}
+        said = {cf.said_key(tip): "bad"}
+        self.assertEqual(cf.fresh([tip], said, 1000.0), [tip])
+
+    def test_damaged_values_dont_break_the_memory_limit(self):
+        # a full memory with two damaged times: fresh repairs one, and remember (which sorts
+        # to drop the oldest) still works and drops the other
+        tips = [{"kind": "tip", "key": f"tip:{i}", "text": "x"} for i in range(200)]
+        said = {cf.said_key(t): 1000.0 + i for i, t in enumerate(tips)}
+        said["tip:0"], said["tip:1"] = "bad", None
+        items = cf.fresh(tips[:1], said, 5000.0)
+        self.assertEqual(items, tips[:1])
+        said = cf.remember(said, items[0], 5000.0)
+        said = cf.remember(said, {"kind": "tab", "key": "tab:new", "text": "y"}, 5001.0)
+        self.assertLessEqual(len(said), 200)
+        self.assertNotIn("tip:1", said)
+        self.assertEqual((said["tip:0"], said["tab:new"]), (5000.0, 5001.0))
+        self.assertTrue(all(isinstance(v, float) for v in said.values()))
+
+    def test_stopping_nothing_or_a_finished_panel_is_quiet(self):
+        import subprocess, sys
+        cf.stop_group(None)
+        p = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        p.wait()
+        cf.stop_group(p)                               # (already gone: no signal, no error)
+
+    def test_a_panel_that_obeys_sigterm_stops_at_once(self):
+        import subprocess, sys, time
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        start = time.monotonic()
+        cf.stop_group(p, wait=5)
+        self.assertIsNotNone(p.poll())
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_a_panel_that_ignores_sigterm_is_killed(self):
+        import subprocess, sys, time
+        p = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(60)"],
+                             stdout=subprocess.PIPE, start_new_session=True)
+        p.stdout.readline()                            # (its SIGTERM handler is in place)
+        start = time.monotonic()
+        cf.stop_group(p, wait=0.3)
+        self.assertIsNotNone(p.poll())
+        self.assertLess(time.monotonic() - start, 3)
+        p.stdout.close()
+
     def test_state_file_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "s", "cat-float.json")

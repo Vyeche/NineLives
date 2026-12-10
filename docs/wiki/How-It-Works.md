@@ -4,10 +4,11 @@ Everything kitty-side is in `config/tab_bar.py`, which kitty loads for `{custom}
 `tab_title_template`. It does four jobs.
 
 ## 1. Drawing each tab
-`draw_title(data)` returns two lines per tab (number, status slot, name; then folder and time). Widths
+`draw_title(data)` returns two lines per tab (number, status slot, name; then folder and time; when
+the name is the folder's last part and shown whole, `_folder_line` leaves that part off and shows `code/`). Widths
 come from kitty's `wcswidth`, so wide characters line up. Colours are palette colours (`fmt.fg.colorN`),
-so both themes work without code changes. The quiet parts (the number, the agent mark, the "new
-output" dot) and the search field and buttons take the theme's own colours from kitty's options as
+so both themes work without code changes. The quiet parts (the number, the folder line, the agent
+mark, the "new output" dot) and the search field and buttons take the theme's own colours from kitty's options as
 they are drawn (`_theme`), so they follow a light/dark switch too: the quiet shades are the tab's
 text colour moved toward its background until just above 4.5:1 (text) or 3:1 (marks), and every
 pair in the search row is checked to stay above 4.5:1. If drawing ever fails, it returns a plain line instead of
@@ -85,7 +86,7 @@ if not.
 | Patch | Why |
 | --- | --- |
 | `TabManager.handle_tab_bar_mouse` | drag tabs inside the sidebar on Wayland (COSMIC ignores kitty's compositor drag); clicks on our buttons, the cat and its bubble; carrying the cat (a press on it tells kitty a drag started, so the mouse's moves come) |
-| `TabBar.update_vertical` | the gap row under a tab belongs to that tab, for clicks and drags; after each sidebar layout, the drawn cat's place (the floor, small by "+ New tab", or its face) and its pictures put back; when kitty dropped its blank rows between tabs, `_space_tabs` clears each other tab's folder line to the sidebar's colour in kitty's cells (`Line.apply_cursor`, every column), and puts the search row on that colour |
+| `TabBar.update_vertical` | the gap row under a tab belongs to that tab, for clicks and drags; after each sidebar layout, the drawn cat's place (the floor, small by "+ New tab", or its face) and its pictures put back; when kitty dropped its blank rows between tabs, `_space_tabs` clears each other tab's folder line to the sidebar's colour in kitty's cells (`Line.apply_cursor`, every column), and puts the search row on that colour; with a row to spare `_lay_out` lays it out again with a third, blank line on the current tab (`draw_title`, hook `_vye_gap_after`), cleared the same way as its gap |
 | `TabBar.layout` | the sidebar's rows start at its very top (`_sidebar_top`): kitty centres them in the sidebar's height, so the pixels left over (less than a row) went half over the search row as a strip in `tab_bar_margin_color`; now they all go under the last row, on the sidebar's floor |
 | `TabManager.tab_bar_data` | the search field and buttons on top; "+ New tab" label, the cat (a click on it opens the helper cat), the quest line |
 | `Boss.dispatch_action` | notice shortcuts for quests |

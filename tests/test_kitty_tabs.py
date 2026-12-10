@@ -134,6 +134,12 @@ class Busy(unittest.TestCase):
         whys = {int(l.split()[0]): l.split(None, 2)[1] for l in out}
         self.assertEqual(whys, {2: "working", 3: "needs", 4: "spinner", 5: "command"})
 
+    def test_node_with_a_preload_running_claude_is_claude(self):
+        # --require's value is a file, not the script: the session still resumes
+        cmd = rows([tab(win(procs=[["node", "--require", "./preload.js", "/usr/bin/claude", "--resume", "s7"]]))])[0][1]
+        self.assertIn("s7", cmd)
+        self.assertEqual(kt.busy([tab(win(procs=[["node", "-r", "./p.js", "/usr/bin/claude"]]))]), [])
+
     def test_node_with_flags_running_claude_is_not_busy(self):
         self.assertEqual(kt.busy([tab(win(procs=[["node", "--no-warnings", "/usr/bin/claude"]]))]), [])
 
@@ -159,6 +165,22 @@ class Busy(unittest.TestCase):
         # with no agent there, the same server is a running command
         self.assertEqual(kt._command({"foreground_processes": [
             {"pid": 11, "cmdline": ["gitea-mcp"]}]}, stat), "gitea-mcp")
+
+    def test_bun_with_a_node_only_flag_still_runs_claude(self):
+        # bun takes no value after --experimental-loader: ./claude is the script, and it resumes
+        cmd = rows([tab(win(procs=[["bun", "--experimental-loader", "./claude", "--resume", "s7"]]))])[0][1]
+        self.assertIn("claude --resume s7", cmd)
+        self.assertEqual(kt.busy([tab(win(procs=[["bun", "--input-type", "/usr/bin/claude"]]))]), [])
+
+    def test_node_run_claude_is_a_package_script_and_busy(self):
+        # `node --run claude` runs package.json's "claude" script, which started a worker: not the
+        # agent, so the worker isn't its helper and the window is busy (not resumed as claude)
+        stat = lambda pid: ("x", {11: 10, 10: 5}[pid])
+        w = {"foreground_processes": [
+            {"pid": 10, "cmdline": ["node", "--require", "./preload.js", "--run", "claude"]},
+            {"pid": 11, "cmdline": ["node", "worker.js"]}]}
+        self.assertEqual(kt._command(w, stat), "node")
+        self.assertNotIn("claude", rows([tab(win(procs=[["node", "--run", "claude"]]))])[0][1])
 
     def test_all_idle_prints_nothing(self):
         self.assertEqual(kt.busy([tab(win()), tab(win(procs=[["less"]]))]), [])
@@ -730,6 +752,55 @@ class RealPs(unittest.TestCase):
             finally:
                 p.kill()
                 p.wait()
+
+
+class ScriptIndex(unittest.TestCase):
+    """Where the script is in `node|bun [--flags] script …` (values of --require and friends skipped).
+    (Drafted by a local model through the model router, checked by hand.)"""
+    def test_plain(self):
+        self.assertEqual(kt._script_index(["node", "script.js"]), 1)
+
+    def test_no_warnings(self):
+        self.assertEqual(kt._script_index(["node", "--no-warnings", "x.js"]), 2)
+
+    def test_require_value(self):
+        self.assertEqual(kt._script_index(["node", "--require", "./p.js", "/usr/bin/claude"]), 3)
+
+    def test_short_and_long_values(self):
+        self.assertEqual(kt._script_index(["node", "-r", "./p.js", "--import", "./q.mjs", "app.js"]), 5)
+
+    def test_bun_preload(self):
+        self.assertEqual(kt._script_index(["bun", "--preload", "./p.ts", "run.ts"]), 3)
+
+    def test_trailing_value_flag(self):
+        self.assertIsNone(kt._script_index(["node", "--require"]))
+
+    def test_non_runtime(self):
+        self.assertIsNone(kt._script_index(["python3", "x.py"]))
+
+    def test_empty(self):
+        self.assertIsNone(kt._script_index([]))
+
+    def test_env_file_value(self):
+        self.assertEqual(kt._script_index(["node", "--env-file", ".env", "server.js"]), 3)
+
+    def test_attached_equals_value(self):
+        self.assertEqual(kt._script_index(["node", "--inspect=9229", "app.js"]), 2)
+
+    def test_flags_that_take_a_value_are_the_runtimes_own(self):
+        # node: --experimental-loader and --input-type take the next word; bun runs it (bun 1.4)
+        self.assertEqual(kt._script_index(["node", "--experimental-loader", "./l.mjs", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["node", "--input-type", "commonjs", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["bun", "--experimental-loader", "./claude", "--resume", "s7"]), 2)
+        self.assertEqual(kt._script_index(["bun", "--input-type", "./claude"]), 2)
+        self.assertEqual(kt._script_index(["bun", "--cwd", "/w", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["bun", "--config", "./claude", "--resume", "s7"]), 2)
+        self.assertEqual(kt._script_index(["node", "--cwd", "./claude"]), 2)   # (node has no --cwd)
+
+    def test_a_package_script_or_inline_code_is_no_script(self):
+        for c in (["node", "--require", "./preload.js", "--run", "claude"], ["node", "--run=claude"],
+                  ["node", "-e", "1"], ["bun", "--eval", "x"], ["node", "-p", "1", "claude"]):
+            self.assertIsNone(kt._script_index(c), c)
 
 
 if __name__ == "__main__":

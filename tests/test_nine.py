@@ -519,6 +519,30 @@ class PointingAtATab(unittest.TestCase):
         self.assertEqual(n.point_spot(0, 40, 100, 20, 310, 660)[1], 0)        # nor over the top
 
 
+class BubbleWords(unittest.TestCase):
+    def test_a_word_wider_than_a_line_is_cut_to_fit(self):
+        b = load().Bubble(fake_text)
+        lines = b.wrap("see /a/very/long/path/that/never/breaks/anywhere ok", 70, 5)
+        self.assertTrue(all(b.width_of(l) <= 70 for l in lines), lines)
+        self.assertEqual(lines[0], "see")
+        self.assertTrue(lines[1].endswith("…"))
+
+    def test_a_very_long_word_takes_few_measures_and_isnt_cached_prefix_by_prefix(self):
+        calls = []
+
+        def text(s, rgb):
+            calls.append(s)
+            return b"", 7 * len(s), 18
+        b = load().Bubble(text)
+        self.assertEqual(b.fit("x" * 5000, 70), "x" * 9 + "…")          # (7 px a character: 10 fit)
+        self.assertLess(len(calls), 40)
+        self.assertLessEqual(len(b._w), 2)
+        lines = b.wrap(" ".join(["word"] * 3000), 70, 3)               # (the last line: the same way)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[2].endswith("…") and b.width_of(lines[2]) <= 70)
+        self.assertLess(len(b._w), 20)
+
+
 class BubbleByATab(unittest.TestCase):
     """Pointing at a tab, the bubble never covers it, touches the cat (never slid off it: its tail
     would reach across a tab), covers as few other tabs as it can, and prefers above."""
@@ -752,6 +776,22 @@ class Memory(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_a_damaged_file_starts_afresh(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"said": {"k": null}, "recent": null}')
+        m = self.n.Memory(self.path)                   # (no TypeError)
+        self.assertTrue(m.fresh({"kind": "tip", "key": "k", "text": "x"}))
+
+    def test_one_damaged_time_keeps_the_rest(self):
+        import json
+        good = self.n.fingerprint("said lately")
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"said": {"bad": None, "worse": "x", "good": 1000.0}, "recent": [good]}, f)
+        m = self.n.Memory(self.path)
+        self.assertEqual(m.said, {"good": 1000.0})
+        self.assertEqual(m.recent, [good])
+        self.assertFalse(m.fresh({"kind": "joke", "key": "other", "text": "said lately"}))
 
     def test_no_repeats_across_many_polls(self):
         m = self.n.Memory(self.path)
