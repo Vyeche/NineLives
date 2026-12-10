@@ -1312,6 +1312,76 @@ def _patch_tab_hit_areas() -> None:
     TabBar.update_vertical = update_vertical
 
 
+def _patch_sidebar_top() -> None:
+    """After kitty lays the sidebar out, the latest load's _sidebar_top (kitty.tab_bar.
+    _vye_sidebar_top) moves its rows up to the top."""
+    try:
+        from kitty.tab_bar import TabBar
+    except Exception:
+        return
+    orig = getattr(TabBar, "layout", None)
+    if orig is None or getattr(orig, "_vye_patched", False):
+        return
+
+    def layout(self, *a, **k):
+        r = orig(self, *a, **k)
+        try:
+            import kitty.tab_bar as kt
+            fn = getattr(kt, "_vye_sidebar_top", None)
+            if fn is not None:
+                fn(self)
+        except Exception:
+            pass
+        return r
+    layout._vye_patched = True
+    TabBar.layout = layout
+
+
+def _sidebar_top(bar) -> None:
+    """The sidebar's rows start at its very top. kitty 0.51 centres them in the sidebar's height
+    (TabBar.layout: the pixels left under the last whole row, less than a row, are split half over
+    the first row and half under the last), and paints the part over them tab_bar_margin_color,
+    the sidebar's colour: a strip over the search row that cut its light band off at the top.
+    All of them go under the last row instead, the sidebar's empty floor, in that same colour.
+    kitty's own top margin (tab_bar_margin_width) stays."""
+    import kitty.tab_bar as kt
+    view = getattr(bar, "_last_viewport", None)
+    g = getattr(bar, "window_geometry", None)
+    if not getattr(bar, "is_vertical", False) or view is None or g is None:
+        return
+    area = view[1]                                  # (central, tab_bar, vw, vh): the sidebar's pixels
+    shift = g.top - area.top - max(0, int(getattr(bar, "margin_width", 0) or 0))
+    if shift <= 0:
+        return
+    put = getattr(kt, "set_tab_bar_render_data", None)
+    if put is None or not hasattr(bar, "update_blank_rects"):
+        return
+    bar.window_geometry = g = g._replace(top=g.top - shift, bottom=g.bottom - shift)
+    bar.update_blank_rects(*view)                   # the strip under the rows, none over them
+    put(bar.os_window_id, bar.screen, *g[:4])
+    # kitty hands a tab's borders (the strip is one) to the renderer only when it lays the tab out:
+    # after a layout of the sidebar alone (_cat_adopt's, the first one: _sidebar_top_now) the old
+    # strip stayed, with a gap between it and the rows
+    try:
+        tm = get_boss().os_window_map.get(bar.os_window_id)
+        for tab in (tm or ()):
+            tab.relayout_borders()
+    except Exception:
+        pass
+
+
+def _sidebar_top_now() -> None:
+    """tab_bar.py loads when kitty first draws a tab's title ({custom}), after it first laid the
+    sidebar out: move the rows of the sidebars laid out before that too."""
+    try:
+        for tm in get_boss().all_tab_managers:
+            bar = getattr(tm, "tab_bar", None)
+            if bar is not None and getattr(bar, "laid_out_once", False):
+                _sidebar_top(bar)
+    except Exception:
+        pass
+
+
 def _pick_tabs(data, n: int, urgent=frozenset(), notable=frozenset()) -> list:
     """Which `n` of the sidebar's entries to show when they don't all fit. kitty draws tabs from the
     top and drops the rest, so a tab needing you near the bottom, the active tab and "+ New tab"
@@ -6199,6 +6269,7 @@ def _install_quests() -> None:
     kt._vye_quest_done = _quest_done
     kt._vye_new_tab_label = _new_tab_label
     kt._vye_fit_vertical = _fit_vertical
+    kt._vye_sidebar_top = _sidebar_top
     kt._vye_hidden_line_click = _sidebar_click
     kt._vye_search_row = _search_row
     kt._vye_field_key = _field_key
@@ -6214,6 +6285,8 @@ _install_quests()
 _cat_reload()
 _patch_drag_visuals()
 _patch_tab_hit_areas()
+_patch_sidebar_top()
+_sidebar_top_now()
 _patch_tab_drag_in_window()
 _patch_new_tab_button()
 _patch_field_keys()

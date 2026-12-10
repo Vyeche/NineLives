@@ -2437,5 +2437,115 @@ class Quests(TabBarCase):
         self.assertEqual(self.tb._quest_line(), "")
 
 
+class SidebarTop(TabBarCase):
+    """kitty 0.51 centres the sidebar's rows in its height (TabBar.layout), so the pixels left
+    under the last whole row went half over the search row, a strip in the sidebar's colour that
+    cut the search row's band off at its top. The rows now start at the sidebar's very top."""
+    def setUp(self):
+        super().setUp()
+        import collections
+        Region = collections.namedtuple("Region", "left top right bottom width height")
+        Geom = collections.namedtuple("WindowGeometry", "left top right bottom xnum ynum")
+        self.rendered = []
+        kt = sys.modules["kitty.tab_bar"]
+        kt.set_tab_bar_render_data = lambda os_id, screen, *g: self.rendered.append(tuple(g))
+
+        class TabBar:                       # kitty 0.51's layout and update_blank_rects, cut down
+            def __init__(bar, height, cell=20, margin=0, vertical=True):
+                bar.is_vertical, bar.cell_height, bar.margin_width = vertical, cell, margin
+                bar.os_window_id, bar.screen = 1, object()
+                bar.area = Region(0, 0, 300, height, 300, height)
+
+            def layout(bar):
+                a, m, ch = bar.area, bar.margin_width, bar.cell_height
+                if not bar.is_vertical:
+                    bar.window_geometry = Geom(0, 0, a.right, a.bottom, 30, 1)
+                    return
+                n = max(1, (a.height - 2 * m) // ch)
+                extra = max(0, a.height - 2 * m - n * ch)
+                top = min(m + extra // 2, max(0, a.height - m - n * ch))
+                bar.window_geometry = Geom(a.left, a.top + top, a.right, a.top + top + n * ch, 30, n)
+                bar._last_viewport = (None, a, 1100, a.height)
+                bar.update_blank_rects(*bar._last_viewport)
+                kt.set_tab_bar_render_data(bar.os_window_id, bar.screen, *bar.window_geometry[:4])
+
+            def update_blank_rects(bar, central, tab_bar, vw, vh):
+                g, rects = bar.window_geometry, []
+                if g.top > tab_bar.top:
+                    rects.append(("over", tab_bar.top, g.top))
+                if g.bottom < tab_bar.bottom:
+                    rects.append(("under", g.bottom, tab_bar.bottom))
+                bar.blank_rects = rects
+        kt.TabBar = self.TabBar = TabBar
+        self.tb._patch_sidebar_top()
+
+    def test_the_rows_start_at_the_top(self):
+        bar = self.TabBar(767)                      # 38 rows of 20 px and 7 px left over
+        bar.layout()
+        g = bar.window_geometry
+        self.assertEqual((g.top, g.bottom), (0, 760))
+        self.assertEqual(bar.blank_rects, [("under", 760, 767)])    # no strip over the search row
+        self.assertEqual(self.rendered[-1], (0, 0, 300, 760))       # kitty draws it there too
+
+    def test_a_whole_number_of_rows_is_left_alone(self):
+        bar = self.TabBar(760)
+        bar.layout()
+        self.assertEqual((bar.window_geometry.top, bar.blank_rects, len(self.rendered)), (0, [], 1))
+
+    def test_kittys_own_margin_stays(self):
+        bar = self.TabBar(767, margin=4)            # tab_bar_margin_width
+        bar.layout()
+        self.assertEqual((bar.window_geometry.top, bar.window_geometry.bottom), (4, 744))
+        self.assertEqual(bar.blank_rects, [("over", 0, 4), ("under", 744, 767)])
+
+    def test_a_horizontal_bar_is_left_alone(self):
+        bar = self.TabBar(767, vertical=False)
+        bar.layout()
+        self.assertEqual(bar.window_geometry.top, 0)
+        self.assertEqual(self.rendered, [])
+
+    def test_patched_once_and_the_latest_load_runs(self):
+        layout = self.TabBar.layout
+        self.tb._patch_sidebar_top()                # a reload: the patch stays the one installed
+        self.assertIs(self.TabBar.layout, layout)
+        seen = []
+        sys.modules["kitty.tab_bar"]._vye_sidebar_top = seen.append
+        bar = self.TabBar(767)
+        bar.layout()
+        self.assertEqual(seen, [bar])
+
+    def test_the_tabs_get_the_new_strip(self):
+        # kitty sends a tab's borders (the strip with them) only when it lays the tab out, so a
+        # layout of the sidebar alone (_cat_adopt's) left the old strip and a gap over it
+        R = types.SimpleNamespace
+        relaid = []
+        tabs = [R(relayout_borders=lambda i=i: relaid.append(i)) for i in range(2)]
+        self.boss.os_window_map = {1: tabs}
+        bar = self.TabBar(767)
+        bar.layout()
+        self.assertEqual(relaid, [0, 1])
+        bar.layout()                                # every layout: kitty centres the rows again
+        self.assertEqual(relaid, [0, 1, 0, 1])
+
+    def test_a_sidebar_laid_out_before_the_file_loaded_moves_too(self):
+        # tab_bar.py loads at the first title kitty draws ({custom}), after its first layout
+        kt = sys.modules["kitty.tab_bar"]
+        bar = self.TabBar(767)
+        hook, kt._vye_sidebar_top = kt._vye_sidebar_top, None
+        bar.layout()
+        bar.laid_out_once = True
+        self.assertEqual(bar.window_geometry.top, 3)
+        kt._vye_sidebar_top = hook
+        self.boss.all_tab_managers = [types.SimpleNamespace(tab_bar=bar)]
+        self.tb._sidebar_top_now()
+        self.assertEqual((bar.window_geometry.top, bar.blank_rects), (0, [("under", 760, 767)]))
+
+    def test_a_failing_hook_keeps_kittys_layout(self):
+        sys.modules["kitty.tab_bar"]._vye_sidebar_top = lambda bar: 1 / 0
+        bar = self.TabBar(767)
+        bar.layout()
+        self.assertEqual(bar.window_geometry.top, 3)
+
+
 if __name__ == "__main__":
     unittest.main()
