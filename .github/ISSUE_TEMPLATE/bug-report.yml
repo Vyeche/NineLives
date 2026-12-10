@@ -7,8 +7,64 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! The output of `ninelives` (run it in kitty) answers most setup questions,
-        so please paste it below. [Troubleshooting](../wiki/Troubleshooting) covers the common ones.
+        Thanks for reporting! Please start in plain words, with no code or file names, so anyone can
+        follow it; the technical part comes at the end. A good title says what goes wrong, e.g.
+        "[bug] the sidebar stops updating after I close a tab".
+  - type: textarea
+    id: plain
+    attributes:
+      label: In plain words
+      description: "One or two sentences anyone could follow: what goes wrong, and what you expected instead."
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options:
+        - Bug fix
+        - New feature
+        - Improvement
+        - Docs
+        - Maintenance (dependencies, checks, tooling)
+        - Security
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who notices
+      options:
+        - Users
+        - Contributors
+        - Nobody (internal only)
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: What it gets in the way of, in everyday terms.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      description: The keys you pressed or the commands you ran, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: checked
+    attributes:
+      label: What you've checked
+      description: Does it happen every time? Did anything help (a restart, another theme, an older version)?
+  - type: markdown
+    attributes:
+      value: |
+        ## Technical details
+        The output of `ninelives` (run it in kitty) answers most setup questions, so please paste it
+        below. [Troubleshooting](../wiki/Troubleshooting) covers the common ones.
   - type: dropdown
     id: area
     attributes:
@@ -25,19 +81,6 @@ body:
         - F1 sheet, tips, ninelives
         - docs
         - something else
-    validations:
-      required: true
-  - type: textarea
-    id: what
-    attributes:
-      label: What happened, and what did you expect?
-    validations:
-      required: true
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to reproduce
-      description: The keys you pressed or the commands you ran, in order.
     validations:
       required: true
   - type: textarea

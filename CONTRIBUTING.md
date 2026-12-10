@@ -39,6 +39,14 @@ fails if one turns 644 (fix: `git update-index --chmod=+x FILE`), or if another 
 **Every fix ships with a regression test**: a unit test in `tests/` or a check in `scripts/check.sh`
 that fails without the fix.
 
+## Writing an issue or a pull request
+Start in plain words, so anyone can follow it, and put the technical part at the end. The templates
+lead the way: **In plain words**, **Type** (bug fix, new feature, improvement, docs, maintenance or
+security), **Who notices**, **Why**, then what changed (or what you'd like, or the steps to see a bug),
+how it was checked, and last the **Technical details** (files, logs, links). Give it a title that says
+the outcome, e.g. "Fix: the sidebar no longer flickers when a tab closes". If you open it from the
+command line or through an AI agent, the templates are skipped, so please keep that order yourself.
+
 ## The Gauntlet
 Every pull request runs the **Gauntlet** (`.github/workflows/gauntlet.yml`) on a clean Ubuntu runner:
 actionlint over the workflows, `check.sh --quick`, then the full `check.sh` with a real kitty on a

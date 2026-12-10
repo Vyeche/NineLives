@@ -5,5 +5,6 @@
   ],
   "ignorePresets": [
     "mergeConfidence:age-confidence-badges"
-  ]
+  ],
+  "prHeader": "Routine update of a tool or library this project uses. Nothing should change for you unless a check fails."
 }

@@ -128,5 +128,34 @@ class AllContributors(unittest.TestCase):
             self.assertTrue(t.get("description"), name)   # a type here replaces the default whole
 
 
+
+class PlainWordsFirst(unittest.TestCase):
+    """Every issue form and the pull request template open in plain words (what, type, who notices,
+    why) and keep the technical part for the end, so anyone can tell what a change is about."""
+
+    def test_issue_forms_open_with_plain_words_type_and_who(self):
+        folder = os.path.join(ROOT, ".github", "ISSUE_TEMPLATE")
+        forms = [f for f in sorted(os.listdir(folder)) if f.endswith(".yml") and f != "config.yml"]
+        self.assertTrue(forms)
+        for name in forms:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                ids = re.findall(r"^    id: (\S+)$", f.read(), re.M)
+            self.assertEqual(ids[:3], ["plain", "type", "who"], name)
+
+    def test_the_pull_request_template_runs_from_plain_to_technical(self):
+        with open(os.path.join(ROOT, ".github", "pull_request_template.md"), encoding="utf-8") as f:
+            heads = re.findall(r"^## (.+)$", f.read(), re.M)
+        self.assertEqual(heads, ["In plain words", "Type", "Who notices", "Why", "What changed",
+                                 "How it was checked", "Technical details"])
+
+    def test_agents_md_asks_for_the_same_order(self):
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            text = f.read()
+        order = ["**In plain words**", "**Type**", "**Who notices**", "**Why**", "**How it was checked**",
+                 "**Technical details**"]
+        where = [text.find(w) for w in order]
+        self.assertNotIn(-1, where)
+        self.assertEqual(where, sorted(where))
+
 if __name__ == "__main__":
     unittest.main()
