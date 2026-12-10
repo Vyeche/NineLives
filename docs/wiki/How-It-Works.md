@@ -5,7 +5,7 @@ Everything kitty-side is in `config/tab_bar.py`, which kitty loads for `{custom}
 
 ## 1. Drawing each tab
 `draw_title(data)` returns two lines per tab (number, status slot, name; then folder and time; when
-the name is the folder's last part, `_folder_line` leaves that part off and shows `code/`). Widths
+the name is the folder's last part and shown whole, `_folder_line` leaves that part off and shows `code/`). Widths
 come from kitty's `wcswidth`, so wide characters line up. Colours are palette colours (`fmt.fg.colorN`),
 so both themes work without code changes. The quiet parts (the number, the folder line, the agent
 mark, the "new output" dot) and the search field and buttons take the theme's own colours from kitty's options as

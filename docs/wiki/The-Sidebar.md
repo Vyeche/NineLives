@@ -14,7 +14,7 @@ first and a ⚠ or a ✓ stands out at a glance.
 - **Name:** the tab's title (Claude's task, omp's title), or the folder name for a plain shell (also one whose title is just `bash`, as for a shell without kitty's shell integration, unless you named the tab that). Claude's `✳` prefix is dropped: the status slot already says that. Rename with **Ctrl+Shift+R**. A running command's tab shows only its program and subcommand (`git push`, not `git push origin main`): see [below](#commands-in-tab-names).
 - **Number:** what **Alt+1…9** goes to (and what the search box finds by number), in a quiet grey.
 - **Agent:** under the status icon, a small quiet mark says which agent runs in the tab: `✳` Claude, `π` omp, two letters for others (`oc` opencode, `cx` codex, `gm` gemini, `ai` aider). A plain shell has none.
-- **Folder:** the last two folders, with `~` for home; cut at the start with `…` if long. When the tab's name is already the folder's name (a plain shell, or an agent named after its project), the line shows only the folder it sits in, ending in `/`: `webapp` over `code/`, not over `code/webapp` again. The tooltip (right-click) and the search box still have the whole folder. In a git repo on a branch other than `main`/`master`, the branch follows in the folder's colour: `code/api ⌥ fix-parser` (a branch only fits whole or with at least a few letters; otherwise it is left out).
+- **Folder:** the last two folders, with `~` for home; cut at the start with `…` if long. When the tab's name is already the folder's name (a plain shell, or an agent named after its project), the line shows only the folder it sits in, ending in `/`: `webapp` over `code/`, not over `code/webapp` again. A name cut short with `…` keeps the whole folder under it, so two long names that start alike still differ. The tooltip (right-click) and the search box still have the whole folder. In a git repo on a branch other than `main`/`master`, the branch follows in the folder's colour: `code/api ⌥ fix-parser` (a branch only fits whole or with at least a few letters; otherwise it is left out).
 - **Time** (`3m`, `1h05`): how long the tab has been working, waiting or finished. It appears after one minute, and counts from when the sidebar first saw that state, so it starts again after a kitty restart.
 
 ## Commands in tab names
@@ -100,7 +100,8 @@ gap, so every tab is still a card with space under it, in the same two rows (as 
 before, and clicks and **Alt+N** go where they did). The search row moves onto the sidebar's colour
 too, so the first tab doesn't run into it. The tab you're on keeps its folder line: its accent fill
 sets it apart, and it shows where you are. It gets a third, blank row as its gap, so it doesn't run
-into the tab under it, whenever the sidebar has a row to spare (no tab is ever hidden for it). Like
+into the tab under it, whenever the sidebar has a row to spare (no tab is ever hidden for it; a row freed later, say by
+turning quests off, gives it one at the next redraw). Like
 the space between tabs, it comes before the cat's floor: Nine sits a size smaller for it, or small
 by **+ New tab** when even her smallest size doesn't leave the row. The other tabs' folder, agent and
 branch are on their tooltip (right-click a tab).

@@ -298,23 +298,27 @@ def stop_group(proc, wait: float = 3.0) -> None:
             return
 
 
+def _when(v):
+    """A remembered time as a number, or None when there's none or the file was damaged."""
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def fresh(items, said: dict, now: float) -> list:
     """The lines not said within their kind's cooldown, in order. (A memory of its own until
     cat-helper.py has a shared one; see the report.)"""
     out = []
     for it in items:
-        last = said.get(said_key(it))
-        try:
-            last = float(last) if last is not None else None
-        except (TypeError, ValueError):
-            last = None                               # a damaged memory file: as if never said
+        last = _when(said.get(said_key(it)))          # (a damaged value: as if never said)
         if last is None or now - last >= COOLDOWN.get(it.get("kind"), 3600.0):
             out.append(it)
     return out
 
 
 def remember(said: dict, item: dict, now: float, keep: int = 200) -> dict:
-    said = dict(said)
+    said = {k: t for k, v in said.items() if (t := _when(v)) is not None}   # (damaged values go)
     said[said_key(item)] = now
     if len(said) > keep:                          # the oldest go
         for k, _ in sorted(said.items(), key=lambda kv: kv[1])[:len(said) - keep]:

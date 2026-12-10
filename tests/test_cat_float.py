@@ -95,6 +95,21 @@ class Memory(unittest.TestCase):
         said = {cf.said_key(tip): "bad"}
         self.assertEqual(cf.fresh([tip], said, 1000.0), [tip])
 
+    def test_damaged_values_dont_break_the_memory_limit(self):
+        # a full memory with two damaged times: fresh repairs one, and remember (which sorts
+        # to drop the oldest) still works and drops the other
+        tips = [{"kind": "tip", "key": f"tip:{i}", "text": "x"} for i in range(200)]
+        said = {cf.said_key(t): 1000.0 + i for i, t in enumerate(tips)}
+        said["tip:0"], said["tip:1"] = "bad", None
+        items = cf.fresh(tips[:1], said, 5000.0)
+        self.assertEqual(items, tips[:1])
+        said = cf.remember(said, items[0], 5000.0)
+        said = cf.remember(said, {"kind": "tab", "key": "tab:new", "text": "y"}, 5001.0)
+        self.assertLessEqual(len(said), 200)
+        self.assertNotIn("tip:1", said)
+        self.assertEqual((said["tip:0"], said["tab:new"]), (5000.0, 5001.0))
+        self.assertTrue(all(isinstance(v, float) for v in said.values()))
+
     def test_stopping_nothing_or_a_finished_panel_is_quiet(self):
         import subprocess, sys
         cf.stop_group(None)

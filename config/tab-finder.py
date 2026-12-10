@@ -91,8 +91,25 @@ def _cell(c: str) -> int:
     return 2 if unicodedata.east_asian_width(c) in "WF" else 1
 
 
+def _pieces(s: str) -> list:
+    """s in pieces that stay together, each with its cells as kitty (0.51) counts them: a character
+    with the marks, joiners and variation selectors after it. VS16 (U+FE0F) right after a one-cell
+    character asks for its emoji picture, two cells (▶️). kitty does that only for characters that
+    can be emoji; counting it for any other is the safe side (cut a cell early, never wrapped), as is
+    counting each emoji of a joined sequence (👨‍👩: kitty draws 2 cells, this counts 4)."""
+    out = []
+    for c in s:
+        w = _cell(c)
+        if out and not w:
+            piece, pw = out[-1]
+            out[-1] = (piece + c, 2 if c == "\ufe0f" and len(piece) == 1 and pw == 1 else pw)
+        else:
+            out.append((c, w))
+    return out
+
+
 def cells(s: str) -> int:
-    return sum(_cell(c) for c in s)
+    return sum(w for _, w in _pieces(s))
 
 
 def tab_name(title: str, cwd: str, renamed: bool = False) -> str:
@@ -252,11 +269,11 @@ def matches(tabs, query: str, mode: int = 0) -> list:
 
 # ---- the search box ---------------------------------------------------------------------------
 def _cut(s: str, width: int, from_start: bool = False) -> str:
-    if cells(s) <= width:
+    pieces = _pieces(s)
+    if sum(w for _, w in pieces) <= width:
         return s
     keep, used = [], 0                            # one pass (a long pasted query stays quick)
-    for c in (reversed(s) if from_start else s):
-        w = _cell(c)
+    for c, w in (reversed(pieces) if from_start else pieces):
         if used + w > width - 1:
             break
         keep.append(c)

@@ -875,10 +875,13 @@ class SpaceBetweenTabs(TabBarCase):
         self.tb._space_tabs(b, b.last_laid_out_tabs)
         self.assertEqual(grid[0][0][1], card)
 
-    def lay_out(self, lines, active=2):
+    def lay_out(self, lines, active=2, rows=None):
         """_lay_out on a fake kitty: the search row (1 line), tabs 1-4 (2 lines; a third for the tab
         named in kitty.tab_bar._vye_gap_after, as draw_title gives it), "+ New tab" (1 line).
-        kitty's rule: a blank row between entries while they all fit with them, else none."""
+        kitty's rule: a blank row between entries while they all fit with them, else none.
+        rows (changed between redraws): "plus", "+ New tab"'s lines (2 with the quest line under
+        it); "gap": False when the gap line doesn't come (it can't be had)."""
+        rows = {"plus": 1, "gap": True} if rows is None else rows
         kt = sys.modules["kitty.tab_bar"]
         Entry = collections.namedtuple("Entry", "tab_id is_active title")
         data = (Entry(-2, False, "search"),) + tuple(Entry(i, i == active, f"t{i}") for i in range(1, 5)) \
@@ -896,8 +899,8 @@ class SpaceBetweenTabs(TabBarCase):
             # (kitty keeps each tab's title by its data, kitty.tab_bar.title_cache, and asks
             # draw_title again only for a tab whose data it hasn't seen)
             cache = kt.title_cache
-            h = [cache.setdefault(("dd", t, 0, -1), 3 if t.tab_id == gap else 2) if t.tab_id > 0 else 1
-                 for t in entries]
+            h = [cache.setdefault(("dd", t, 0, -1), 3 if t.tab_id == gap and rows["gap"] else 2)
+                 if t.tab_id > 0 else rows["plus"] if t.tab_id == -1 else 1 for t in entries]
             spacing = 1 if sum(h) + len(h) - 1 <= lines else 0
             R, row, out = types.SimpleNamespace, 0, []
             for t, n in zip(entries, h):
@@ -927,6 +930,43 @@ class SpaceBetweenTabs(TabBarCase):
         self.tb._lay_out(b, orig, data, None, 0, (), {})
         self.assertEqual(calls, [2])
         self.assertEqual(b._vye_folded, [2, 5, 7, 9])
+
+    def test_a_row_freed_later_gives_the_current_tab_its_gap(self):
+        # every row taken (the quest line under "+ New tab"): no gap. kitty-quests off takes that
+        # line away and nothing in the layout's key changes: the next redraw still finds the row
+        rows = {"plus": 2, "gap": True}
+        b, grid, data, orig, calls = self.lay_out(11, rows=rows)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None]))
+        rows["plus"] = 1
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [None, 2]))
+        calls.clear()                                        # then one layout a redraw again
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [2]))
+
+    def test_a_memo_from_before_a_reload_is_a_miss(self):
+        # (the bar keeps its memo across a config reload; an older one had no spare-row count)
+        b, grid, data, orig, calls = self.lay_out(12)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        b._vye_gap_memo = (b._vye_gap_memo[0], False)
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("on", [None, 2]))
+
+    def test_a_gap_tried_and_not_had_is_not_tried_every_redraw(self):
+        rows = {"plus": 1, "gap": False}                     # a spare row, but the gap line never comes
+        b, grid, data, orig, calls = self.lay_out(12, rows=rows)
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None, 2, None]))
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual((b._vye_gap, calls), ("off", [None]))     # one layout: already tried
+        rows.update(plus=2, gap=True)                        # the row count changed: decide again
+        calls.clear()
+        self.tb._lay_out(b, orig, data, None, 0, (), {})
+        self.assertEqual(calls, [None, 2])
 
     def test_no_spare_row_no_gap_and_no_tab_hidden_for_one(self):
         b, grid, data, orig, calls = self.lay_out(10)        # every row taken: as before
@@ -2292,6 +2332,19 @@ class Draw(TabBarCase):
         # right under home, and at the top of the disk
         self.assertEqual(self.lines(b, "~/notes", home + "/notes")[1], "      ~/")
         self.assertEqual(self.lines(b, "/srv", "/srv")[1], "      /")
+
+    def test_a_cut_name_keeps_the_whole_folder(self):
+        # at 30 columns these two names are cut to the same start: the folder lines' last parts
+        # are what tell them apart, so they stay (the current tab, with its ×, too)
+        a, b, c = FakeTab(), FakeTab(), FakeTab()
+        self.window(a, b, c, active=0)
+        for tab, i in ((b, 2), (c, 3), (a, 1)):
+            for end in ("frontend", "backend"):
+                name = "customer-portal-component-" + end
+                lines = self.lines(tab, name, "/w/code/" + name, i)
+                self.assertTrue(lines[0].endswith(("compone…", "comp… ×")), lines)
+                self.assertTrue(lines[1].endswith("-component-" + end), lines)
+        self.assertEqual(self.lines(b, "~/code/webapp", self.tb.HOME + "/code/webapp")[1], "      code/")
 
     def test_folder_line_edges(self):
         f = self.tb._folder_line

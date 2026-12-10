@@ -166,6 +166,22 @@ class Busy(unittest.TestCase):
         self.assertEqual(kt._command({"foreground_processes": [
             {"pid": 11, "cmdline": ["gitea-mcp"]}]}, stat), "gitea-mcp")
 
+    def test_bun_with_a_node_only_flag_still_runs_claude(self):
+        # bun takes no value after --experimental-loader: ./claude is the script, and it resumes
+        cmd = rows([tab(win(procs=[["bun", "--experimental-loader", "./claude", "--resume", "s7"]]))])[0][1]
+        self.assertIn("claude --resume s7", cmd)
+        self.assertEqual(kt.busy([tab(win(procs=[["bun", "--input-type", "/usr/bin/claude"]]))]), [])
+
+    def test_node_run_claude_is_a_package_script_and_busy(self):
+        # `node --run claude` runs package.json's "claude" script, which started a worker: not the
+        # agent, so the worker isn't its helper and the window is busy (not resumed as claude)
+        stat = lambda pid: ("x", {11: 10, 10: 5}[pid])
+        w = {"foreground_processes": [
+            {"pid": 10, "cmdline": ["node", "--require", "./preload.js", "--run", "claude"]},
+            {"pid": 11, "cmdline": ["node", "worker.js"]}]}
+        self.assertEqual(kt._command(w, stat), "node")
+        self.assertNotIn("claude", rows([tab(win(procs=[["node", "--run", "claude"]]))])[0][1])
+
     def test_all_idle_prints_nothing(self):
         self.assertEqual(kt.busy([tab(win()), tab(win(procs=[["less"]]))]), [])
 
@@ -770,6 +786,21 @@ class ScriptIndex(unittest.TestCase):
 
     def test_attached_equals_value(self):
         self.assertEqual(kt._script_index(["node", "--inspect=9229", "app.js"]), 2)
+
+    def test_flags_that_take_a_value_are_the_runtimes_own(self):
+        # node: --experimental-loader and --input-type take the next word; bun runs it (bun 1.4)
+        self.assertEqual(kt._script_index(["node", "--experimental-loader", "./l.mjs", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["node", "--input-type", "commonjs", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["bun", "--experimental-loader", "./claude", "--resume", "s7"]), 2)
+        self.assertEqual(kt._script_index(["bun", "--input-type", "./claude"]), 2)
+        self.assertEqual(kt._script_index(["bun", "--cwd", "/w", "./claude"]), 3)
+        self.assertEqual(kt._script_index(["bun", "--config", "./claude", "--resume", "s7"]), 2)
+        self.assertEqual(kt._script_index(["node", "--cwd", "./claude"]), 2)   # (node has no --cwd)
+
+    def test_a_package_script_or_inline_code_is_no_script(self):
+        for c in (["node", "--require", "./preload.js", "--run", "claude"], ["node", "--run=claude"],
+                  ["node", "-e", "1"], ["bun", "--eval", "x"], ["node", "-p", "1", "claude"]):
+            self.assertIsNone(kt._script_index(c), c)
 
 
 if __name__ == "__main__":

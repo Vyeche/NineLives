@@ -807,9 +807,12 @@ def _draw_title(data) -> str:
     else:
         if active:
             _buttons.setdefault("close_cols", {}).pop(data.get("tab_id"), None)   # no ×: nothing to click
-        line1 = f"{head}{slot}{tab_fg}{name_fg}{_fit(name, room)}{tab_fg}"
+        shown = _fit(name, room)
+        line1 = f"{head}{slot}{tab_fg}{name_fg}{shown}{tab_fg}"
     full, took = _tab_folder(wd), _elapsed(data.get("tab_id"), kind)
-    folder = _folder_line(full, bare)
+    # (only under a name shown whole: a cut one keeps the folder's last part, which may be all
+    # that tells two long names apart)
+    folder = _folder_line(full, bare) if shown == name else full
     branch = _git_branch(wd)
     avail = room - (_cells(took) + 2 if took and room - _cells(took) - 2 >= 6 else 0)
     if took and avail == room:
@@ -1507,36 +1510,41 @@ def _lay_out(bar, orig, data, mode, pad, a, k) -> tuple:
         """"on", "off" (folded, it could have one: no spare row) or None (not folded, or it can't:
         tabs hidden, the current one not shown, titles of fewer than 3 lines) for this layout, and
         whether it is right: a gap only on a folded sidebar that shows every tab; none only when
-        there's no spare row for one."""
+        there's no spare row for one. Then the spare rows under the tabs ("off" only, else None)."""
         folded = getattr(bar, "_vye_folded", None) is not None
         whole = res[1] == 0 and res[2] and getattr(bar, "_vye_hidden", None) is None
         if gap:                                     # (and kitty gave it the third line)
             tall = any(e.tab_id == at and e.y.end - e.y.start >= 2 for e in bar.tab_extents)
-            return "on", folded and whole and tall
+            return "on", folded and whole and tall, None
         ext = [e for e in bar.tab_extents if e.tab_id > PAD_ID]
         if not (folded and whole and at is not None and any(e.tab_id == at for e in ext)
                 and int(getattr(bar, "max_tab_title_lines", 0) or 0) >= 3):
-            return None, True
+            return None, True, None
         spare = s.lines - (max(e.y.end for e in ext) + 1) - pad
-        return "off", spare < 1
+        return "off", spare < 1, spare
 
-    memo = getattr(bar, "_vye_gap_memo", None)
-    if memo is not None and memo[0] == key:
+    memo, res = getattr(bar, "_vye_gap_memo", None), None
+    if memo is not None and len(memo) == 3 and memo[0] == key:   # (an older one, kept over a reload: a miss)
         res = once(memo[1])
-        bar._vye_gap, ok = state(res, memo[1])
-        if ok or not memo[1]:                       # (no gap: already tried, or no room for it)
+        bar._vye_gap, ok, spare = state(res, memo[1])
+        # (no gap and a spare row: it was tried with just as many spare rows and didn't fit. A row
+        # freed since, e.g. kitty-quests off took the quest line away under "+ New tab": try again)
+        if ok or (not memo[1] and spare == memo[2]):
             return res
-    res = once(False)
-    bar._vye_gap, ok = state(res, False)
+        if memo[1]:
+            res = None                              # (a gap that's wrong now: start from none)
+    if res is None:
+        res = once(False)
+        bar._vye_gap, ok, spare = state(res, False)
     if not ok:
         res = once(True)
-        bar._vye_gap, ok = state(res, True)
+        bar._vye_gap, ok, _ = state(res, True)
         if ok:
-            bar._vye_gap_memo = (key, True)
+            bar._vye_gap_memo = (key, True, None)
             return res
         res = once(False)
-        bar._vye_gap = state(res, False)[0]
-    bar._vye_gap_memo = (key, False)
+        bar._vye_gap, _, spare = state(res, False)
+    bar._vye_gap_memo = (key, False, spare)
     return res
 
 
