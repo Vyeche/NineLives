@@ -96,7 +96,8 @@ def _pieces(s: str) -> list:
     with the marks, joiners and variation selectors after it. VS16 (U+FE0F) right after a one-cell
     character asks for its emoji picture, two cells (▶️). kitty does that only for characters that
     can be emoji; counting it for any other is the safe side (cut a cell early, never wrapped), as is
-    counting each emoji of a joined sequence (👨‍👩: kitty draws 2 cells, this counts 4)."""
+    counting each emoji of a joined sequence (man, zero-width joiner, woman: kitty draws 2 cells, this
+    counts 4)."""
     out = []
     for c in s:
         w = _cell(c)
