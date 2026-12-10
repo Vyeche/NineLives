@@ -73,6 +73,22 @@ thread. Review its changes before committing.
   every action and download pinned (commit SHA or SHA-256), and never give a job that runs PR code
   write permissions or secrets.
 
+## Issues and pull requests you write
+Templates only fill in the web form, and `gh pr create --body` or the API skips them, so every issue
+and pull request body you write follows this order itself (the same as the templates in `.github/`):
+1. **In plain words**: one or two sentences anyone could follow, with no code names, file names or
+   acronyms: what changes for someone using NineLives, or what goes wrong today.
+2. **Type**: one of Bug fix · New feature · Improvement · Docs · Maintenance (dependencies, checks,
+   tooling) · Security.
+3. **Who notices**: users, contributors, or nobody (internal only).
+4. **Why**: the problem or need, in everyday terms.
+5. **What changed** (pull request), **What you'd like** (idea) or **Steps to see it** (bug): a short list.
+6. **How it was checked**: tests, checks by hand, screenshots (the pull request template's checklist).
+7. **Technical details**: files, functions, logs, links, issue numbers. Jargon goes here, and only here.
+
+The title says the outcome in plain words ("Fix: the sidebar no longer flickers when a tab closes"),
+not the code ("fix tab_bar debounce").
+
 ## Commits and pushing
 - Commit as the repo's configured git user on `main`; push to `origin`. Commit or push only when the
   owner asked for it in the session.

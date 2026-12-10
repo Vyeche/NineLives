@@ -7,15 +7,45 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for making a theme! A theme is a copy of `config/cosmic-dark.conf` (or `cosmic-light.conf`)
-        with your colours. Text needs at least 4.5:1 contrast against its background.
-
-        To screenshot it in the hidden test kitty, keep your theme in its own file (e.g. `~/mytheme.conf`)
-        and use a clone with no changes of yours (`git status` shows nothing). Copy your file over
-        `config/cosmic-dark.conf` (`config/cosmic-light.conf` for a light theme), then run
-        `bash scripts/test-kitty.sh start dark` (or `start light`) and `bash scripts/test-kitty.sh shot mytheme`.
-        Afterwards `git checkout -- config/cosmic-dark.conf` (or `cosmic-light.conf`) puts just that file
-        back. More in [Testing](https://github.com/Vyeche/NineLives/wiki/Testing).
+        Thanks for making a theme! Please start in plain words, so anyone can follow it; the technical
+        part comes at the end. A good title names the look, e.g. "[theme] Nord dark".
+  - type: textarea
+    id: plain
+    attributes:
+      label: In plain words
+      description: One or two sentences anyone could follow, e.g. "a calm blue-grey dark theme that's easy on the eyes at night".
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options:
+        - Bug fix
+        - New feature
+        - Improvement
+        - Docs
+        - Maintenance (dependencies, checks, tooling)
+        - Security
+      default: 2
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who notices
+      options:
+        - Users
+        - Contributors
+        - Nobody (internal only)
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What made you want it, in everyday terms.
   - type: input
     id: name
     attributes:
@@ -41,6 +71,19 @@ body:
       render: text
     validations:
       required: true
+  - type: markdown
+    attributes:
+      value: |
+        ## How to check it
+        A theme is a copy of `config/cosmic-dark.conf` (or `cosmic-light.conf`) with your colours. Text
+        needs at least 4.5:1 contrast against its background.
+
+        To screenshot it in the hidden test kitty, keep your theme in its own file (e.g. `~/mytheme.conf`)
+        and use a clone with no changes of yours (`git status` shows nothing). Copy your file over
+        `config/cosmic-dark.conf` (`config/cosmic-light.conf` for a light theme), then run
+        `bash scripts/test-kitty.sh start dark` (or `start light`) and `bash scripts/test-kitty.sh shot mytheme`.
+        Afterwards `git checkout -- config/cosmic-dark.conf` (or `cosmic-light.conf`) puts just that file
+        back. More in [Testing](https://github.com/Vyeche/NineLives/wiki/Testing).
   - type: textarea
     id: shot
     attributes:
@@ -48,6 +91,10 @@ body:
       description: Drag the picture in here. Show the sidebar with a few tabs and Nine.
     validations:
       required: true
+  - type: markdown
+    attributes:
+      value: |
+        ## Technical details
   - type: input
     id: source
     attributes:
