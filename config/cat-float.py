@@ -282,13 +282,33 @@ def said_key(item: dict) -> str:
     return item.get("key") or f"{item.get('kind')}:{item.get('text', '')[:40]}"
 
 
+def stop_group(proc, wait: float = 3.0) -> None:
+    """Stop a panel started in its own process group: SIGTERM, and SIGKILL if it's still there after
+    `wait` s (otherwise it would linger beside the next panel)."""
+    if not proc or proc.poll() is not None:
+        return
+    for sig, t in ((signal.SIGTERM, wait), (signal.SIGKILL, 2.0)):
+        try:
+            os.killpg(proc.pid, sig)
+            proc.wait(t)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+        except (OSError, subprocess.SubprocessError):
+            return
+
+
 def fresh(items, said: dict, now: float) -> list:
     """The lines not said within their kind's cooldown, in order. (A memory of its own until
     cat-helper.py has a shared one; see the report.)"""
     out = []
     for it in items:
         last = said.get(said_key(it))
-        if last is None or now - float(last) >= COOLDOWN.get(it.get("kind"), 3600.0):
+        try:
+            last = float(last) if last is not None else None
+        except (TypeError, ValueError):
+            last = None                               # a damaged memory file: as if never said
+        if last is None or now - last >= COOLDOWN.get(it.get("kind"), 3600.0):
             out.append(it)
     return out
 
@@ -1489,12 +1509,7 @@ def supervise(args) -> int:
 
     def end_panel():
         nonlocal proc
-        if proc and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-                proc.wait(3)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        stop_group(proc)
         proc = None
     try:
         while not stop["now"]:

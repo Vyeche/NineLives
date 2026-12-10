@@ -458,7 +458,8 @@ print(" ".join(str(i + 1) for i, t in enumerate(json.load(sys.stdin)[0]["tabs"])
     else fail "paste in the search field: the box showed '$(tr '\n' ' ' <<< "$shown")', the terminal has it $leaked time(s)"; fi
     # the buttons stand on half rows (▄ above, ▀ below), and the tabs are spaced: this sidebar is too
     # full for kitty's blank rows, so each tab but the current one gives its folder line to a gap in
-    # the sidebar's colour (spacing: in sidebar.txt), every pixel of it across the sidebar's width
+    # the sidebar's colour (spacing: in sidebar.txt), every pixel of it across the sidebar's width;
+    # the current tab keeps its folder line and gets a third, blank line as its gap (a row to spare)
     gap_rows() {  # gap_rows SHOT ROW... -> "full/expected" pixels of the sidebar's colour on those rows
       local l; l="$(cat "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
       read -r _ gx gy gw gh gc <<< "$(grep '^cells: ' <<< "$l")"
@@ -488,7 +489,7 @@ print(f"{n}/{len(rows) * ch * w}")' "$(( ${gw:-10} * ${gc:-31} ))" "${gy:-0}" "$
     full="$(gap_rows spaced "${folded[@]}")"
     tabs_n="$(sed -n 's/^tabs: //p' <<< "$lay" | wc -w)"
     bash scripts/test-kitty.sh k resize-os-window --width 1100 --height 760 --unit pixels >/dev/null 2>&1; sleep 1
-    if [ "${p1:-0}" -gt 10 ] && [ "${p2:-0}" -gt 10 ] && [ "$tabs_n" -ge 8 ] && [ "${#folded[@]}" -eq $(( tabs_n - 1 )) ] \
+    if [ "${p1:-0}" -gt 10 ] && [ "${p2:-0}" -gt 10 ] && [ "$tabs_n" -ge 8 ] && [ "${#folded[@]}" -eq "$tabs_n" ] \
         && [ "${full%/*}" = "${full#*/}" ] && [ "${full%/*}" -gt 0 ] && [ -n "$crow" ]; then
       ok "the buttons stand on half rows ($p1 ▄, $p2 ▀); a full sidebar spaces its tabs: ${#folded[@]} gaps, edge to edge ($full pixels)"
     else fail "tall buttons and spaced tabs: pads '$p1' '$p2', folded rows '${folded[*]}' of $tabs_n tabs, sidebar-coloured pixels $full"; fi

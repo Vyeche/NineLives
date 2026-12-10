@@ -574,7 +574,9 @@ class Bubble:
             trial = f"{line} {word}" if line else word
             if line and self.width_of(trial) > width:
                 out.append(line)
-                line = word
+                line = self.fit(word, width)              # (a word wider than a line: cut with …)
+            elif not line:
+                line = self.fit(word, width)
             else:
                 line = trial
         if line:
@@ -835,8 +837,8 @@ class Memory:
                 # (a file from before kept the words themselves: hashed now, so the next write drops them)
                 self.recent = [x if _is_fingerprint(x) else fingerprint(x)
                                for x in (str(x) for x in d.get("recent", []))][-RECENT:]
-            except (OSError, ValueError, AttributeError):
-                pass
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass                                  # (TypeError: a damaged file, e.g. a null)
 
     def fresh(self, item: dict, now=None) -> bool:
         now = time.time() if now is None else now

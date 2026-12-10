@@ -4,15 +4,17 @@ Every tab is two lines, with names and folders lined up in one column:
 ```
  12 ◐ Fix the login bug          number, status, name (long names end in …)
     ✳ alpha/proj-one      3m     agent, last two folders, how long it has been in this state
+ 13   webapp                     a name that is its folder's name…
+      code/                      …gets only the folder it sits in underneath, not code/webapp again
 ```
 Each tab has one strong signal: its status icon (and its name). Everything else is quiet: the
-number, the agent mark, the folder, the branch and the time are in the tab's own muted colour, the
-number and the mark a shade quieter still (kept just above 4.5:1 for text and 3:1 for marks in both
-themes), so a ⚠ or a ✓ stands out at a glance.
+number, the folder line (folder, branch and time) and the agent mark are in a quieter shade of the
+tab's own colour (kept just above 4.5:1 for text and 3:1 for marks in both themes), so the names read
+first and a ⚠ or a ✓ stands out at a glance.
 - **Name:** the tab's title (Claude's task, omp's title), or the folder name for a plain shell (also one whose title is just `bash`, as for a shell without kitty's shell integration, unless you named the tab that). Claude's `✳` prefix is dropped: the status slot already says that. Rename with **Ctrl+Shift+R**. A running command's tab shows only its program and subcommand (`git push`, not `git push origin main`): see [below](#commands-in-tab-names).
 - **Number:** what **Alt+1…9** goes to (and what the search box finds by number), in a quiet grey.
 - **Agent:** under the status icon, a small quiet mark says which agent runs in the tab: `✳` Claude, `π` omp, two letters for others (`oc` opencode, `cx` codex, `gm` gemini, `ai` aider). A plain shell has none.
-- **Folder:** the last two folders, with `~` for home; cut at the start with `…` if long. In a git repo on a branch other than `main`/`master`, the branch follows in the folder's colour: `code/api ⌥ fix-parser` (a branch only fits whole or with at least a few letters; otherwise it is left out).
+- **Folder:** the last two folders, with `~` for home; cut at the start with `…` if long. When the tab's name is already the folder's name (a plain shell, or an agent named after its project), the line shows only the folder it sits in, ending in `/`: `webapp` over `code/`, not over `code/webapp` again. The tooltip (right-click) and the search box still have the whole folder. In a git repo on a branch other than `main`/`master`, the branch follows in the folder's colour: `code/api ⌥ fix-parser` (a branch only fits whole or with at least a few letters; otherwise it is left out).
 - **Time** (`3m`, `1h05`): how long the tab has been working, waiting or finished. It appears after one minute, and counts from when the sidebar first saw that state, so it starts again after a kitty restart.
 
 ## Commands in tab names
@@ -97,8 +99,11 @@ them when they don't. Then each tab other than the one you're on gives up its fo
 gap, so every tab is still a card with space under it, in the same two rows (as many tabs fit as
 before, and clicks and **Alt+N** go where they did). The search row moves onto the sidebar's colour
 too, so the first tab doesn't run into it. The tab you're on keeps its folder line: its accent fill
-sets it apart, and it shows where you are. The other tabs' folder, agent and branch are on their
-tooltip (right-click a tab).
+sets it apart, and it shows where you are. It gets a third, blank row as its gap, so it doesn't run
+into the tab under it, whenever the sidebar has a row to spare (no tab is ever hidden for it). Like
+the space between tabs, it comes before the cat's floor: Nine sits a size smaller for it, or small
+by **+ New tab** when even her smallest size doesn't leave the row. The other tabs' folder, agent and
+branch are on their tooltip (right-click a tab).
 
 There is no line under the tabs. A line in the sidebar's colour would look like a thin gap, but
 kitty's `text_fg_override_threshold` (2:1 in NineLives' `kitty.conf`) recolours an underline that

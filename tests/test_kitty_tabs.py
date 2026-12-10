@@ -134,6 +134,12 @@ class Busy(unittest.TestCase):
         whys = {int(l.split()[0]): l.split(None, 2)[1] for l in out}
         self.assertEqual(whys, {2: "working", 3: "needs", 4: "spinner", 5: "command"})
 
+    def test_node_with_a_preload_running_claude_is_claude(self):
+        # --require's value is a file, not the script: the session still resumes
+        cmd = rows([tab(win(procs=[["node", "--require", "./preload.js", "/usr/bin/claude", "--resume", "s7"]]))])[0][1]
+        self.assertIn("s7", cmd)
+        self.assertEqual(kt.busy([tab(win(procs=[["node", "-r", "./p.js", "/usr/bin/claude"]]))]), [])
+
     def test_node_with_flags_running_claude_is_not_busy(self):
         self.assertEqual(kt.busy([tab(win(procs=[["node", "--no-warnings", "/usr/bin/claude"]]))]), [])
 
@@ -730,6 +736,40 @@ class RealPs(unittest.TestCase):
             finally:
                 p.kill()
                 p.wait()
+
+
+class ScriptIndex(unittest.TestCase):
+    """Where the script is in `node|bun [--flags] script …` (values of --require and friends skipped).
+    (Drafted by a local model through the model router, checked by hand.)"""
+    def test_plain(self):
+        self.assertEqual(kt._script_index(["node", "script.js"]), 1)
+
+    def test_no_warnings(self):
+        self.assertEqual(kt._script_index(["node", "--no-warnings", "x.js"]), 2)
+
+    def test_require_value(self):
+        self.assertEqual(kt._script_index(["node", "--require", "./p.js", "/usr/bin/claude"]), 3)
+
+    def test_short_and_long_values(self):
+        self.assertEqual(kt._script_index(["node", "-r", "./p.js", "--import", "./q.mjs", "app.js"]), 5)
+
+    def test_bun_preload(self):
+        self.assertEqual(kt._script_index(["bun", "--preload", "./p.ts", "run.ts"]), 3)
+
+    def test_trailing_value_flag(self):
+        self.assertIsNone(kt._script_index(["node", "--require"]))
+
+    def test_non_runtime(self):
+        self.assertIsNone(kt._script_index(["python3", "x.py"]))
+
+    def test_empty(self):
+        self.assertIsNone(kt._script_index([]))
+
+    def test_env_file_value(self):
+        self.assertEqual(kt._script_index(["node", "--env-file", ".env", "server.js"]), 3)
+
+    def test_attached_equals_value(self):
+        self.assertEqual(kt._script_index(["node", "--inspect=9229", "app.js"]), 2)
 
 
 if __name__ == "__main__":

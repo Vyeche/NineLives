@@ -74,11 +74,22 @@ def _name(arg: str) -> str:
     return os.path.basename(arg or "")
 
 
+# node and bun flags whose value is the next argument (`node --require ./x.js …/claude`): not the script
+RUNTIME_VALUE_FLAGS = {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C",
+                       "--conditions", "--env-file", "--title", "--input-type", "--preload", "--cwd"}
+
+
 def _script_index(cmdline):
     """For `node [--flags] script …` the script's index, else None."""
     if not cmdline or _name(cmdline[0]) not in RUNTIMES:
         return None
-    return next((i for i, a in enumerate(cmdline[1:], 1) if not a.startswith("-")), None)
+    i = 1
+    while i < len(cmdline):
+        a = cmdline[i]
+        if not a.startswith("-"):
+            return i
+        i += 2 if a in RUNTIME_VALUE_FLAGS else 1
+    return None
 
 
 def _claude_args(cmdline):

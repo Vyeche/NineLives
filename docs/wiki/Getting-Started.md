@@ -32,8 +32,9 @@ Press **F1** for every shortcut, and run `kitty-sounds` to hear what each sound 
 
 ## 4. Open a few tabs
 **Ctrl+Shift+T** opens a tab in the current folder (or click **+** at the top of the sidebar). Start Claude
-Code, omp or anything else in each. A plain shell tab shows its folder name; an agent tab shows its
-task, with a small mark for the agent under the status icon (`✳` Claude, `π` omp).
+Code, omp or anything else in each. A plain shell tab shows its folder name (and under it, only the folder
+that one sits in: `webapp` over `code/`); an agent tab shows its task, with a small mark for the agent
+under the status icon (`✳` Claude, `π` omp).
 
 ![Step 1: a fresh sidebar with four tabs, no status icons yet, and Nine, a drawn silver tabby, sitting on the floor under them](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/steps/1-fresh.png)
 

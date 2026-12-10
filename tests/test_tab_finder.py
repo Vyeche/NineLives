@@ -210,6 +210,29 @@ class Search(unittest.TestCase):
     def test_keys_split_a_burst(self):
         self.assertEqual(list(tf.keys("\x1b[B\x1b[Bab\x1b[Z\x1b")), ["\x1b[B", "\x1b[B", "a", "b", "\x1b[Z", "\x1b"])
 
+    def test_joiners_and_variation_selectors_take_no_cell(self):
+        self.assertEqual(tf.cells("a\u200db"), 2)                  # a zero-width joiner
+        self.assertEqual(tf.cells("\u2764\ufe0f"), 1)               # ❤ plus VS16
+        self.assertEqual(tf.cells("e\u0301"), 1)                    # a combining accent
+
+    def test_a_long_text_is_cut_quickly_and_to_width(self):
+        import time
+        start = time.monotonic()
+        out = tf._cut("x" * 50000, 30)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(out, "x" * 29 + "…")
+        self.assertEqual(tf._cut("abcdef", 4, from_start=True), "…def")
+        self.assertEqual(tf._cut("日本語テキスト", 6), "日本…")       # wide characters: 2 cells each
+
+    def test_a_blank_title_without_command_title_does_not_crash(self):
+        saved = tf._ct
+        tf._ct = None
+        try:
+            w = {"title": "   ", "last_reported_cmdline": ""}
+            self.assertEqual(tf.shown_title("   ", [w], w), "   ")
+        finally:
+            tf._ct = saved
+
     def test_rows_fit_the_width(self):
         tabs = [{"n": 1, "name": "日本語 " * 20, "folder": "a-very-long-client-name/inner", "state": "done",
                  "active": True}]

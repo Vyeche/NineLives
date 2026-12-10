@@ -519,6 +519,15 @@ class PointingAtATab(unittest.TestCase):
         self.assertEqual(n.point_spot(0, 40, 100, 20, 310, 660)[1], 0)        # nor over the top
 
 
+class BubbleWords(unittest.TestCase):
+    def test_a_word_wider_than_a_line_is_cut_to_fit(self):
+        b = load().Bubble(fake_text)
+        lines = b.wrap("see /a/very/long/path/that/never/breaks/anywhere ok", 70, 5)
+        self.assertTrue(all(b.width_of(l) <= 70 for l in lines), lines)
+        self.assertEqual(lines[0], "see")
+        self.assertTrue(lines[1].endswith("…"))
+
+
 class BubbleByATab(unittest.TestCase):
     """Pointing at a tab, the bubble never covers it, touches the cat (never slid off it: its tail
     would reach across a tab), covers as few other tabs as it can, and prefers above."""
@@ -752,6 +761,12 @@ class Memory(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_a_damaged_file_starts_afresh(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"said": {"k": null}, "recent": null}')
+        m = self.n.Memory(self.path)                   # (no TypeError)
+        self.assertTrue(m.fresh({"kind": "tip", "key": "k", "text": "x"}))
 
     def test_no_repeats_across_many_polls(self):
         m = self.n.Memory(self.path)
