@@ -107,18 +107,24 @@ class OddThings(unittest.TestCase):
                                  "mv /etc/hosts \"$HOME/.cache/h\"\n"               # 5
                                  "cp a.conf /etc/ >/dev/null\n"                     # 6
                                  "cp /etc/hosts \"$HOME/.cache/h\"\n"               # 7: fine
-                                 "echo 'sudo is mentioned' # sudo in a comment\n",  # 8: fine
+                                 "echo 'sudo is mentioned' # sudo in a comment\n"   # 8: fine
+                                 "cp a /etc > >(cat)\n"                             # 9: into a process
+                                 "cp a /etc >> >(cat)\n"                            # 10
+                                 "cp a /etc >>(cat)\n",                             # 11
                  0o755)
         self.assertEqual(self.hits("scripts stay per user"),
                          ["scripts/p.sh:2: sudo", "scripts/p.sh:3: a download run by a shell",
-                          "scripts/p.sh:5: a system folder", "scripts/p.sh:6: a system folder"])
+                          "scripts/p.sh:5: a system folder", "scripts/p.sh:6: a system folder",
+                          "scripts/p.sh:9: a system folder", "scripts/p.sh:10: a system folder",
+                          "scripts/p.sh:11: a system folder"])
 
     def test_a_long_hostile_line_takes_no_time(self):
         # Each ' >>!' could split as '>>' + '!' or '>' + '>!' in the old copy pattern: 2^n tries
         # (CodeQL py/redos). 40 of them took hours; now the whole check stays well under a second.
         import time
         self.put("scripts/q.sh", "#!/bin/sh\ncp a /etc" + " >>!" * 40 + " x\n"
-                                 "cp b /etc" + "\t>>!" * 40 + "\tx\n", 0o755)
+                                 "cp b /etc" + "\t>>!" * 40 + "\tx\n"
+                                 "cp c /etc" + " >>(x" * 40 + " x\n", 0o755)
         start = time.monotonic()
         self.assertEqual(self.hits("scripts stay per user"), [])
         self.assertLess(time.monotonic() - start, 5)
