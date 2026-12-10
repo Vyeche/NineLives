@@ -4,7 +4,7 @@ Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
 ## 2026-12-10
-- **Fix: the search row no longer looks cut off at the top.** When the window's height wasn't a whole number of rows, kitty split the spare few pixels between the top and the bottom of the sidebar, so a thin darker strip ran above the search row and its light band looked clipped (light theme mostly; in the dark one it was there too, just harder to see). The sidebar's rows now start right at the top and the spare pixels all go under the cat, in the sidebar's colour.
+- **Fix: the search row no longer looks cut off at the top.** When the window's height wasn't a whole number of rows, kitty split the spare few pixels between the top and the bottom of the sidebar, so a thin darker strip ran above the search row and its light band looked clipped (light theme mostly; in the dark one it was there too, just harder to see). The sidebar's rows now start right at the top (below your `tab_bar_margin_width`, if you set one) and the spare pixels all go under the cat, in the sidebar's colour.
 
 ## 2026-12-09
 - **For contributors: issues and pull requests start in plain words.** The issue forms and the pull request template now open with a sentence anyone can follow, what kind of change it is (bug fix, new feature, improvement, docs, maintenance or security), who will notice it and why, and leave the technical details for the end. [CONTRIBUTING](https://github.com/Vyeche/NineLives/blob/main/CONTRIBUTING.md#writing-an-issue-or-a-pull-request) explains the order, and AI agents follow it too. Renovate's update requests say in plain words that they're routine.
