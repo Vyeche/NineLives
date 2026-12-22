@@ -37,6 +37,13 @@ mark and the plain-command spinner use the window under it instead (`Tab.active_
 main window of the overlay's group). The overlays aren't started with `--cwd=current`: from a window
 running the ssh kitten, kitty would run them on the remote host.
 
+**A tab's folder.** kitty's own idea of a window's folder is that of the newest program in its
+foreground, and an agent's helpers run there too: Claude Code starts a pyright language server in
+pyright's own package folder. So the row asks for the oldest program's folder, the agent's or the
+shell's (`_window_cwd`: `get_cwd_of_child(oldest=True)`), and new tabs, panes and splits start
+with `launch --cwd=oldest` (Ctrl+Shift+T, Ctrl+Shift+Enter, Ctrl+Alt+→/↓, the **+** button), not
+kitty's `new_tab_with_cwd` or `--cwd=current`.
+
 **macOS** (new, untested on a real Mac): `IS_MACOS` picks `afplay` and the `.wav` sounds,
 `osascript` notifications (the text as arguments, never in the script) and the process lookups above.
 The Linux code paths are unchanged.

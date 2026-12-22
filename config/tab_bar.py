@@ -344,6 +344,21 @@ def _tab_obj(tab_id):
     return None
 
 
+def _window_cwd(w) -> str:
+    """The folder a window works in: that of the oldest program in its foreground (the agent, or the
+    shell), not the newest. An agent's helpers run in that group too (Claude Code starts a pyright
+    language server there, in pyright's own package folder), and kitty's plain get_cwd_of_child takes
+    the newest one, so a Claude tab read as ".../pyright/dist/dist" and a tab opened from it started
+    there. kitty 0.51's get_cwd_of_child(oldest=True) is what its own launch --cwd=oldest uses."""
+    get = getattr(w, "get_cwd_of_child", None)
+    if get is None:
+        return ""
+    try:
+        return get(oldest=True) or ""
+    except TypeError:                               # (a kitty without the oldest argument)
+        return get() or ""
+
+
 def _base_window(tab):
     """The window a tab's row describes: its active window, or, while an overlay covers it (the
     search box, the F1 sheet), the window underneath. kitty 0.51 keeps an overlay in the same window
@@ -737,7 +752,11 @@ def _draw_title(data) -> str:
     tab = data.get("tab")
     width = data.get("max_title_length") or 30
     try:
-        wd = tab.active_wd if tab is not None else ""
+        # (data["tab"] is kitty's TabAccessor, whose active_wd is the newest program's folder: ask
+        # the tab itself)
+        real = _tab_obj(data.get("tab_id"))
+        wd = (_window_cwd(_base_window(real)) if real is not None else "") or \
+            (tab.active_wd if tab is not None else "")
     except Exception:
         wd = ""
     under = _covered(data.get("tab_id"))
@@ -748,7 +767,7 @@ def _draw_title(data) -> str:
         # you renamed the tab
         t, w = under
         try:
-            wd = w.get_cwd_of_child() or wd
+            wd = _window_cwd(w) or wd
         except Exception:
             pass
         try:
@@ -1757,7 +1776,7 @@ ACTIONS = {   # the same actions as the keys in kitty.conf
     "settings": f"launch --type=overlay --allow-remote-control --title current sh -c 'exec python3 {_SETTINGS}'",
     # the cat at the end of "+ New tab": the helper cat (cat-helper.py, Ctrl+Alt+C); again closes it
     "cat": f"launch --type=overlay --allow-remote-control --title current sh -c 'exec python3 {_CAT_HELPER}'",
-    "new": "new_tab_with_cwd",
+    "new": "launch --type=tab --cwd=oldest",      # (oldest: see _window_cwd)
     "close": "close_tab",
     # the cat's bubble: "All shortcuts" (the F1 sheet, as in kitty.conf)
     "help": "launch --type=overlay --title current sh -c 'exec \"${KITTY_CONFIG_DIRECTORY:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}/shortcuts.sh\"'",
@@ -5374,7 +5393,7 @@ def _tab_rows(focused_wid=None) -> list:
                 state = "working"
             try:
                 w = _base_window(tab)
-                wd = (w.get_cwd_of_child() if w is not None else "") or ""
+                wd = _window_cwd(w)
             except Exception:
                 wd = ""
             try:
