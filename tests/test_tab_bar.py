@@ -2271,6 +2271,38 @@ class Draw(TabBarCase):
         self.assertIn("⌥ a-real", line2)
         self.assertLessEqual(self.tb._cells(line2), 30)
 
+    def test_a_tab_shows_the_agents_folder_not_a_helpers(self):
+        """Claude Code runs a pyright server in its foreground group, in pyright's own folder:
+        kitty's newest-program folder (all TabAccessor.active_wd knows) is that one; the row shows
+        the oldest program's (the agent's)."""
+        a, b = FakeTab(), FakeTab()
+        self.window(a, b, active=0)
+        helper = "/usr/local/lib/python3.12/dist-packages/pyright/dist/dist"
+        b.windows[0].get_cwd_of_child = lambda oldest=False: self.tb.HOME + "/work/beta" if oldest else helper
+        line2 = self.strip(self.tb.draw_title(self.data(b, 2, "✳ Fix it", helper)).split("\n")[1])
+        self.assertEqual(line2.strip(), "work/beta")
+
+    def test_the_folder_helper_asks_for_the_oldest_program(self):
+        w = FakeWindow()
+        w.get_cwd_of_child = lambda oldest=False: "/w/proj" if oldest else "/w/pyright/dist"
+        self.assertEqual(self.tb._window_cwd(w), "/w/proj")
+        w.get_cwd_of_child = lambda: "/w/old-kitty"            # a kitty without oldest=
+        self.assertEqual(self.tb._window_cwd(w), "/w/old-kitty")
+        self.assertEqual(self.tb._window_cwd(FakeWindow()), "")  # no such method: no folder
+        self.assertEqual(self.tb._window_cwd(None), "")
+
+    def test_new_tabs_and_splits_start_in_the_agents_folder(self):
+        self.assertEqual(self.tb.ACTIONS["new"], "launch --type=tab --cwd=oldest")
+        conf = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "config", "kitty.conf"), encoding="utf-8").read()
+        maps = [l.split(None, 2) for l in conf.splitlines() if l.startswith("map ")]
+        acts = {k: a for _, k, a in maps}
+        self.assertEqual(acts["ctrl+shift+t"], "launch --type=tab --cwd=oldest")
+        self.assertEqual(acts["ctrl+shift+enter"], "launch --cwd=oldest")
+        self.assertNotIn("--cwd=current", conf.split("# (No --cwd=current")[0] + conf.split("remote host.")[-1])
+        for a in acts.values():
+            self.assertNotIn("_with_cwd", a)
+
     def overlay(self, tab, cwd, title):
         """Open an overlay (the search box) over the tab's window, as kitty 0.51 does: the overlay
         joins the window's group on top and becomes the active window; the group's main window,
@@ -2301,9 +2333,10 @@ class Draw(TabBarCase):
         with mock.patch.object(self.tb, "_foreground_name", lambda w: names.get(w.id, "bash")):
             line1 = self.strip(self.tb.draw_title(self.data(b, 2, "Mine", "/w/start")).split("\n")[0])
         self.assertIn("Mine", line1)
-        # closed again: back to what kitty says about the tab's active window
+        # closed again: back to the tab's active window (now in another folder)
         b.windows.remove(top)
         b.active_window = b.active_window_for_cwd = b.windows[0]
+        b.windows[0].get_cwd_of_child = lambda: "/w/other"
         self.tb._agents.clear()
         line2 = self.strip(self.tb.draw_title(self.data(b, 2, "x", "/w/other")).split("\n")[1])
         self.assertEqual(line2.split(), ["w/other"])
