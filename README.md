@@ -160,6 +160,11 @@ NineLives is free and MIT licensed. If it helps you,
 **[:heart: Sponsor on GitHub](https://github.com/sponsors/Vyeche)**. That's genuinely optional: a
 star, a real bug report or telling a colleague helps just as much.
 
+## Follow along
+[Blog](https://vyechi.com) · [YouTube](https://www.youtube.com/@vyechi) · [X](https://x.com/ArtistVye) ·
+[Mastodon](https://mastodon.social/@vyechi) · [Instagram](https://www.instagram.com/vyevibes) ·
+[TikTok](https://www.tiktok.com/@vyechie)
+
 ## Contributors
 Thank you to everyone who has helped NineLives, with code, docs, testing or ideas:
 
