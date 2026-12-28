@@ -64,13 +64,34 @@ start)
     printf '#!/bin/sh\necho "$(date +%%T.%%N | cut -c1-12) %s $*" >> "%s/stub.log"\n' "$c" "$T" > "$T/bin/$c"
     chmod +x "$T/bin/$c"
   done
+  # voice input: never the real microphone. A recorder that writes a second of made-up noise when it
+  # is stopped, and a speech program that "hears" the same words every time (with a line break and an
+  # escape sequence in them, which voice.py must take out)
+  for c in pw-record parecord arecord rec; do
+    cat > "$T/bin/$c" <<'REC'
+#!/usr/bin/env python3
+import signal, sys, time, wave
+def done(*_):
+    with wave.open(sys.argv[-1], "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"\x00\x20\x00\xe0" * 8000)
+    sys.exit(0)
+signal.signal(signal.SIGINT, done)
+while True:
+    time.sleep(1)
+REC
+    chmod +x "$T/bin/$c"
+  done
+  printf '#!/bin/sh\n[ -s "$1" ] || exit 1\nsleep 1.5\nprintf "echo hello from\\n my\\033[A voice \\\\x0d\\\\r [BLANK_AUDIO]\\n"\n' > "$T/bin/fake-speech"
+  chmod +x "$T/bin/fake-speech"
   cat > "$T/bin/st" <<'ST'
 #!/usr/bin/env bash
-# st title TEXT | st prog PERCENT | st state NAME | st done ; then waits, unless NOWAIT=1
+# st title TEXT | st prog PERCENT | st state NAME | st states NAME… | st done ; then waits, unless NOWAIT=1
 case $1 in
   title) printf '\e]2;%s\a' "$2" ;;
   prog)  ( while :; do printf '\e]9;4;1;%s\a' "$2"; sleep 5; done ) & ;;   # kitty drops stale progress
   state) printf '\e]7501;id=a:state=%s\a' "$2" ;;
+  states) for s in "${@:2}"; do printf '\e]7501;id=a:state=%s\a' "$s"; sleep 0.6; done ;;   # one after another
   done)  printf '\e]7501;id=a:state=working\a'; sleep 1.5; printf '\e]7501;id=a:state=done\a' ;;
 esac
 clear

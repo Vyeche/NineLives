@@ -3,6 +3,7 @@
 Fake `kitty @ ls` data, no kitty needed:  python3 tests/test_kitty_tabs.py"""
 import importlib.util
 import os
+import re
 import unittest
 from unittest import mock
 
@@ -412,6 +413,24 @@ class Splits(unittest.TestCase):
         self.assertEqual(len(marked), 1)
         self.assertIn("--cwd=/r", marked[0])
         self.assertEqual(launches(lines)[1][2], "")          # the var doesn't reach the command
+
+    def test_a_tabs_colour_comes_back_on_every_pane_and_only_known_names(self):
+        def w(i, cwd, colour):
+            return dict(wid(i, cwd, active=i == 1), user_vars={"ninelives_colour": colour} if colour else {})
+        t = split_tab(w(1, "/l", ""), w(2, "/r", "blue"), pairs={"one": 1, "two": 2})
+        lines = [l for l in session([t]) if l.startswith("launch")]
+        self.assertEqual([l.count("--var=ninelives_colour=blue") for l in lines], [1, 1])
+        self.assertEqual([what for *_, what in launches(session([t]))[0:2]], ["", ""])   # not in the command
+        bad = "\n".join(session([tab(w(1, "/l", "red --hold sh -c x"))]))    # a program can set the variable
+        self.assertNotIn("ninelives_colour", bad)
+        self.assertNotIn("--hold", bad)
+
+    def test_both_files_know_the_same_colours(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "config", "tab_bar.py"), encoding="utf-8") as f:
+            src = f.read()
+        names = set(re.findall(r'"(\w+)": \(', src[src.index("TINTS = {"):src.index("STRIPE =")]))
+        self.assertEqual(names, kt.COLOURS)
+        self.assertIn(f'TINT_VAR = "{kt.COLOUR_VAR}"', src)
 
     def test_refocus_fixes_panes_the_mouse_took_and_ends_on_the_active_tab(self):
         def w(i, active, mark=False):

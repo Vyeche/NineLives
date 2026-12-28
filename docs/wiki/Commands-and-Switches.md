@@ -58,6 +58,8 @@ running an older `tab_bar.py` than the installed one, which means a restart is d
 | `kitty-cat talk on` / `events` / `off` | how much the cat says by itself: all (news and tips), only news about your tabs, nothing (only when clicked) | `cat-talk` |
 | `kitty-cat sounds on` / `off` | the cat's meows (on by default; the sounds' mute and volume apply too) | `cat-sounds-off` |
 | `kitty-cat eyes on` / `off` | now and then the cat's eyes follow the mouse pointer a few seconds (on by default) | `cat-eyes-off` |
+| `kitty-voice` / `on` / `off` | explain, and show what records and writes / turn [voice input](Voice-Input) on / off | `voice-on` (there: on); `voice-command` is your own speech command, `voice-language` the language you talk in |
+| `kitty-away` / `on` / `off` / `help` | [what your tabs did while you were away](While-You-Were-Away) (`--since 2h`: the last two hours) / keep the history it needs / stop and delete it / explain | `history-on` (there: on) |
 | `kitty-commands` / `full` / `short` | explain / whole command lines / program and subcommand only, in tab names (see [The sidebar](The-Sidebar#commands-in-tab-names)) | `full-commands` (there: whole lines) |
 | `kitty-quests` / `off` / `on` | list / hide / show quests | `quests-off` |
 | `kitty-tips` / `all` / `off` / `on` | one tip / every tip / prompt tips off / on | `tips-off` |

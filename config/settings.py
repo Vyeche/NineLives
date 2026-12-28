@@ -7,7 +7,7 @@
 
 Each change is made at once, in the same files the kitty-* shell commands use (in kitty's config
 folder: sounds-off, sounds-volume, sounds-classic, cat-off, cat-size, cat-gender, cat-talk, cat-sounds-off, cat-eyes-off, quests-off,
-buttons-off, full-commands, tips-off), so the sidebar, the shell commands and this list always agree.
+buttons-off, voice-on, history-on, full-commands, tips-off), so the sidebar, the shell commands and this list always agree.
 """
 import hashlib
 import json
@@ -47,7 +47,13 @@ TOGGLES = {
                "Shortcut quests and badges; the next one shows under + New tab. Badges are kept. (kitty-quests)"),
     "buttons": ("Sidebar buttons", "buttons-off", ("shown", "hidden"),
                 "The search field and buttons on top of the sidebar, and × on the current tab. (kitty-buttons)"),
-    # the other way round: off (short names) while the file is missing
+    # these three are the other way round: off while the file is missing
+    "voice": ("Voice input", "voice-on", ("off", "on"),
+              "Talk instead of typing: Ctrl+Alt+V or ● in the sidebar, talk, then the same again. Your words "
+              "go into the tab; you press Enter. Needs a speech program on this computer. (kitty-voice)"),
+    "history": ("Tab history", "history-on", ("off", "on"),
+                "Keeps a short list on this computer of which tabs finished, failed or waited for you, so "
+                "kitty-away can tell you what happened while you were away. Never whole commands. (kitty-away)"),
     "commands": ("Full commands in tab names", "full-commands", ("off", "on"),
                  "Off: a running command's tab shows its program and subcommand (git push) or script "
                  "name, not its arguments, which can hold a password. On: the whole line. (kitty-commands)"),
@@ -71,7 +77,7 @@ DESCRIPTIONS.update(
             "(kitty-cat talk)",
     edit="Opens kitty.conf in your editor; Ctrl+Shift+F5 reloads it after you save.")
 # the rows in order; None is a blank line
-ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "catgender", "cattalk", "catsounds", "cateyes", "quests", "buttons", "commands", "tips",
+ROWS = ("sounds", "volume", "soundset", "cat", "catsize", "catgender", "cattalk", "catsounds", "cateyes", "quests", "buttons", "voice", "history", "commands", "tips",
         None, "edit")
 OFF_VALUES = {"off", "hidden"}
 SHORT_LABELS = {"edit": "Edit kitty.conf…", "buttons": "Buttons", "commands": "Full commands",

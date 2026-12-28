@@ -13,6 +13,8 @@ _kitty_tips=(
   "Ctrl+Shift+Space searches your tabs by name or folder; Enter goes there"
   "Type in Search tabs at the top of the sidebar; Enter shows the matches"
   "Right-click a tab in the sidebar for its whole folder and what its marks mean"
+  "Right-click a tab and click a dot to give it a colour (○ takes it off)"
+  "kitty-away on: after a break, kitty-away says what your tabs did"
   "Right-click the cat for its menu: talk, meows, size, she or he"
   "Ctrl+Alt+U jumps to the tab waiting for you (press again for the next one)"
   "A git branch other than main shows after the folder: code/api ⌥ fix-parser"
@@ -156,10 +158,44 @@ kitty-buttons() {
     *)   printf '%s\n' "The sidebar's buttons:" \
            "  Search tabs      the field: click it and type, Enter searches your tabs (or Ctrl+Shift+Space)" \
            "  ⚠2               shown while tabs wait for you (2 = how many): click to go there (Ctrl+Alt+U)" \
+           "  ●                talk instead of typing, with voice input on (Ctrl+Alt+V; kitty-voice)" \
            "  ⚙                the NineLives settings (or Ctrl+Shift+F2)" \
            "  +                a new tab in this folder" \
            "  ×                on the tab you're on: close it" \
            "kitty-buttons off hides them, kitty-buttons on brings them back.";;
+  esac
+}
+kitty-voice() {
+  case "${1:-}" in
+    on)  touch "$_nl_conf"/voice-on && echo "voice input on: Ctrl+Alt+V (or ● in the sidebar), talk, then the same again"
+         python3 "$_nl_conf/voice.py" status | sed 1d;;
+    off) rm -f "$_nl_conf"/voice-on && echo "voice input off: Ctrl+Alt+V only says so, the ● is gone" \
+           && echo "(if it was listening, it still is: Ctrl+Alt+V ends that one, and its words are still written)";;
+    *)   printf '%s\n' "Talk instead of typing, to Claude, omp or any tab:" \
+           "  Ctrl+Alt+V (or ● in the sidebar)   start listening; the same again stops (2 minutes at most)" \
+           "  Your words appear in the tab you started in. Nothing is sent until you press Enter." \
+           "The recording stays on this computer and is deleted once the words are written." \
+           "A speech program on this computer does the writing: whisper.cpp's whisper-cli and a model" \
+           "(ggml-*.bin) in ${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/voice, or your own command" \
+           "in $_nl_conf/voice-command ({file} is the recording)." \
+           "kitty-voice on turns it on, kitty-voice off turns it off. Now:"
+         python3 "$_nl_conf/voice.py" status | sed 's/^/  /';;
+  esac
+}
+kitty-away() {
+  local away="${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/away/ninelives-away"
+  case "${1:-}" in
+    on)  touch "$_nl_conf"/history-on && echo "tab history on: after a break of 10 minutes or more, kitty-away says what your tabs did"
+         [ -x "$away" ] || echo "One more step, the report itself: bash scripts/build-away.sh in the NineLives folder (needs Blood)";;
+    off) rm -f "$_nl_conf"/history-on "$_nl_state"/history.{tsv,tmp,seen} && echo "tab history off, and what it had noted is deleted";;
+    help|-h|--help) printf '%s\n' "What your tabs did while you were away: finished, failed, waited for you." \
+           "  kitty-away              your last break of 10 minutes or more" \
+           "  kitty-away --since 2h   the last two hours" \
+           "With HOL Guard installed it also counts what Guard allowed, held for your OK or blocked." \
+           "kitty-away on keeps the history it needs (on this computer, tab names only)," \
+           "kitty-away off stops and deletes it. Now: $([ -e "$_nl_conf/history-on" ] && echo on || echo off)";;
+    *)   if [ -x "$away" ]; then NINELIVES_STATE="$_nl_state" "$away" "$@"
+         else echo "The report isn't built yet: bash scripts/build-away.sh in the NineLives folder (needs Blood)" >&2; return 1; fi;;
   esac
 }
 kitty-commands() {
@@ -231,6 +267,8 @@ ninelives() {  # every NineLives switch at a glance, and the command that change
        _nl_row quests "★$n/16, $rank$( ((m)) && echo ", ✪$m mastered")" "kitty-quests [off]"
        [ -n "$next" ] && printf '  %-8s %s\n' "" "${D}next: $next$R"; fi
   _nl_row buttons "$([ -e "$c/buttons-off" ] && echo hidden || echo shown)" "kitty-buttons [off|on]"
+  _nl_row voice "$([ -e "$c/voice-on" ] && echo "on: Ctrl+Alt+V" || echo off)" "kitty-voice [on|off]"
+  _nl_row history "$([ -e "$c/history-on" ] && echo on || echo off)" "kitty-away [on|off]"
   _nl_row commands "$([ -e "$c/full-commands" ] && echo "whole command lines" || echo "program + subcommand")" "kitty-commands [full|short]"
   _nl_row tips "$([ -e "$c/tips-off" ] && echo off || echo on)" "kitty-tips [all|off|on]"
   # is kitty running the installed tab_bar.py? (it keeps the first-loaded one until a restart)

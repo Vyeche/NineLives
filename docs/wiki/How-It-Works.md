@@ -68,6 +68,12 @@ kitty draws the cat's pictures over the sidebar's cells, so the tooltip keeps of
 at a tab, or her rows at the end of **+ New tab**): `_tip_spot` puts it below the tab, else above it,
 else in the clear spot next to her that's nearest the tab.
 
+**A tab's colour.** The tooltip ends in a row of dots (`_tint_rows`); a press on one is kept and done on
+the release (`_tip_pick`, `_tint_set`). The name lives on kitty's `Tab` object and is copied to each of
+its windows as the user variable `ninelives_colour`, which `kitty @ ls` lists, so `kitty-tabs.py` puts it
+back with `launch --var`. Programs can set such variables too, so both files accept only the names in
+`TINTS`. `_tint_rgb` moves each shade until it has 4.5:1 on the theme's tabs.
+
 **The cat's menu.** A right-click on the cat (`_region` says `("cat",)`, checked before the tab under
 a visiting cat) opens `_menu`; `_menu_draw` writes it into the sidebar's cells after each layout with
 the tooltip's `_box_draw` and colours, next to the cat (`_cat_anchor`: above it on the floor, else
@@ -119,6 +125,8 @@ written atomically to `~/.local/state/ninelives/`.
 | `config/command_title.py` | which titles are a running command's command line (compared with the command the shell reported to kitty, `last_cmd_cmdline`) and their short form (`git push`); `tab_bar.py`, `tab-finder.py` and `scripts/kitty-tabs.py` all use it, and `full-commands` turns it off |
 | `config/tab-finder.py` | the tab search box (Ctrl+Shift+Space) and the jump to the waiting tab (Ctrl+Alt+U) |
 | `config/settings.py` | the settings list (Ctrl+Shift+F2, the sidebar's ⚙, `ninelives settings`): one row per setting, written to the same switch files the `kitty-*` commands use |
+| `config/voice.py` | [voice input](Voice-Input) (Ctrl+Alt+V, the sidebar's ●): the first press records until a second one makes `voice.stop` in the state folder (one at a time, by a file lock), then it runs the speech program, cleans the words and pastes them into the window it began in with `kitty @ send-text`. `voice.txt` says `listening` or `writing`, touched twice a second, so `tab_bar.py` can show it and tell a dead one |
+| `tools/away` | the [away report](While-You-Were-Away), a Blood program built by `scripts/build-away.sh`. `tab_bar.py` writes `history.tsv` (`_history_add`, from `_tick`; `_history_active` notes your keys and clicks), this reads it |
 | `config/nine.py` | the cat's parts that don't need kitty: its moves and which picture shows, walking, talking at a steady pace, its speech bubble as a picture (text drawn by a function it's handed: kitty's own renderer in the sidebar), and its memory of what it said (`cat-said` in the state folder: keys and short hashes of the lines, never their words, which can name a tab after a whole command line) |
 | `config/cat-helper.py`, `config/cat/` | the helper cat (Ctrl+Alt+C, a click on the sidebar's cat, `ninelives cat`): an overlay that shows the drawn cat with kitty's graphics protocol (each pose sent once as a PNG, then swapped in place; never `\e[2J`, which would free the poses kitty keeps) and a bubble drawn in cells. It reads the tabs as the search box does (`tab-finder.py`'s rows, `kitty @ ls` once a second while open) and quests from `quests.txt` |
 | `config/tips.sh` | prompt tips and the `kitty-*` commands |

@@ -187,6 +187,25 @@ class Switches(TipsCase):
         self.assertFalse(self.exists("cat-eyes-off"))
         self.assertIn("usage", self.sh("kitty-cat eyes maybe"))
 
+    def test_away(self):
+        self.assertRegex(self.sh("ninelives"), r"history\s+off")
+        self.assertIn("build-away.sh", self.sh("kitty-away on"))              # the report isn't built yet
+        self.assertTrue(self.exists("history-on"))
+        self.assertRegex(self.sh("ninelives"), r"history\s+on")
+        self.assertIn("Now: on", self.sh("kitty-away help"))
+        self.sh("kitty-away off")
+        self.assertFalse(self.exists("history-on"))
+
+    def test_voice(self):
+        shutil.copy(os.path.join(os.path.dirname(TIPS), "voice.py"), self.conf)
+        self.assertRegex(self.sh("ninelives"), r"voice\s+off")
+        self.assertIn("voice input: off", self.sh("kitty-voice"))
+        self.assertIn("Ctrl+Alt+V", self.sh("kitty-voice on"))
+        self.assertTrue(self.exists("voice-on"))
+        self.assertRegex(self.sh("ninelives"), r"voice\s+on: Ctrl\+Alt\+V")
+        self.assertIn("Ctrl+Alt+V ends that one", self.sh("kitty-voice off"))      # (a recording goes on)
+        self.assertFalse(self.exists("voice-on"))
+
     def test_full_commands(self):
         # off by default: the file turns whole command lines on (the other switches turn things off)
         self.assertIn("program and subcommand", self.sh("kitty-commands"))

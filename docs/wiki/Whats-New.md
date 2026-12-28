@@ -3,6 +3,13 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2026-12-28
+- **While you were away.** After a break of 10 minutes or more, `kitty-away` tells you which tabs finished, which failed, and which waited for you and for how long; with HOL Guard installed, also what it allowed, held for your OK or blocked. It's off until you turn it on (`kitty-away on`, or ⚙), and what it notes stays on this computer. The report is a small extra program you build once with `bash scripts/build-away.sh`. See [While you were away](While-You-Were-Away).
+- **Give your tabs colours.** Right-click a tab and click one of the coloured dots: the tab gets a stripe and a number in that colour, so you can group a project's tabs or spot an important one at a glance. `○` takes the colour off. Colours come back when kitty is restarted with `kitty-relaunch.sh`. See [The sidebar](The-Sidebar#give-a-tab-a-colour).
+
+## 2026-12-26
+- **Voice input: talk instead of typing.** Press **Ctrl+Alt+V** (or click the new **●** in the sidebar), talk, and press it again: your words appear in the tab you started in, whether that's Claude, omp or a shell. Nothing is sent until you press Enter. It's off until you turn it on (`kitty-voice on`, or ⚙), the recording is deleted straight after, and a speech program on your own computer does the writing; you add that yourself. See [Voice input](Voice-Input).
+
 ## 2026-12-22
 - **Fix: a new tab opened from a Claude tab starts in the right folder.** Claude Code runs a helper (a Python code checker) from its own install folder, and kitty took that helper's folder for the whole tab. A new tab (Ctrl+Shift+T or **+**), a new pane or a split from a Claude tab could open somewhere like `…/pyright/dist/dist`, and the tab's second line showed `dist/dist`. Both now use the folder Claude (or your shell) runs in.
 

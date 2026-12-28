@@ -17,6 +17,15 @@ NineLives is a kitty configuration. Everything runs locally, as you, on your own
   `~/.bashrc` or `~/.zshrc`), `config/shortcuts.sh`, `config/tab-finder.py` and `config/settings.py`
   (the settings list; it writes only the switch files in kitty's config folder, and with the
   one-off remote-control connection kitty hands it, asks kitty to open `kitty.conf` in your editor).
+- **Voice input** (`config/voice.py`, off until you turn it on): opens the microphone only between two
+  presses of Ctrl+Alt+V or ●, two minutes at most; keeps the recording in a folder only your user can
+  open and deletes it straight after (after a crash: at the next press); runs the speech program you set up; and pastes the words, with
+  line breaks and control characters taken out, into the kitty window it began in,
+  over the one-off remote-control connection kitty hands it.
+- **Tab history** (off until you turn it on): `history.tsv` in the state folder, which only your user can
+  read: when a tab finished, failed or waited, and when you were away. A command is noted by its
+  program and subcommand only; a name you or an agent gave the tab is noted as it is. Turning it off deletes it. `tools/away` (optional) reads it and, when HOL Guard is
+  installed, runs `hol-guard receipts --json`, which only lists; it writes nothing and uses no network.
 - **Remote control:** `kitty.conf` turns on kitty's remote control over a socket only
   (`allow_remote_control socket-only`), at `$XDG_RUNTIME_DIR/ninelives-kitty-<pid>`, a folder only
   your user can open (on macOS, which has no `XDG_RUNTIME_DIR`, in your temp folder `$TMPDIR`,

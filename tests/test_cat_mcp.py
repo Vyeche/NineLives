@@ -798,6 +798,8 @@ class Parsing(Base):
         self.assertEqual((t["open"], t["tab"], t["rows"]), (True, 7, [23, 29]))
         self.assertIn("on branch fix-parser", t["text"])
         self.assertFalse(self.srv.parse_tip("tab: none\n")["open"])
+        t = self.srv.parse_tip("tab: 7\nrows: 2 9\npick work/api: its folder\npick red: 3 8\npick none: 1 8\n")
+        self.assertEqual((t["picks"], t["text"]), ({"red": [3, 8], "none": [1, 8]}, ["pick work/api: its folder"]))
         s = self.srv.parse_sidebar(SIDEBAR_TXT)
         self.assertEqual(s["cells"], {"left": 0, "top": 0, "cw": 10, "ch": 20, "cols": 31})
         self.assertEqual(s["tabs"], {1: 4, 2: 7, 3: 10})
