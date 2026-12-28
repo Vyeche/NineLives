@@ -87,6 +87,8 @@ backup `install.sh` made of your own config. Then restart kitty and, if you like
 | **The cat** | Nine, a drawn silver tabby, lives on the sidebar's floor: it blinks, walks a few steps, hops when a tab finishes, walks up to the tab that needs you and points at it, naps at night, now and then follows your mouse with its eyes, and can be dragged. Click it and its speech bubble floats above it: which tab needs you (**Go there ↵**), what finished, today's quest, a tip, a joke. Now and then it speaks up by itself, briefly, with a soft meow (`kitty-cat talk events\|off`, `kitty-cat sounds off`). `kitty-cat size medium\|small` makes it smaller. She wears a little bow on her collar; `kitty-cat gender he` makes Nine a he, with a plain collar. With a full sidebar it sits small by **+ New tab**, or shows its face (`=O.O= !` needs you). **Ctrl+Alt+C** shows it big over the current tab. [More](docs/wiki/The-Cat.md) |
 | **Quests** | 16 shortcuts worth knowing; use one once to earn its badge, from Kitten to Nine Lives. `kitty-quests` lists them. [More](docs/wiki/Quests-and-Badges.md) |
 | **Tabs** | click, **Alt+1…9**, drag to reorder, middle-click closes, **Ctrl+Shift+T** new tab here, **Ctrl+Shift+Space** search tabs, **Ctrl+Alt+U** the tab waiting for you; a git branch other than main shows after the folder |
+| **Voice** | talk instead of typing, to Claude, omp or any tab: **Ctrl+Alt+V** (or **●** in the sidebar), talk, the same again, and your words are in the tab's prompt; you press Enter. Off until you turn it on, and it needs a speech program on your computer. [More](docs/wiki/Voice-Input.md) |
+| **While you were away** | after a break, `kitty-away` says which tabs finished, failed or waited for you, and for how long. Off until you turn it on, and optional: the report is a small [Blood](https://github.com/anomalyco/blood) program you build yourself ([While you were away](https://github.com/Vyeche/NineLives/wiki/While-You-Were-Away)) |
 | **Splits** | **Ctrl+Alt+→/↓** split, **Ctrl+Alt+arrows** move, **Ctrl+Alt+Z** zoom |
 | **Look** | COSMIC colours, light and dark; soft "dusty" terminal colours; DejaVu Sans Mono 12 |
 
@@ -98,7 +100,7 @@ Waiting, Working or Done tabs, **Enter** to go there.
 **Buttons** at the top of the sidebar, next to the search field: click the field and type, and
 **Enter** opens the search box already filtered by what you typed; **+** opens a tab, **⚙** opens the
 settings, **⚠1** (while a tab waits for you) goes to it, **×** closes the tab you're on, and a click on
-a tab goes there. **Right-click** a tab to see what its marks mean, and right-click Nine for its own
+a tab goes there. **Right-click** a tab to see what its marks mean or give it a colour, and right-click Nine for its own
 menu (say something, how much it talks, its meows, its size…). A gap in the sidebar's colour keeps
 the tabs apart, even in a long list (when kitty has no room left for its blank rows, each tab but
 yours gives its folder line to the gap).
@@ -146,7 +148,9 @@ several need no code, like trying it on your desktop or teaching Nine new lines.
 NineLives was written with AI coding assistance, directed and reviewed by a human who decided its
 design and scope. NineLives itself contains no AI and makes no network calls at runtime: sounds play
 through `paplay` (`afplay` on macOS), notifications go over the local D-Bus session bus (`osascript`
-on macOS), and everything else stays in kitty and your config folder.
+on macOS), and everything else stays in kitty and your config folder. Voice input (off until you turn it
+on) hands your recording to a speech program that you install yourself, such as whisper.cpp, which runs
+an AI model on your computer.
 
 NineLives was built with [HOL Guard](https://hol.org/guard) in the loop. Every AI coding session that
 worked on it ran through a local harness where HOL Guard gated actions before the assistant took

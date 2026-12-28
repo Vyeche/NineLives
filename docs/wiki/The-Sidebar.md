@@ -83,6 +83,8 @@ read that yet draws the one-row buttons.
   other key, are dropped.
 - **⚠1**: appears only while tabs are waiting for you (an amber chip, with how many); click it to go to the
   next one (same as **Ctrl+Alt+U**). With nothing waiting the row is the field, **⚙** and **+**.
+- **●**: [talk instead of typing](Voice-Input) (same as **Ctrl+Alt+V**); only there with voice input on.
+  While it listens it is a **■** in the accent colour and the field says *Listening…*: click it to stop.
 - **⚙**: the [NineLives settings](Commands-and-Switches#the-settings-list) (same as **Ctrl+Shift+F2**).
 - **+**: a new tab in the current folder.
 - **×** at the right end of the tab you're on closes it (it asks first if something is running).
@@ -123,6 +125,19 @@ folder, a git branch other than main (`⌥`) and the time at the right (how long
 waiting). Only the marks that tab shows are listed. Any click or key, or 12 seconds, puts it away.
 It's a right-click and not a hover because kitty 0.51 tells NineLives nothing while the pointer only
 moves over the sidebar (see above); kitty itself does nothing with a right-click on a tab.
+
+## Give a tab a colour
+**Right-click** a tab and click one of the dots at the bottom of its tooltip: red, yellow, green, teal,
+blue, purple or pink. The tab gets a stripe of that colour at its left edge and its number turns the
+same colour, so you can group a project's tabs or find "that one" at a glance. `✓` marks the colour a
+tab has now; `○` takes it off. The tab you're on keeps its own background and shows just the stripe.
+
+![Tabs with coloured stripes and numbers in the dark and the light theme, and the row of dots under a tab's tooltip that sets them](https://raw.githubusercontent.com/Vyeche/NineLives/main/docs/images/tab-colours.png)
+
+The colour stays with the tab when you drag it and when NineLives restarts kitty
+(`kitty-relaunch.sh`); closing the tab forgets it. Each colour is made a little lighter or darker to
+suit the theme, so it stays easy to read in light and dark. There is no orange: that is the current
+tab's colour in the dark theme.
 
 **Right-click Nine** (the cat, or its face at the end of **+ New tab**) for its menu, drawn the same
 way next to it: Say something, Talks, Meows, Eyes follow mouse, Size, Nine is she / he, Hide Nine and

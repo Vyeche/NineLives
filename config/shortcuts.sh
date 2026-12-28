@@ -53,10 +53,11 @@ k "Ctrl+Shift+R"            "Rename tab" rename
 k "Ctrl+Shift+Space"        "Search tabs: a name, folder or number (Tab: waiting / working / done)" search
 k "Ctrl+Alt+U"              "Go to the tab waiting for you (⚠; then ✗ failed ones)" waiting
 k "Search tabs  ⚠2 ⚙ +"     "Top of the sidebar: click the field, type, Enter opens the search; ⚠2 goes to the tabs waiting for you, ⚙ settings, + a new tab"
-k "Right-click a tab"       "What its marks mean (status, agent, branch, time)"
+k "Right-click a tab"       "What its marks mean, and dots to give it a colour"
 k "Right-click the cat"     "Its menu: talk, meows, eyes, size, she/he, hide (↑↓ ←→ Enter, Esc)"
 k "×"                       "Right end of the current tab: close it (kitty-buttons off hides these)"
 k "+ New tab"               "End of the sidebar: new tab (the line under it is your next quest)"
+k "Ctrl+Alt+V  or  ●"       "Talk instead of typing: once to start, again to stop; your words go into the tab, you press Enter (kitty-voice on)"
 h "Splits (several panes in one tab)"
 k "Ctrl+Alt+Right / Down"   "Split side-by-side / top-bottom (same folder)" split
 k "Ctrl+Shift+Enter"        "New pane in the current folder"

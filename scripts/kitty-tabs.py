@@ -61,6 +61,8 @@ SPINNER_RE = re.compile(r"[◐◑◒◓⠁-⣿]")
 CLAUDE_EXITED = '; echo; echo "[Claude exited. This is a normal shell now.]"'
 US = "\x1f"
 FOCUS_VAR = "ninelives_focus"       # marks the pane to focus in a split tab (see refocus)
+COLOUR_VAR = "ninelives_colour"     # the colour you gave a tab, on each of its panes (tab_bar.py: TINTS)
+COLOURS = {"red", "yellow", "green", "teal", "blue", "purple", "pink"}   # any other value is dropped
 # kitty reads a session file with str.splitlines(), which also breaks lines at these: one inside a
 # name, folder or command would split its line, and kitty then opens only an error window
 LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -225,8 +227,14 @@ def _window_ids(state):
         return None
 
 
+def _colour(tab):
+    """The colour you gave the tab, or "". Programs can set window variables: only known names count."""
+    found = ((w.get("user_vars") or {}).get(COLOUR_VAR) for w in tab["windows"])
+    return next((c for c in found if isinstance(c, str) and c in COLOURS), "")
+
+
 def plan(tabs, saved_states=None, isdir=os.path.isdir, home=None, realpath=os.path.realpath):
-    """What to reopen: one dict per tab with its name, whether it was the active tab, its layout
+    """What to reopen: one dict per tab with its name, its colour, whether it was the active tab, its layout
     and layout state, and its panes. saved_states: layout states from kitty's own save_as_session
     file, keyed by their window ids (see saved_layout_states).
     Each pane: cwd (the folder it opens in), was (the folder it had), cmd (run by bash -lc under
@@ -246,7 +254,8 @@ def plan(tabs, saved_states=None, isdir=os.path.isdir, home=None, realpath=os.pa
             rows.append({"cwd": cwd, "was": cwd, "cmd": cmd, "kind": kind, "id": w.get("id"), "focus": focus})
         out.append({"name": _tab_name(tab, _active_window(tab)).replace(US, " ").replace("\n", " "),
                     "active": bool(tab.get("is_active")), "layout": tab.get("layout"),
-                    "enabled_layouts": tab.get("enabled_layouts"), "state": state, "panes": rows})
+                    "enabled_layouts": tab.get("enabled_layouts"), "state": state, "panes": rows,
+                    "colour": _colour(tab)})
     panes = [r for t in out for r in t["panes"]]
     # Claude without a session id: --continue picks the newest session in the folder, which could
     # be another Claude pane's (with or without an id, in any tab), so only when it's the folder's
@@ -357,6 +366,8 @@ def session(tabs, saved_states=None, isdir=os.path.isdir, home=None, kitten=None
             parts += opts
             if r["focus"] and len(t["panes"]) > 1:
                 parts.append(f"--var={FOCUS_VAR}=1")       # for refocus, after kitty has started
+            if t["colour"]:
+                parts.append(f"--var={COLOUR_VAR}={t['colour']}")
             lines.append(" ".join(parts + run))
             if r["focus"]:
                 lines.append("focus")

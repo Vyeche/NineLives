@@ -1,0 +1,123 @@
+namespace away
+
+const DAY: str = "1000\tgone\t7\t0\t\n1100\twaits\t9\t3\tFix the login bug\n2000\tdone\t9\t4\tnpm run build\n2300\tfailed\t9\t5\tDeploy to staging\n2600\tanswered\t9\t3\t\n3000\twaits\t9\t6\tMigrate database\n4000\tback\t9\t1500\t\n4100\tanswered\t9\t6\t\n"
+
+fn read(text: str) -> Vec<Event> { parse(std.bytes.of_str(text).view_of()) }
+
+test "the last absence, in plain words" {
+    let events = read(DAY)
+    let .Some(r) = last_away(events) else { assert false; return }
+    assert r.0 == 1500 && r.1 == 4000
+    let text = report("While you were away", events, r.0, r.1, 0, 4000, .None)
+    assert text == "While you were away (00:25 to 01:06, 41 min)
+
+✗ 1 failed
+    00:38  Deploy to staging
+
+✓ 1 finished
+    00:33  npm run build
+
+⚠ 2 tabs waited for you
+    00:18  Fix the login bug: 25 min
+    00:50  Migrate database: 16 min, still waiting at 01:06
+"
+}
+
+test "a quiet absence says so" {
+    let events = read("10\tdone\t9\t1\tbuild\n5000\tback\t9\t1000\t\n")
+    assert report("T", events, 1000, 5000, 0, 5000, .None).contains("Nothing finished, failed or needed you.")
+}
+
+test "never away, no report" {
+    assert last_away(read("10\tdone\t9\t1\tbuild\n")).is_none()
+    assert last_away(read("10\tback\t9\t99\t\n")).is_none()   // came back before leaving: a broken line
+}
+
+test "broken lines are skipped, the rest is kept" {
+    let events = read("\nhello\n12\tdone\n12\tdance\t9\t1\tx\n-5\tdone\t9\t1\tx\n99999999999999\tdone\t9\t1\tx\n99999999999999999999999\tdone\t9\t1\tx\n20\tdone\t9\t2\tgood\n21\tdo")
+    assert events.len() == 1
+    assert events[0].name == "good"
+}
+
+test "a closed tab, or its own kitty ending, ends a wait" {
+    let events = read("10\twaits\t9\t1\ta\n20\twaits\t9\t2\tb\n25\twaits\t8\t1\tother\n30\tclosed\t9\t1\t\n40\tgone\t9\t0\t\n")
+    let all = waits(events, 0, 100)
+    assert all.len() == 3
+    assert (all[0].until ?? 0) == 30
+    assert (all[1].until ?? 0) == 40
+    assert all[2].until.is_none()                            // another kitty, same window number
+    assert waits(events, 35, 100).len() == 2                 // the first ended before
+}
+
+test "one tab that asked twice is one line" {
+    let events = read("60\twaits\t9\t1\ta\n120\tanswered\t9\t1\t\n180\twaits\t9\t1\ta\n360\tanswered\t9\t1\t\n")
+    let text = report("T", events, 0, 600, 0, 600, .None)
+    assert text.contains("⚠ 1 tab waited for you\n    00:01  a: 4 min in 2 waits\n")
+}
+
+test "another day says which" {
+    assert moment(1500, 0, 4000) == "00:25"
+    assert moment(1500, 0, 90000) == "Jan 1 00:25"
+    assert moment(86400 * 59, 0, 0) == "Mar 1 00:00"
+}
+
+test "one bad byte costs one line" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("10\tdone\t9\t1\tgood\n11\tdone\t9\t1\tcut ")
+    bytes.push_byte(0xE6)
+    bytes.push_str("\n12\tdone\t9\t1\talso good\n")
+    let events = parse(bytes.view_of())
+    assert events.len() == 2
+    assert events[1].name == "also good"
+}
+
+test "names can't send codes to the terminal" {
+    assert clean("a\x1b]0;x\x07b") == "a]0;xb"
+    assert clean("a\u{9b}31mb é 日本 🚀") == "a31mb é 日本 🚀"
+}
+
+test "times and lengths" {
+    assert span(-3) == "0 s"
+    assert span(59) == "59 s"
+    assert span(3600) == "1 h"
+    assert span(7500) == "2 h 5 min"
+    assert span(200000) == "2 days"
+    assert clock(0, -18000) == "19:00"
+    assert clock(86399, 0) == "23:59"
+}
+
+test "--since" {
+    assert (parse_span("2h") ?? 0) == 7200
+    assert (parse_span("90m") ?? 0) == 5400
+    for bad in ["", "h", "2", "-1h", "2é", "0h", "2w", "99999999999999999999h"] { assert parse_span(bad).is_none() }
+}
+
+test "HOL Guard's receipts are counted by decision, inside the absence only" {
+    let one = r#"{"timestamp":"1970-01-01T00:30:00.123456+00:00","policy_decision":"allow","raw_command_text":null,"changed_capabilities":[]}"#
+    let two = one.replace("allow", "block")
+    let three = one.replace("allow", "require-reapproval")
+    let late = one.replace("T00:30", "T09:30")
+    let .Some(g) = count_receipts("{\"generated_at\":\"x\",\"items\":[$one,$one,$two,$three,$late]}", 1500, 4000) else { assert false; return }
+    assert guard_line(g) == "HOL Guard: 2 allowed, 1 held for your OK, 1 blocked"
+    let .Some(new) = count_receipts("{\"items\":[${one.replace("allow", "warn")}]}", 1500, 4000) else { assert false; return }
+    assert guard_line(new) == "HOL Guard: 0 allowed, 0 held for your OK, 0 blocked, 1 other"
+}
+
+test "a full page of receipts says at least" {
+    let one = r#"{"timestamp":"1970-01-01T00:30:00Z","policy_decision":"allow"}"#
+    let all = one.clone()
+    for _ in 1..50 { all.push(",$one") }
+    let .Some(g) = count_receipts("{\"items\":[$all]}", 1500, 4000) else { assert false; return }
+    assert guard_line(g) == "HOL Guard: at least 50 allowed, 0 held for your OK, 0 blocked"
+    let .Some(old) = count_receipts("{\"items\":[$all]}", 1900, 4000) else { assert false; return }
+    assert guard_line(old) == "HOL Guard: nothing to report"
+    let .Some(gone) = count_receipts("{\"items\":[$all]}", 100, 200) else { assert false; return }
+    assert guard_line(gone) == "HOL Guard: its list doesn't go back that far"
+    assert !old.more                                         // the page reaches back past the start
+}
+
+test "Guard's answer in another shape is left out" {
+    for bad in ["", "oops", "{}", "{\"items\":[{\"timestamp\":\"yesterday\",\"policy_decision\":\"allow\"}]}"] {
+        assert count_receipts(bad, 0, 10).is_none()
+    }
+}

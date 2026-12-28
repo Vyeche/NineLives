@@ -29,6 +29,8 @@ brings every tab back. Nine lives, one cat.
 - [Sounds](Sounds): what each sound means, volume, muting
 - [The cat](The-Cat): the face at the end of **+ New tab**
 - [Quests and badges](Quests-and-Badges): learn kitty shortcuts by using them
+- [Voice input](Voice-Input): talk instead of typing, to any tab
+- [While you were away](While-You-Were-Away): what your tabs did during a break
 - [Shortcuts](Shortcuts): every key and mouse action (or press **F1** in kitty)
 - [Commands and switches](Commands-and-Switches): `kitty-sounds`, `kitty-cat`, `kitty-quests`, `kitty-tips`, and the files behind them
 - [Troubleshooting](Troubleshooting)

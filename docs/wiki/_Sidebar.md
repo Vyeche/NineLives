@@ -8,6 +8,8 @@
 - [Sounds](Sounds)
 - [The cat](The-Cat)
 - [Quests and badges](Quests-and-Badges)
+- [Voice input](Voice-Input)
+- [While you were away](While-You-Were-Away)
 - [Shortcuts](Shortcuts)
 - [Commands and switches](Commands-and-Switches)
 - [Troubleshooting](Troubleshooting)

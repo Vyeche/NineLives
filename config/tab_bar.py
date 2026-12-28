@@ -698,6 +698,61 @@ def _folder_line(folder: str, name: str) -> str:
     return head + "/"
 
 
+# ---- A tab's own colour, picked from its right-click tooltip ---------------------------------------
+# It shows as a stripe at the tab's left edge and, on every tab but the current one, its number. The
+# name lives on kitty's Tab object (which outlives a config reload) and is copied to each of its
+# windows as a kitty user variable: `kitty @ ls` lists those, so kitty-tabs.py brings the colour back
+# after a restart, and a pane moved to a tab of its own keeps it. A program in a tab can set such a
+# variable too, so only the names below count.
+TINT_VAR = "ninelives_colour"          # (kitty-tabs.py has the same name)
+TINTS = {"red": (0xe5, 0x48, 0x4d), "yellow": (0xe2, 0xb2, 0x03), "green": (0x46, 0xa7, 0x58),
+         "teal": (0x12, 0xa5, 0x94), "blue": (0x4a, 0x90, 0xe2), "purple": (0x9b, 0x6d, 0xdb),
+         "pink": (0xe2, 0x62, 0xa7)}    # no orange: that is the current tab in the dark theme
+STRIPE = "▌"
+
+
+def _tint_of(tab) -> str:
+    """The colour name you gave this tab, or "". A tab seen for the first time takes its windows'
+    (a restart, a pane moved out); after that the tab decides, and its windows follow."""
+    try:
+        windows = list(tab)
+        if not windows:
+            return ""
+        name = getattr(tab, "_vye_tint", None)
+        if name is None:
+            name = next((v for v in ((getattr(w, "user_vars", None) or {}).get(TINT_VAR) for w in windows)
+                         if v in TINTS), "")
+            tab._vye_tint = name
+        for w in windows:
+            if ((getattr(w, "user_vars", None) or {}).get(TINT_VAR) or "") != name:
+                w.set_user_var(TINT_VAR, name or None)
+        return name if name in TINTS else ""
+    except Exception:
+        return ""
+
+
+def _tint_set(tab_id, name: str) -> None:
+    tab = _tab_obj(tab_id)
+    if tab is not None and (not name or name in TINTS):
+        tab._vye_tint = name
+        _tint_of(tab)                               # its windows get it now, not at the next redraw
+
+
+def _tint_rgb(name: str) -> tuple:
+    """The colour in a shade that reads as text (4.5:1) on the theme's tabs."""
+    card = _theme()["inactive_tab_background"]
+    rgb = TINTS[name]
+    if _contrast(rgb, card) >= QUIET_TEXT:
+        return rgb
+    return _away_from(rgb, card, QUIET_TEXT)
+
+
+def _away_from(rgb, bg, target: float) -> tuple:
+    """rgb made lighter (on a dark bg) or darker (on a light one) until it stands `target` from bg."""
+    end = max(((0, 0, 0), (255, 255, 255)), key=lambda c: _contrast(c, bg))
+    return next((c for c in (_mix(rgb, end, i / 40) for i in range(41)) if _contrast(c, bg) >= target), end)
+
+
 def _is_active(tab_id) -> bool:
     try:
         for tm in get_boss().all_tab_managers:
@@ -750,6 +805,7 @@ def draw_title(data) -> str:
 def _draw_title(data) -> str:
     fmt = data["fmt"]
     tab = data.get("tab")
+    real = None
     width = data.get("max_title_length") or 30
     try:
         # (data["tab"] is kitty's TabAccessor, whose active_wd is the newest program's folder: ask
@@ -797,6 +853,15 @@ def _draw_title(data) -> str:
         t = _theme()
         fg, bg = t["inactive_tab_foreground"], t["inactive_tab_background"]
         quiet_text, quiet_icon = _sgr_fg(_quiet(fg, bg, QUIET_TEXT)), _sgr_fg(_quiet(fg, bg, QUIET_ICON))
+    tint = _tint_of(real) if real is not None else ""
+    edge, number_fg = " ", quiet_text
+    if tint:
+        # your own colour: a stripe in the first column of both lines, and the number. On the current
+        # tab the stripe keeps the other tabs' background behind it, so it looks the same on the accent
+        ink = _sgr_fg(_tint_rgb(tint))
+        card = _sgr_bg(_theme()["inactive_tab_background"]) if active else ""
+        edge = f"{card}{ink}{STRIPE}{fmt.bg.tab if active else ''}{tab_fg}"
+        number_fg = quiet_text if active else ink
     if not kind and icon.strip() in ACTIVITY_DOTS:
         # new output in a background tab: a small dot that doesn't compete with ⚠ or ✓
         slot = f"{quiet_icon}• "
@@ -807,14 +872,14 @@ def _draw_title(data) -> str:
     else:
         slot = f"{icon_fg}{slot}"
     index = _tab_number(data)
-    head = f"{quiet_text} {index:>2} {tab_fg}"
+    head = f"{edge}{number_fg}{index:>2} {tab_fg}" if tint else f"{quiet_text} {index:>2} {tab_fg}"
     try:
         pos = int(index or 0) - 1
     except ValueError:
         pos = 0
     if not active and 0 <= (_frame - _wave_start) - pos // 2 < 3:
         # a badge was just earned: a gold wave runs down the tab numbers (two tabs a frame)
-        head = f"{fmt.fg.color3}{fmt.bold} {index:>2} {fmt.nobold}{tab_fg}"
+        head = f"{edge}{fmt.fg.color3}{fmt.bold}{index:>2} {fmt.nobold}{tab_fg}"
     room = max(1, width - INDENT)
     if active and _buttons_on() and room > 8:
         # the current tab gets a × at its right end: click it to close the tab (_sidebar_click)
@@ -851,13 +916,13 @@ def _draw_title(data) -> str:
         tail += " " * (room - used - _cells(took) - 1) + took
     mark = _agent_mark(data.get("tab_id"))         # under the status icon: which agent runs here
     if mark:
-        lead = f"{' ' * (INDENT - 2)}{quiet_icon}{mark}{' ' * (2 - _cells(mark))}{tab_fg}"
+        lead = f"{edge}{' ' * (INDENT - 3)}{quiet_icon}{mark}{' ' * (2 - _cells(mark))}{tab_fg}"
     else:
-        lead = " " * INDENT
+        lead = edge + " " * (INDENT - 1)
     _shown_marks[data.get("tab_id")] = {
         "number": index, "icon": icon.strip(), "kind": kind, "extra": extra.strip(), "agent": mark,
         "bell": bool(data.get("bell_symbol")), "folder": _fit_start(full, room),   # the tooltip: the whole folder
-        "branch": branch if tail.startswith(" ⌥") else "", "took": took}
+        "branch": branch if tail.startswith(" ⌥") else "", "took": took, "tint": tint}
     # the folder line is detail: in the quiet text colour (just above 4.5:1), so the names lead
     line2 = f"{lead}{quiet_text}{folder}{tail}{tab_fg if quiet_text else ''}"
     return f"{line1}\n{fmt.nobold}{line2}"
@@ -930,6 +995,194 @@ def _recheck_mark(tab_id, wid, now: float) -> bool:
     return bool(_agent_mark(tab_id, AGENT_RECHECK))
 
 
+# ---- The tab history (off unless you turn it on): what kitty-away reports ---------------------------
+# One line per event in history.tsv in the state folder: time, what, which kitty (its pid), which
+# window, the tab's name. A command is noted by its program and subcommand only ("npm run build"),
+# whatever its title says and even with kitty-commands full. tools/away reads the file; nothing
+# leaves this computer. "back" is written at the first key or click after AWAY_MIN without one, with
+# the time of the last one before it; history.seen's date is that time, so a restart meanwhile, or a
+# second kitty you used, doesn't blur when you were away.
+HISTORY_ON = os.path.join(CONFIG_DIR, "history-on")
+AWAY_MIN = 600.0             # seconds without a key or click in kitty that count as being away
+SEEN_EVERY = 30.0            # seconds: how often history.seen is brought up to date
+HISTORY_MAX = 256 * 1024     # bytes: then the older half goes
+RUN_SETTLE = 1.0             # seconds a command's end may take to report how it went
+_hist: dict = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}}
+
+
+def _history_file(end: str = "tsv") -> str:
+    return os.path.join(QUEST_DIR, "history." + end)
+
+
+def _history_clean(name: str) -> str:
+    return _fit(" ".join("".join(c if c.isprintable() else " " for c in name).split()), 80)
+
+
+def _history_name(tab, w=None) -> str:
+    """The tab's name for the history: yours, else the title its agent set (a command cut short)."""
+    try:
+        w = w or _base_window(tab)
+        name = getattr(tab, "name", "") or ""
+        if not name:
+            if getattr(w, "override_title", None):
+                name = w.title or ""
+            elif _ct is not None:
+                name = _ct.shown_title(getattr(w, "title", "") or "", getattr(w, "last_cmd_cmdline", "") or "",
+                                       bool(getattr(w, "at_prompt", False)), foreground=lambda: [_foreground_name(w)])
+            name = _tab_name(name, _window_cwd(w) or "", tab.id)       # (nothing: the folder's name)
+        return _history_clean(name) or "a tab"
+    except Exception:
+        return "a tab"
+
+
+def _history_command(tab, w) -> str:
+    """The name for a plain command: the tab's if you gave it one, else its program and subcommand.
+    Never from the title: a shell on another machine can put a whole command line there."""
+    try:
+        name = getattr(tab, "name", "") or ""
+        if not name and _ct is not None:
+            name = _ct.short_command(getattr(w, "last_cmd_cmdline", "") or "")
+        return _history_clean(name or _foreground_name(w) or "") or "a command"
+    except Exception:
+        return "a command"
+
+
+def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0) -> None:
+    if not _hist["on"]:
+        return
+    try:
+        path = _history_file()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # yours alone
+        try:
+            os.write(fd, f"{int(time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n".encode("utf-8", "replace"))
+            size = os.fstat(fd).st_size
+        finally:
+            os.close(fd)
+        if size > HISTORY_MAX:
+            with open(path, "rb") as f:
+                f.seek(size - HISTORY_MAX // 2)
+                f.readline()                        # (the rest of a line cut in two)
+                keep = f.read()
+            fd = os.open(_history_file("tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(keep)
+            os.replace(_history_file("tmp"), path)
+    except Exception:
+        pass
+
+
+def _kitty_runs(pid: int) -> bool:
+    """Is that process a kitty that's still running? (Its number may be another program's by now.)"""
+    try:
+        if IS_MACOS:
+            out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=2).stdout
+            return os.path.basename(out.strip()) == "kitty"
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as f:
+            return f.read().strip() == "kitty"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _history_gone() -> None:
+    """A new kitty: whatever waited in one that has ended is over."""
+    try:
+        with open(_history_file(), encoding="utf-8", errors="replace") as f:
+            pids = {p[2] for p in (line.split("\t") for line in f) if len(p) == 5 and p[1] != "gone" and p[2].isdigit()}
+    except OSError:
+        return
+    for pid in sorted(pids, key=int):
+        if int(pid) == os.getpid() or not _kitty_runs(int(pid)):
+            _history_add("gone", kitty=int(pid))
+
+
+def _history_active() -> None:
+    """A key or a click in kitty: you're here. (The timer writes the line, not this key press.)"""
+    seen = _hist["seen"]
+    if seen is None:
+        return                                      # off, or the timer hasn't looked yet
+    now = time.time()
+    if now - seen >= AWAY_MIN and _hist["back"] is None:
+        _hist["back"] = seen
+    _hist["seen"] = now
+
+
+def _history_tick() -> None:
+    on = os.path.exists(HISTORY_ON)
+    try:
+        saved = os.stat(_history_file("seen")).st_mtime if on and (_hist["seen"] is None or _hist["back"] is not None) else 0.0
+    except OSError:
+        saved = 0.0
+    if on and not _hist["on"]:
+        _hist["on"] = True
+        import kitty.tab_bar as kt
+        if not getattr(kt, "_vye_history_started", False):          # once per kitty, not per config reload
+            kt._vye_history_started = True
+            _history_gone()
+        _hist["seen"] = min(saved, time.time()) or time.time()
+    elif _hist["on"] and not on:                    # turned off, here or in the settings: it's deleted
+        for end in ("tsv", "tmp", "seen"):
+            try:
+                os.unlink(_history_file(end))
+            except OSError:
+                pass
+        _hist.update(seen=None, back=None, saved=0.0, runs={})
+    _hist["on"] = on
+    if not on:
+        return
+    if _hist["back"] is not None:
+        left, _hist["back"] = max(_hist["back"], saved), None        # (saved: you used another kitty meanwhile)
+        if time.time() - left >= AWAY_MIN:
+            _history_add("back", int(left))
+    if _hist["seen"] - _hist["saved"] >= SEEN_EVERY:
+        _hist["saved"] = _hist["seen"]
+        try:
+            path = _history_file("seen")
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+            os.utime(path, (_hist["seen"], _hist["seen"]))
+        except OSError:
+            pass
+
+
+def _history_ended(w, run: dict, now: float) -> None:
+    """One plain command is over: a line for it if it ran LONG_JOB or more."""
+    code = getattr(w, "last_cmd_exit_status", 0) or 0
+    if (run["end"] or now) - run["at"] >= LONG_JOB and code != 130:          # (130: you stopped it, Ctrl+C)
+        _history_add("failed" if code else "done", w.id, run["name"])
+
+
+def _history_run(tab, w, status: bool, now: float) -> None:
+    """Plain commands, per window (a split tab has several)."""
+    runs = _hist["runs"]
+    run = runs.get(w.id)
+    if not status and _plain_command_running(w):
+        # A new command line in a new process group is a new command: one you typed ahead can start too
+        # soon after the last for the timer to see the prompt between them. "a; b" keeps its line; an
+        # ssh session keeps its group while the shell over there reports a line for each command.
+        line = (getattr(w, "last_cmd_cmdline", "") or "", getattr(w, "last_cmd_output_start_time", 0) or 0)
+        try:
+            group = os.tcgetpgrp(w.child.child_fd)
+        except Exception:
+            group = 0
+        if run is not None and group != run["group"]:
+            run.update(group=group, group_at=now)
+        ours = run is None or (line != run["line"] and now - run["group_at"] <= RUN_SETTLE)
+        if run is not None and ours and now - run["at"] > RUN_SETTLE:
+            _history_ended(w, run, now)             # (its result is in: the shell reported it before this one)
+            run = None
+        if run is None:
+            run = runs[w.id] = {"at": now, "group": group, "group_at": now}
+        run["end"] = None
+        if ours:                                    # (or the first one's line, reported a moment after its start)
+            run.update(line=line, name=_history_command(tab, w))
+    elif run is not None:
+        if run["end"] is None:
+            run["end"] = now
+        # the shell is back; how the command went follows a moment later, with its prompt
+        if now - run["end"] >= RUN_SETTLE:
+            del runs[w.id]
+            _history_ended(w, run, now)
+
+
 def _tick(timer_id=None) -> None:
     global _first_tick, _frame
     _frame += 1
@@ -943,6 +1196,10 @@ def _tick(timer_id=None) -> None:
     if any(int((now - t0) // 60) != shown for _state, t0, shown in _since.values()):
         animate = True                             # a tab's elapsed time just changed
     try:
+        try:
+            _history_tick()
+        except Exception:
+            pass                                    # (never the sidebar's problem)
         boss = get_boss()
         seen = set()
         for tm in boss.all_tab_managers:
@@ -956,7 +1213,16 @@ def _tick(timer_id=None) -> None:
                     state = records[0].get("state") if records else None
                     seen.add(w.id)
                     prev = _prev_state.get(w.id, "unknown")
+                    if _hist["on"]:
+                        _history_run(tab, w, bool(records), now)
                     if state != prev:
+                        if _hist["on"] and prev != "unknown":
+                            what = ("waits" if state == "blocked" else "failed" if state == "error"
+                                    else "done" if state == "done" and prev == "working" else "")
+                            if prev == "blocked":
+                                _history_add("answered", w.id)
+                            if what:
+                                _history_add(what, w.id, _history_name(tab, w))
                         if prev != "unknown":  # don't make noise for states that existed at load
                             if state == "done" and prev == "working":
                                 _start_sparkle(tab.id)
@@ -1033,6 +1299,9 @@ def _tick(timer_id=None) -> None:
         if buttons_on != _buttons.get("on", buttons_on):
             animate = True
         _buttons["on"] = buttons_on
+        voice = _voice_now()                       # kitty-voice on/off, and voice.py listening / writing
+        if voice != _voice["shown"]:
+            _voice["shown"], animate = voice, True
         full = os.path.exists(FULL_COMMANDS)       # kitty-commands full/short: rename the tabs now
         if full != _full["on"]:
             animate = True
@@ -1046,7 +1315,11 @@ def _tick(timer_id=None) -> None:
             animate = True
         for wid in list(_prev_state):
             if wid not in seen:
+                if _prev_state[wid] == "blocked":
+                    _history_add("closed", wid)
                 del _prev_state[wid]
+        for wid in [w for w in _hist["runs"] if w not in seen]:
+            del _hist["runs"][wid]
         for wid in [w for w in _born if w not in seen]:
             del _born[wid]
         tab_ids = {tab.id for tm in boss.all_tab_managers for tab in tm}
@@ -1756,8 +2029,8 @@ def _note_close_row(bar, data) -> None:
 # A row on top of the sidebar: a search field, then a few buttons, each a filled chip:
 #     [ Search tabs      ] [⚠2] [⚙] [+]
 # Click the field to search your tabs (the Ctrl+Shift+Space box), ⚠ for the tab waiting for you
-# (Ctrl+Alt+U; only there while a tab waits), ⚙ for the NineLives settings (Ctrl+Shift+F2), + for a
-# new tab. A narrow sidebar (small window, big font) gets shorter words, then smaller chips; the
+# (Ctrl+Alt+U; only there while a tab waits), ● to talk instead of type (Ctrl+Alt+V, voice.py; only
+# there with voice input on), ⚙ for the NineLives settings (Ctrl+Shift+F2), + for a new tab. A narrow sidebar (small window, big font) gets shorter words, then smaller chips; the
 # buttons always stay whole. The tab you're on has a × at its right end that closes it.
 # kitty can't tell where the mouse hovers over the sidebar (kitty 0.51 hands the tab bar no mouse
 # moves except during a tab drag or a text selection, and has no call for the pointer's position;
@@ -1766,16 +2039,21 @@ def _note_close_row(bar, data) -> None:
 # gets a ×. kitty-buttons off hides the row and the ×.
 SEARCH_ROW_ID = -2           # a made-up entry like kitty's own "+" (-1); our click hook handles it
 BUTTONS_OFF = os.path.join(CONFIG_DIR, "buttons-off")
+VOICE_ON = os.path.join(CONFIG_DIR, "voice-on")      # kitty-voice on: the ● button and Ctrl+Alt+V work
+VOICE_STALE = 5.0            # voice.py touches voice.txt twice a second; older than this, it died
 _CONF_DIR_SH = '"${KITTY_CONFIG_DIRECTORY:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}'
 _FINDER = _CONF_DIR_SH + '/tab-finder.py"'
 _SETTINGS = _CONF_DIR_SH + '/settings.py"'
 _CAT_HELPER = _CONF_DIR_SH + '/cat-helper.py"'
+_VOICE = _CONF_DIR_SH + '/voice.py"'
 ACTIONS = {   # the same actions as the keys in kitty.conf
     "search": f"launch --type=overlay --allow-remote-control --title current sh -c 'exec python3 {_FINDER} search'",
     "waiting": f"launch --type=background --allow-remote-control sh -c 'exec python3 {_FINDER} waiting'",
     "settings": f"launch --type=overlay --allow-remote-control --title current sh -c 'exec python3 {_SETTINGS}'",
     # the cat at the end of "+ New tab": the helper cat (cat-helper.py, Ctrl+Alt+C); again closes it
     "cat": f"launch --type=overlay --allow-remote-control --title current sh -c 'exec python3 {_CAT_HELPER}'",
+    # (the window you're in when you start gets the words, wherever you are when they're ready)
+    "voice": f"launch --type=background --allow-remote-control sh -c 'exec python3 {_VOICE} toggle \"$1\"' voice @active-kitty-window-id",
     "new": "launch --type=tab --cwd=oldest",      # (oldest: see _window_cwd)
     "close": "close_tab",
     # the cat's bubble: "All shortcuts" (the F1 sheet, as in kitty.conf)
@@ -1786,11 +2064,32 @@ _press_tab: dict = {}        # per kitty window: the current tab when its × was
 _buttons: dict = {}          # what the search row's columns do (per kitty window), the × columns (per tab)
 # the field's words, longest first: a narrow sidebar gets a shorter one (never cut), then none
 SEARCH_LABELS = ("Search tabs", "Search", "Find", "")
-GLYPHS = {"waiting": "⚠", "settings": "⚙", "new": "+"}   # ⚙ and ⚠ are in DejaVu Sans Mono
+GLYPHS = {"waiting": "⚠", "voice": "●", "settings": "⚙", "new": "+"}   # all in DejaVu Sans Mono (🎤 isn't)
+# while voice.py listens (click ■ to stop) and while the words are being written: the button's glyph
+# and the field's words, so it never shows by colour alone
+VOICE_GLYPHS = {"listening": "■", "writing": "…"}
+VOICE_LABELS = {"listening": ("Listening…", "Mic on", "Mic", ""), "writing": ("Writing…", "Wait", "")}
+_voice = {"shown": None}     # None: voice input is off; "": on; "listening", "writing": what voice.py does
 
 
 def _buttons_on() -> bool:
     return not os.path.exists(BUTTONS_OFF)
+
+
+def _voice_now():
+    """What the ● button shows (see _voice), from the switch and voice.py's voice.txt."""
+    if not os.path.exists(VOICE_ON) and not _voice["shown"]:
+        return None
+    try:
+        path = os.path.join(QUEST_DIR, "voice.txt")
+        if time.time() - os.stat(path).st_mtime < VOICE_STALE:
+            with open(path, encoding="utf-8") as f:
+                word = f.read(20).strip()
+            if word in VOICE_GLYPHS:
+                return word                         # (even if it was just switched off: the mic is still open)
+    except OSError:
+        pass
+    return "" if os.path.exists(VOICE_ON) else None
 
 
 def _line_width(bar=None) -> int:
@@ -2000,7 +2299,7 @@ def _line_colour(accent, fill, ink) -> tuple:
     return ink
 
 
-def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=None, tall=False) -> tuple:
+def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=None, tall=False, voice=None) -> tuple:
     """(the search row's text, [(first col, last col, action)]) for a row `width` cells wide.
     Column 0 is left blank (the tabs' numbers start at 1), the field runs from column 1, and the
     buttons are chips at the right with a cell of row between them, + last with its glyph in
@@ -2010,23 +2309,32 @@ def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=Non
     (the last one to the sidebar's edge); the field's is everything to the left of the first.
     `pressed`: the action held down right now, drawn in the accent colour. `typing`: the words
     typed into the field so far (None: not typing), drawn as an input with a caret. `tall`: a row
-    of half blocks above and below (_row_pads), so the buttons stand about two rows high."""
+    of half blocks above and below (_row_pads), so the buttons stand about two rows high. `voice`: the
+    ● button (_voice): none, there, or listening / writing; then it is the last one to be left out
+    before +, as it is what closes the microphone."""
     c = colours or _row_colours()
     warn = f"⚠{waiting}" if waiting else ""
-    every = (["waiting"] if warn else []) + ["settings", "new"]
+    every = (["waiting"] if warn else []) + (["voice"] if voice is not None else []) + ["settings", "new"]
+    glyphs = dict(GLYPHS, voice=VOICE_GLYPHS.get(voice, GLYPHS["voice"]))
+    labels = VOICE_LABELS.get(voice, SEARCH_LABELS)
 
     def chips(names, pad):
         return [(n, f" {g} " if pad else g) for n in names
-                for g in [warn if n == "waiting" else GLYPHS[n]]]
+                for g in [warn if n == "waiting" else glyphs[n]]]
 
     def left_of(cs):                               # the chips' first column: the last glyph at width - 2
         pad = _cells(cs[-1][1]) > 1
         return width - (0 if pad else 1) - (sum(_cells(t) for _, t in cs) + len(cs) - 1)
 
-    tries = [(every, pad, label) for pad in (True, False) for label in SEARCH_LABELS[:-1]]
+    tries = [(every, pad, label) for pad in (True, False) for label in labels[:-1]]
     tries += [(every, pad, "") for pad in (True, False)]
-    tries += [([n for n in every if n != "settings"], False, label) for label in SEARCH_LABELS]
-    tries += [(["new"], False, label) for label in SEARCH_LABELS]
+    if voice == "":                                # not in use: the first to go (Ctrl+Alt+V still works)
+        every = [n for n in every if n != "voice"]
+        tries += [(every, False, label) for label in labels]
+    tries += [([n for n in every if n != "settings"], False, label) for label in labels]
+    if voice:
+        tries += [(["voice", "new"], False, label) for label in labels]
+    tries += [(["new"], False, label) for label in labels]
     pick = None
     for names, pad, label in tries:
         cs = chips(names, pad)
@@ -2059,7 +2367,7 @@ def _row_layout(width: int, waiting: int, pressed=None, colours=None, typing=Non
             col += 1
         glyph = col + (1 if pad else 0)
         cols.append([glyph - 1, glyph, n])
-        kind = "pressed" if pressed == n else "warn" if n == "waiting" else "chip"
+        kind = "pressed" if pressed == n or (n == "voice" and voice == "listening") else "warn" if n == "waiting" else "chip"
         out += c[kind] + t
         fills.append((col, _cells(t), kind))
         col += _cells(t)
@@ -2113,7 +2421,8 @@ def _search_row(width=None, wid=None, tall=False) -> str:
     held = _pressed.get(wid) if wid is not None else None
     pressed = held[1][1] if held and held[1][0] == "button" else None
     typing = _field.get("text") if _field and (wid is None or _field.get("os") == wid) else None
-    text, cols = _row_layout(width or ROW_WIDTH, _cat.get("blocked", 0), pressed, typing=typing, tall=tall)
+    text, cols = _row_layout(width or ROW_WIDTH, _cat.get("blocked", 0), pressed, typing=typing, tall=tall,
+                             voice=_voice["shown"])
     _buttons["cols"] = cols
     if wid is not None:
         _buttons.setdefault("cols_by", {})[wid] = cols
@@ -2197,7 +2506,25 @@ def _tip_lines(info: dict) -> list:
                  "sparkle": "finished"}.get(base, "like this")
         out.append((info["took"], f"how long it has been {state}" if state not in ("failed", "finished")
                     else f"since it {state}"))
+    if info.get("tint"):
+        out.append((STRIPE, f"{info['tint']}: the colour you gave it"))
     return out
+
+
+def _tint_rows(width: int, now: str) -> list:
+    """The tooltip's colour picker: lines of [(SGR, text, colour name or None)], each filling `width`
+    cells. A dot per colour (✓ on the one the tab has) and ○ for no colour, three cells each to click,
+    on the tabs' own background, so each dot looks as it will on the tab."""
+    t = _theme()
+    card, fg = t["inactive_tab_background"], t["inactive_tab_foreground"]
+    base = _sgr_bg(card)
+    plain = base + _sgr_fg(_away_from(fg, card, 4.5) if _contrast(fg, card) < 4.5 else fg)
+    dots = [(base + _sgr_fg(_tint_rgb(n)), " ✓ " if n == now else " ● ", n) for n in TINTS] + [(plain, " ○ ", "")]
+    label = next((w for w in ("Colour: click one (○ none)", "Colour (○ none)", "Colour") if _cells(w) < width), "")
+    rows = [[(plain, " " + label, None)]]
+    each = max(1, width // 3)
+    rows += [dots[i:i + each] for i in range(0, len(dots), each)]
+    return [r + [(plain, " " * max(0, width - sum(_cells(x[1]) for x in r)), None)] for r in rows]
 
 
 def _tip_rows(info: dict, width: int) -> list:
@@ -2335,11 +2662,25 @@ def _tip_draw(bar) -> None:
         width = int(s.columns) - 1
         rows = _tip_rows(info, width) + [" " + _fit("click anywhere to close", width - 1)]
         rows = [""] + rows                          # a blank line on top: room around the words
-        top = _tip_spot(len(rows), ext.y.start, ext.y.end, s.lines, _tip_cat_rows(bar))
+        picks = _tint_rows(width, info.get("tint") or "")
+        if len(rows) + len(picks) > s.lines:
+            picks = []                              # a very short window: the words come first
+        tall = len(rows) + len(picks)
+        top = _tip_spot(tall, ext.y.start, ext.y.end, s.lines, _tip_cat_rows(bar))
         words, quiet = _tip_colours()
-        _box_draw(kt, s, top, [[(quiet if i == len(rows) - 1 else words, text)] for i, text in enumerate(rows)], width)
-        _tip["rows"] = (top, top + len(rows) - 1)
-        note = f"tab: {info.get('number')}\nrows: {top} {top + len(rows) - 1}\n" + "\n".join(r.strip() for r in rows[1:]) + "\n"
+        _box_draw(kt, s, top, [[(quiet if i == len(rows) - 1 else words, text)] for i, text in enumerate(rows)]
+                  + [[(sgr, text) for sgr, text, _ in r] for r in picks], width)
+        _tip["rows"] = (top, top + tall - 1)
+        spots = _tip["spots"] = []                  # (row, first column, last column, colour name)
+        for i, r in enumerate(picks):
+            col = 0
+            for _, text, name in r:
+                if name is not None:
+                    spots.append((top + len(rows) + i, col, col + _cells(text) - 1, name))
+                col += _cells(text)
+        note = f"tab: {info.get('number')}\nrows: {top} {top + tall - 1}\n"
+        note += "".join(f"pick {name or 'none'}: {c0 + 1} {row}\n" for row, c0, _, name in spots)   # column, row
+        note += "\n".join(r.strip() for r in rows[1:]) + "\n"
         atm = get_boss().active_tab_manager
         if atm is None or atm.os_window_id == bar.os_window_id:
             _tip_note["text"] = note                # the timer writes it (_tip_tick): no I/O while drawing
@@ -2897,6 +3238,7 @@ def _field_key(boss, ev, orig):
     """kitty's key hook (_patch_field_keys) while the field may be on: True when the key was used
     (the window never sees it), None to let kitty handle it as usual. `orig(ev)`: kitty's own
     handling (shortcuts), True if a shortcut ran."""
+    _history_active()
     if ev is not None and _held_repeat(ev):
         return True                                 # a held key that closed the menu or the field
     if _tip:
@@ -3003,6 +3345,7 @@ def _field_paste(boss, primary: bool = False) -> None:
 def _field_mouse(window, event) -> None:
     """A press in a terminal window (kitty's Window.on_mouse_event): put the button back."""
     if event.get("repeat_count") == 1 and 0 <= event.get("button", -1) <= 7:
+        _history_active()
         if _field:
             _field_cancel()
         if _tip:
@@ -3136,6 +3479,19 @@ def _on_tip(tm, y) -> bool:
         return False
 
 
+def _tip_pick(tm, x, y):
+    """The colour name of the tooltip's dot under (x, y) ("" for no colour), or None."""
+    try:
+        if not _on_tip(tm, y):
+            return None
+        bar = tm.tab_bar
+        g = bar.window_geometry
+        row, col = int((y - g.top) // bar.cell_height), int((x - g.left) // bar.cell_width)
+        return next((name for r, c0, c1, name in _tip.get("spots", ()) if r == row and c0 <= col <= c1), None)
+    except Exception:
+        return None
+
+
 def _tab_at(tm, x, y):
     """The id of the real tab whose rows (x, y) is on, or None."""
     try:
@@ -3169,6 +3525,7 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
             return False
         if action not in (GLFW_PRESS, GLFW_RELEASE):
             return False
+        _history_active()
         if action == GLFW_PRESS and wid in _cat_drag:   # a release we never got: drop it first
             _cat_drop(tm)
         if action == GLFW_RELEASE and wid in _cat_drag:
@@ -3200,8 +3557,20 @@ def _sidebar_click(tm, x, y, button, action) -> bool:
             else:
                 _menu_hide()
             return True
+        if action == GLFW_RELEASE and _pressed.get(wid, (None, ("",)))[1][0] == "tint":
+            _, (_, name, tid) = _pressed.pop(wid)
+            _press_at.pop(wid, None)
+            if _tip.get("tab") == tid and _tip_pick(tm, x, y) == name:
+                _tint_set(tid, name)                # let go on the dot that was pressed: done
+            _tip_hide()
+            return True
         if action == GLFW_PRESS and _tip:
             on_tip = _on_tip(tm, y)
+            name = _tip_pick(tm, x, y) if button == GLFW_MOUSE_BUTTON_LEFT else None
+            if name is not None:                    # a colour: done on the release, the tooltip stays till then
+                _pressed[wid] = (button, ("tint", name, _tip["tab"]))
+                _press_at[wid] = time.monotonic()
+                return True
             _tip_hide()                             # any click puts the tooltip away
             if on_tip:                              # a click on it does nothing else (not the tab under it)
                 _pressed[wid] = (button, ("tip",))
@@ -3305,6 +3674,9 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
         agents = [f"{nums[t.tab_id]}:{_agents[t.tab_id][1]}" for t in data
                   if t.tab_id in shown_ids and t.tab_id > 0 and _agents.get(t.tab_id, (0, ""))[1]]
         text += f"agents: {' '.join(agents) or 'none'}\n"
+        tints = [f"{nums[t.tab_id]}:{_shown_marks[t.tab_id]['tint']}" for t in data
+                 if t.tab_id in shown_ids and t.tab_id > 0 and _shown_marks.get(t.tab_id, {}).get("tint")]
+        text += f"colours: {' '.join(tints) or 'none'}\n"          # the ones you picked
         # which kitty wrote it: after a restart, tells the new kitty's first write from the old one's
         text += f"kitty: {os.getpid()}\n"
         info = getattr(bar, "_vye_hidden", None)
@@ -3337,11 +3709,11 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
         text += "tabs: " + " ".join(f"{nums[t.tab_id]}:{rows[t.tab_id]}" for t in data if t.tab_id in rows and t.tab_id > 0) + "\n"
         if crow >= 0 and at in nums:
             # the current tab's folder line (agent mark, folder, branch), read back from the cells
-            text += f"active: {nums[at]}\ndrawn folder: {_screen_text(bar, crow + 1).strip()}\n"
+            text += f"active: {nums[at]}\ndrawn folder: {_screen_text(bar, crow + 1).strip(' ' + STRIPE)}\n"
             if not _full["on"]:
                 # and its name line (check.sh: a command shows no arguments); never with
                 # kitty-commands full, so a whole command line is never written down
-                text += f"drawn name: {_screen_text(bar, crow).strip()}\n"
+                text += f"drawn name: {_screen_text(bar, crow).strip(' ' + STRIPE)}\n"
         if top is not None and mid > top.y.start:  # the half rows above and below the buttons
             text += f"drawn pads: {_screen_text(bar, top.y.start).count('▄')} {_screen_text(bar, mid + 1).count('▀')}\n"
         # how the tabs are spaced: kitty's blank rows between them, or (no room for those) the rows
@@ -3351,7 +3723,7 @@ def _note_layout(bar, data, shown_ids, hidden) -> None:
         text += "spacing: " + ("gaps" if folded is None else " ".join(["folded"] + [str(r) for r in folded])) + "\n"
         sb = kt.color_as_int(bar.draw_data.default_bg)
         text += "sidebar: %d %d %d\n" % ((sb >> 16) & 255, (sb >> 8) & 255, sb & 255)
-        for row, glyphs in ((mid, "⚠⚙+"), (crow, "×")):
+        for row, glyphs in ((mid, "⚠●■⚙+"), (crow, "×")):
             line = _screen_text(bar, row)
             for ch in glyphs:
                 if ch in line:

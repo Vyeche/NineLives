@@ -1,0 +1,216 @@
+namespace away
+
+/// What happened to a tab, one line of NineLives' history file.
+@derive(Copy, Eq, Show)
+pub enum Kind { Done, Failed, Waits, Answered, Closed, Back, Gone }
+
+/// `at` is in seconds since 1970; `kitty` and `tab` say which window it was (each kitty counts its own).
+/// For `Back` (you came back to the keyboard), `tab` is when you left. `Gone`: that kitty has ended.
+@derive(Eq)
+pub struct Event { pub at: i64, pub kind: Kind, pub kitty: i64, pub tab: i64, pub name: str }
+
+/// What HOL Guard did with your agents' actions. `more`: its list was full, so there may be others.
+@derive(Copy, Eq)
+pub struct Guard { pub allowed: u64 = 0, pub asked: u64 = 0, pub stopped: u64 = 0, pub other: u64 = 0, pub more: bool = false }
+
+pub fn kind_of(word: str) -> Option<Kind> {
+    match word {
+        "done" => .Some(.Done),
+        "failed" => .Some(.Failed),
+        "waits" => .Some(.Waits),
+        "answered" => .Some(.Answered),
+        "closed" => .Some(.Closed),
+        "back" => .Some(.Back),
+        "gone" => .Some(.Gone),
+        _ => .None,
+    }
+}
+
+/// One line, `time TAB kind TAB kitty TAB window TAB name`, or `.None` for anything else: a half-written line
+/// never costs you the rest of the report.
+pub fn parse_line(line: str) -> Option<Event> {
+    let parts = line.split("\t")
+    if parts.len() < 5 { return .None }
+    let .Some(kind) = kind_of(parts[1]) else { return .None }
+    let at = std.num.parse_i64(parts[0]) ?? -1
+    let kitty = std.num.parse_i64(parts[2]) ?? -1
+    let tab = std.num.parse_i64(parts[3]) ?? -1
+    if at < 0 || at > MAX_TIME || tab < 0 || tab > MAX_TIME || kitty < 0 { return .None }
+    .Some(Event { at, kind, kitty, tab, name: clean(parts[4]) })
+}
+
+/// The year 2200: later times are a broken line, and would not fit a timestamp.
+const MAX_TIME: i64 = 7258118400
+
+/// A name without control characters, so a tab's title can't send codes to your terminal.
+pub fn clean(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(name)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        // C1 controls (U+0080 to U+009F) are the two bytes C2 80 to C2 9F
+        if b == 0xC2 && i + 1 < bytes.len() && bytes[i + 1] < 0xA0 {
+            i = i + 2
+            continue
+        }
+        if b >= 0x20 && b != 0x7F { out.push_byte(b) }
+        i = i + 1
+    }
+    out.to_str() ?? "?"
+}
+
+/// The whole file. Bytes, not text: a damaged line is skipped by itself.
+pub fn parse(bytes: [u8]) -> Vec<Event> {
+    let events: Vec<Event> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() + 1 {
+        if i < bytes.len() && bytes[i] != 0x0A { continue }
+        let line = std.text.from_utf8_slice(bytes[start..i]) ?? ""
+        start = i + 1
+        if parse_line(line) is .Some(e) { events.push(e.clone()) }
+    }
+    events
+}
+
+/// Where the report starts and ends: your last absence, or `.None` when the history has none.
+pub fn last_away(events: Vec<Event>) -> Option<(i64, i64)> {
+    let found: Option<(i64, i64)> = .None
+    for e in events {
+        if e.kind == Kind.Back && e.tab <= e.at { found = .Some((e.tab, e.at)) }
+    }
+    found
+}
+
+/// A time of waiting. `until` is `.None` while the tab still waits.
+@derive(Eq)
+pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64, pub until: Option<i64> }
+
+/// Every wait that touches `from..to`, oldest first. A closed tab or a kitty that ended ends one.
+pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
+    let all: Vec<Wait> = []
+    for e in events {
+        if e.at > to { continue }
+        match e.kind {
+            .Waits => { all.push(Wait { kitty: e.kitty, tab: e.tab, name: e.name.clone(), from_at: e.at, until: .None }) },
+            .Answered | .Closed => { end_waits(mut all, e.kitty, .Some(e.tab), e.at) },
+            .Gone => { end_waits(mut all, e.kitty, .None, e.at) },
+            .Done | .Failed | .Back => {},
+        }
+    }
+    [w.clone() for w in all if (w.until ?? to) >= from_at]
+}
+
+fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64) {
+    for w in mut all {
+        if w.until.is_none() && w.kitty == kitty && (tab ?? w.tab) == w.tab { w.until = .Some(at) }
+    }
+}
+
+/// "45 s", "12 min", "2 h 5 min", "3 days".
+pub fn span(seconds: i64) -> str {
+    let s = std.num.max(seconds, 0)
+    if s < 60 { return "$s s" }
+    let m = s / 60
+    if m < 60 { return "$m min" }
+    let h = m / 60
+    let rest = m % 60
+    if h < 48 { return if rest == 0 { "$h h" } else { "$h h $rest min" } }
+    let d = h / 24
+    "$d days"
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The time of day, given how many seconds your clock is ahead of UTC.
+pub fn clock(at: i64, zone: i64) -> str {
+    let day = (((at + zone) % 86400) + 86400) % 86400
+    "${two(day / 3600)}:${two(day % 3600 / 60)}"
+}
+
+/// The time of day, with the date in front when that isn't today.
+pub fn moment(at: i64, zone: i64, now: i64) -> str {
+    let day = (at + zone) / 86400
+    if day == (now + zone) / 86400 { return clock(at, zone) }
+    let d = std.time.civil_from_days(day)
+    "${std.time.month_short(d.month)} ${d.day.to_i64()} ${clock(at, zone)}"
+}
+
+/// One tab's waits together: when the first began, how long in all, how many, and if it still waits.
+struct Waited { kitty: i64, tab: i64, name: str, from_at: i64, long: i64, times: u64, open: bool }
+
+fn by_tab(all: Vec<Wait>, to: i64) -> Vec<Waited> {
+    let out: Vec<Waited> = []
+    for w in all {
+        let long = std.num.max((w.until ?? to) - w.from_at, 0)
+        let known = false
+        for t in mut out {
+            if t.kitty == w.kitty && t.tab == w.tab {
+                known = true
+                t.long = t.long + long
+                t.times = t.times + 1
+                t.open = t.open || w.until.is_none()
+                t.name = w.name.clone()
+            }
+        }
+        if !known {
+            out.push(Waited {
+                kitty: w.kitty, tab: w.tab, name: w.name.clone(), from_at: w.from_at, long, times: 1, open: w.until.is_none()
+            })
+        }
+    }
+    out
+}
+
+fn tabs(n: u64) -> str { if n == 1 { "1 tab" } else { "$n tabs" } }
+
+/// The whole report for `from..to`, in plain words.
+pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64, now: i64, guard: Option<Guard>) -> str {
+    let out = "$title (${moment(from_at, zone, now)} to ${moment(to, zone, now)}, ${span(to - from_at)})\n"
+    let quiet = true
+    for (kind, mark, words) in [(Kind.Failed, "✗", "failed"), (Kind.Done, "✓", "finished")] {
+        let hits = [e.clone() for e in events if e.kind == kind && e.at >= from_at && e.at <= to]
+        if hits.is_empty() { continue }
+        quiet = false
+        out.push("\n$mark ${hits.len()} $words\n")
+        for e in hits { out.push("    ${moment(e.at, zone, now)}  ${e.name}\n") }
+    }
+    let waiting = by_tab(waits(events, from_at, to), to)
+    if !waiting.is_empty() {
+        quiet = false
+        out.push("\n⚠ ${tabs(waiting.len())} waited for you\n")
+        for w in waiting {
+            let state = span(w.long)
+            if w.times > 1 { state.push(" in ${w.times} waits") }
+            if w.open { state.push(", still waiting at ${moment(to, zone, now)}") }
+            out.push("    ${moment(w.from_at, zone, now)}  ${w.name}: $state\n")
+        }
+    }
+    if quiet { out.push("\nNothing finished, failed or needed you.\n") }
+    if guard is .Some(g) { out.push("\n${guard_line(g)}\n") }
+    out
+}
+
+pub fn guard_line(g: Guard) -> str {
+    if g.allowed + g.asked + g.stopped + g.other == 0 {
+        return if g.more { "HOL Guard: its list doesn't go back that far" } else { "HOL Guard: nothing to report" }
+    }
+    let least = if g.more { "at least " } else { "" }
+    let line = "HOL Guard: $least${g.allowed} allowed, ${g.asked} held for your OK, ${g.stopped} blocked"
+    if g.other > 0 { line.push(", ${g.other} other") }
+    line
+}
+
+/// "90m", "2h", "1d" or "45s" in seconds.
+pub fn parse_span(text: str) -> Option<i64> {
+    if text.len() < 2 || !text.is_char_boundary(text.len() - 1) { return .None }
+    let n = std.num.parse_i64(text[0..text.len() - 1]) ?? -1
+    if n <= 0 || n > 100000 { return .None }
+    match text[text.len() - 1..text.len()] {
+        "s" => .Some(n),
+        "m" => .Some(n * 60),
+        "h" => .Some(n * 3600),
+        "d" => .Some(n * 86400),
+        _ => .None,
+    }
+}

@@ -73,7 +73,7 @@ class Reading(SettingsCase):
     def test_defaults_with_no_files(self):
         got = {k: self.s.value(k, self.conf, self.state, compact=True) for k in self.s.ROWS if k and k != "edit"}
         self.assertEqual(got, {"sounds": "on", "volume": "100%", "soundset": "NineLives", "cat": "shown",
-                               "catsize": "large", "catgender": "she", "cattalk": "on", "catsounds": "on", "cateyes": "on", "quests": "on", "buttons": "shown", "commands": "off", "tips": "on"})
+                               "catsize": "large", "catgender": "she", "cattalk": "on", "catsounds": "on", "cateyes": "on", "quests": "on", "buttons": "shown", "voice": "off", "history": "off", "commands": "off", "tips": "on"})
 
     def test_switch_files_read_back(self):
         for key, (_label, name, (on, off), _d) in self.s.TOGGLES.items():
@@ -182,7 +182,7 @@ class Reading(SettingsCase):
         self.s.set_volume(self.conf, 35)
         self.assertEqual(self.s.listing(self.conf, self.state).splitlines(),
                          ["Sounds: on", "Volume: 35%", "Sound set: NineLives", "The cat: hidden",
-                          "Cat size: large", "Cat is: she", "The cat talks: on", "Cat sounds: on", "Eyes follow the mouse: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Full commands in tab names: off",
+                          "Cat size: large", "Cat is: she", "The cat talks: on", "Cat sounds: on", "Eyes follow the mouse: on", "Quests: on · ★0/16", "Sidebar buttons: shown", "Voice input: off", "Tab history: off", "Full commands in tab names: off",
                           "Prompt tips: on"])
 
     def test_full_commands_is_off_until_its_file_is_there(self):

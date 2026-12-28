@@ -554,13 +554,15 @@ def parse_tip(text: str) -> dict:
     out = {"open": bool(tab) and tab != "none", "tab": int(tab) if tab and tab.isdigit() else None}
     if out["open"]:
         out["rows"] = _ints(kv.get("rows"))
-        out["text"] = [ln for ln in lines if not ln.startswith(("tab: ", "rows: "))]
+        # where each colour's dot is, as (column, row) in the sidebar's cells
+        out["picks"] = {k[5:]: _ints(v)[:2] for k, v in kv.items() if k.startswith("pick ")}
+        out["text"] = [ln for ln in lines if not ln.startswith(("tab: ", "rows: ", "pick "))]
     return out
 
 
 def parse_sidebar(text: str) -> dict:
     kv = parse_kv(text)
-    out = {k: kv.get(k) for k in ("shown", "hidden", "agents", "spacing", "drawn folder")}
+    out = {k: kv.get(k) for k in ("shown", "hidden", "agents", "colours", "spacing", "drawn folder")}
     c = _ints(kv.get("cells"))
     if len(c) == 5:
         out["cells"] = dict(zip(("left", "top", "cw", "ch", "cols"), c))
@@ -1775,7 +1777,7 @@ TOOLS = [
      "or lands on the floor).", "inputSchema": _schema({"x": _I, "y": _I}, ("x", "y"))},
     {"name": "hover", "description": "Move the hidden pointer to X,Y over the terminals (curious: make Nine look now) and "
      "report where its eyes look.", "inputSchema": _schema({"x": _I, "y": _I, "curious": _B}, ("x", "y"))},
-    {"name": "tab_right_click", "description": "Right-click tab N in the sidebar: the tooltip explaining its marks (tip.txt).",
+    {"name": "tab_right_click", "description": "Right-click tab N in the sidebar: the tooltip explaining its marks, and where its colour dots are (tip.txt).",
      "inputSchema": _schema({"tab": _I}, ("tab",))},
     {"name": "click", "description": "Click at X,Y on the hidden screen (left, middle or right).",
      "inputSchema": _schema({"x": _I, "y": _I, "button": {"type": "string", "enum": ["left", "middle", "right"]}}, ("x", "y"))},

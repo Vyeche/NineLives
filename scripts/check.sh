@@ -23,7 +23,7 @@ skip() { printf '  \e[2mskip  %s\e[0m\n' "$1"; }
 echo "Syntax"
 if out="$(PYTHONDONTWRITEBYTECODE=1 python3 - <<'EOF' 2>&1
 import ast, sys
-for f in ("config/tab_bar.py", "config/tab-finder.py", "config/settings.py", "config/command_title.py", "config/cat-helper.py", "scripts/make-sounds.py", "scripts/make-cat.py", "scripts/vmouse.py", "tests/live_agent_lookup.py", "tools/cat-mcp/server.py"):
+for f in ("config/tab_bar.py", "config/tab-finder.py", "config/settings.py", "config/voice.py", "config/command_title.py", "config/cat-helper.py", "scripts/make-sounds.py", "scripts/make-cat.py", "scripts/vmouse.py", "tests/live_agent_lookup.py", "tools/cat-mcp/server.py"):
     ast.parse(open(f, encoding="utf-8").read(), f)
 EOF
 )"; then ok "python parses"; else fail "python: $out"; fi
@@ -135,6 +135,14 @@ if command -v kitty >/dev/null; then
   done
 else skip "kitty not found"; fi
 
+echo "The away report (tools/away, optional)"
+AWAY=""
+if command -v blood >/dev/null || [ -x "$HOME/.blood/bin/blood" ]; then
+  if out="$(bash scripts/build-away.sh "$TMP/away" 2>&1)"; then
+    AWAY="$TMP/away/ninelives-away"; ok "builds, and its own tests pass ($(grep -oE 'passed=[0-9]+' <<< "$out" | tail -1 | cut -d= -f2))"
+  else fail "tools/away: $(grep -vE '^ok' <<< "$out" | head -4 | tr '\n' ' ')"; fi
+else skip "needs Blood (NineLives works without it)"; fi
+
 echo "Test kitty"
 if [ "$QUICK" = 1 ]; then skip "--quick"
 elif ! command -v Xvfb >/dev/null || ! command -v ffmpeg >/dev/null; then skip "needs Xvfb and ffmpeg"
@@ -186,6 +194,32 @@ print(sum(1 for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows
     if [ "$p1" = 1 ] && [ "$p2" = 0 ] && grep -q "NineLives settings" <<< "$shown"; then
       ok "sidebar ⚙ opens the settings list, and closes it again"
     else fail "sidebar ⚙: settings panels open $p1 → $p2; it showed: $(tr '\n' ' ' <<< "$shown")"; fi
+    # voice input, with a made-up microphone and speech program (test-kitty.sh): ● appears once it's
+    # switched on, a click listens (■), another writes the words into the tab it began in, though
+    # another tab is in front by then, on one line and not run; nothing of the recording is left
+    vconf="$NL_TEST_DIR/home/.config/kitty"; echo "fake-speech {file}" > "$vconf/voice-command"
+    voice_is() { for _ in $(seq 1 40); do [ "$(cat "$NL_TEST_DIR/state/voice.txt" 2>/dev/null)" = "$1" ] && return 0; sleep 0.25; done; return 1; }
+    v0="$(btn voice)"; touch "$vconf/voice-on"
+    vid="$(bash scripts/test-kitty.sh k launch --type=tab bash --norc)"; sleep 1.5
+    read -r vx vy <<< "$(btn voice)"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${vx:-0}" "${vy:-0}" >/dev/null 2>&1
+    voice_is listening && v1=listening || v1="$(cat "$NL_TEST_DIR/state/voice.txt" 2>/dev/null)"
+    sleep 1; vrow="$(grep -c '^drawn ■: ' "$NL_TEST_DIR/state/sidebar.txt")"
+    bash scripts/test-kitty.sh shot voice-listening >/dev/null 2>&1
+    bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1; sleep 1
+    read -r vx vy <<< "$(btn voice)"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "${vx:-0}" "${vy:-0}" >/dev/null 2>&1
+    voice_is writing && v2=writing || v2=""
+    voice_is "" ; sleep 0.5
+    vsaid="$(bash scripts/test-kitty.sh k get-text --match "id:$vid" 2>/dev/null | grep -c 'hello from my')"
+    vline="$(bash scripts/test-kitty.sh k get-text --match "id:$vid" 2>/dev/null | grep -c 'echo hello from my \[A voice')"
+    vmark="$(python3 -c 'import hashlib,os,sys; print(hashlib.sha256(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:8])' "$NL_TEST_DIR/state")"   # (only this kitty's)
+    vleft="$(find "${XDG_RUNTIME_DIR:-/nonexistent}" "${TMPDIR:-/tmp}" -maxdepth 1 -name "ninelives-voice-$vmark-*" 2>/dev/null | wc -l)"
+    bash scripts/test-kitty.sh k close-window --match "id:$vid" >/dev/null 2>&1; rm -f "$vconf/voice-on" "$vconf/voice-command"; sleep 1
+    if [ -z "$v0" ] && [ "$v1" = listening ] && [ "$vrow" = 1 ] && [ "$v2" = writing ] && [ "$vsaid" = 1 ] && [ "$vline" = 1 ] \
+        && [ "$vleft" = 0 ] && [ -z "$(btn voice)" ]; then
+      ok "voice input: ● listens (■), again writes the words into the tab it began in, on one line, not run; the recording is gone"
+    else fail "voice input: button before '$v0', '$v1' (■ drawn: $vrow) → '$v2'; words $vsaid, whole line $vline, recordings left $vleft, button after '$(btn voice)'"; fi
     bash scripts/test-kitty.sh k focus-tab --match index:0 >/dev/null 2>&1; sleep 0.5
     if shot="$(bash scripts/test-kitty.sh shot check)" && cp "$shot" "${TMPDIR:-/tmp}/ninelives-check.png"; then
       ok "sidebar screenshot: ${TMPDIR:-/tmp}/ninelives-check.png"
@@ -529,6 +563,15 @@ print(f"{n}/{len(rows) * ch * w}")' "$(( ${gw:-10} * ${gc:-31} ))" "${gy:-0}" "$
         && [ "$gone" = none ] && [ "$gone2" = none ] && [ "$act" = "[1]" ]; then
       ok "a right-click on a tab explains its marks; a key or a click on it puts it away (the tab under it isn't clicked)"
     else fail "tab tooltip: '$(tr '\n' ' ' <<< "$tip")', after a key: '$gone', after a click on it: '$gone2', active tab $act"; fi
+    # a dot in that tooltip gives the tab a colour (the restart below must bring it back)
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" 150 "$ty" 3 >/dev/null 2>&1; sleep 0.8
+    read -r pc pr <<< "$(sed -n 's/^pick blue: //p' "$NL_TEST_DIR/state/tip.txt" 2>/dev/null)"
+    read -r _ gl gt cw ch _ <<< "$(grep '^cells: ' <<< "$lay")"
+    python3 scripts/xclick.py "${NL_TEST_DISPLAY:-:97}" "$(( ${gl:-0} + ${pc:-0} * ${cw:-10} + ${cw:-10} / 2 ))" \
+      "$(( ${gt:-0} + ${pr:-0} * ${ch:-20} + ${ch:-20} / 2 ))" >/dev/null 2>&1; sleep 0.8
+    tints="$(sed -n 's/^colours: //p' "$NL_TEST_DIR/state/sidebar.txt" 2>/dev/null)"
+    if [ -n "$pc" ] && [ "$tints" = "7:blue" ]; then ok "a click on a dot in a tab's tooltip gives it that colour"
+    else fail "tab colour: dot at '$pc $pr', sidebar says '$tints'"; fi
     # a right-click on Nine opens its menu, above it on the floor and never over it; a click on
     # Size: small makes it small (the cat-size file kitty-cat size writes) and closes the menu; Esc
     # and a click away close it without changing anything
@@ -557,6 +600,19 @@ print(f"{n}/{len(rows) * ch * w}")' "$(( ${gw:-10} * ${gc:-31} ))" "${gy:-0}" "$
         && [ "$m6" = closed ] && [ "$size2" = small ] && [ "$px2" = "$px0" ]; then
       ok "a right-click on the cat opens its menu above it; Size: small makes it small ($px0 → $px1 px); Esc or a click away closes it"
     else fail "cat menu: '$m1' (rows to $mb, cat from row $ct); after Size: small '$m2', cat-size '$size', $px0 → ${px1:-?} px; again '$m3', Esc '$m4', again '$m5', click away '$m6' (cat-size '$size2'); back to ${px2:-?} px"; fi
+    # the tab history kitty-away reads: nothing until it's switched on, then a line per event with the
+    # tab's name, and deleted when it's switched off (after the cat's checks: a finished tab gives Nine something to say)
+    vconf="$NL_TEST_DIR/home/.config/kitty"; hist="$NL_TEST_DIR/state/history.tsv"
+    [ -e "$hist" ] && h0=yes || h0=no
+    touch "$vconf/history-on"; hid="$(bash scripts/test-kitty.sh k launch --type=tab bash --norc)"; sleep 0.6
+    bash scripts/test-kitty.sh k set-tab-title --match "window_id:$hid" "Away test" >/dev/null 2>&1
+    bash scripts/test-kitty.sh k send-text --match "id:$hid" "st states working blocked working done\n" >/dev/null 2>&1; sleep 3.5
+    got="$(awk -F'\t' -v w="$hid" '$4 == w {printf "%s:%s ", $2, $5}' "$hist" 2>/dev/null)"
+    [ -n "$AWAY" ] && said="$("$AWAY" --no-guard --since 1h "$hist" 2>&1)" || said="(not built) Away test"
+    bash scripts/test-kitty.sh k close-window --match "id:$hid" >/dev/null 2>&1; rm -f "$vconf/history-on"; sleep 0.6
+    if [ "$h0" = no ] && [ "$got" = "waits:Away test answered: done:Away test " ] && [ ! -e "$hist" ] && [[ "$said" == *"Away test"* ]]; then
+      ok "tab history: off by default, notes waits and finishes when on, deleted when off"
+    else fail "tab history: there before: $h0; lines '$got'; report '$said'; left after: $(ls "$hist" 2>/dev/null)"; fi
     # A running command's tab is named after its program and subcommand, never its arguments (they
     # can hold a password): in the sidebar, the search box and relaunch --status, and nothing on
     # disk holds them. The second tab runs a bash builtin: its title comes a moment before bash
@@ -669,6 +725,9 @@ PY
       if [ "${marks%% *}" = ok ]; then ok "after the restart every shown agent tab has its mark: ${marks#ok }"
       else fail "agent marks after the restart: ${marks#fail }"; fi
       after="$(k ls | python3 -c "$desc")"
+      tint="$(k ls | python3 -c 'import json,sys; print([i + 1 for i, t in enumerate(json.load(sys.stdin)[0]["tabs"]) for w in t["windows"] if w["user_vars"].get("ninelives_colour") == "blue"])')"
+      if [ "$tint" = "[7]" ]; then ok "a tab's colour is still there after the restart"
+      else fail "tab colour after the restart: blue on tabs $tint, not [7]"; fi
       k focus-tab --match index:10; k action toggle_layout stack; sleep 0.5      # unzoom tab 11
       unzoomed="$(k ls | python3 -c 'import json,sys; t=json.load(sys.stdin)[0]["tabs"][10]; print(t["layout"], len(t["layout_state"].get("pairs", {})))')"
       resumed="$(grep -c "claude --resume abc-123" "$NL_TEST_DIR/agents.log" 2>/dev/null)"

@@ -1131,6 +1131,326 @@ class TabTooltip(TabBarCase):
             self.assertEqual(f.read(), "tab: none\n")
 
 
+class TabColour(TabBarCase):
+    """A colour you give a tab from its right-click tooltip: a stripe, its number, and a kitty window
+    variable that a restart brings back."""
+    def coloured(self, tab, name=None):
+        for w in tab.windows:
+            w.user_vars = {} if name is None else {self.tb.TINT_VAR: name}
+            w.set_user_var = lambda k, v, w=w: w.user_vars.pop(k, None) if v is None else w.user_vars.__setitem__(k, v)
+        return tab
+
+    def strip(self, s):
+        import re
+        return re.sub(r"<[^>]*>|\x1b\[[0-9;]*m", "", s)
+
+    def draw(self, tab, index=2):
+        acc = types.SimpleNamespace(program_status="", last_focused_progress_percent="", active_wd="/w/proj")
+        return self.tb._draw_title({"fmt": Fmt(), "tab": acc, "tab_id": tab.id, "index": index, "title": "notes",
+                                    "max_title_length": 30, "activity_symbol": "", "bell_symbol": ""})
+
+    def test_every_colour_reads_in_both_themes(self):
+        for theme in (self.tb.THEME_FALLBACK, LIGHT_THEME):
+            with mock.patch.object(self.tb, "_theme", lambda t=theme: dict(t)):
+                shades = [self.tb._tint_rgb(n) for n in self.tb.TINTS]
+                for rgb in shades:
+                    self.assertGreaterEqual(self.tb._contrast(rgb, theme["inactive_tab_background"]), 4.5)
+                self.assertEqual(len(set(shades)), len(shades))
+
+    def test_stripe_on_both_lines_same_width_and_current_tab_keeps_its_accent(self):
+        a, b = self.coloured(FakeTab()), self.coloured(FakeTab())
+        self.window(a, b, active=0)
+        for tab in (a, b):
+            plain = [self.strip(x) for x in self.draw(tab).split("\n")]
+            self.tb._tint_set(tab.id, "blue")
+            out = self.draw(tab)
+            lines = [self.strip(x) for x in out.split("\n")]
+            self.assertEqual([x[:1] for x in lines], ["▌", "▌"])
+            self.assertEqual([x[1:] for x in lines], [x[1:] for x in plain])     # nothing moves
+            self.assertEqual("<bgtab>" in out, tab is a)                          # the accent is put back
+            self.tb._tint_set(tab.id, "")
+            self.assertEqual([self.strip(x) for x in self.draw(tab).split("\n")], plain)
+            self.assertNotIn(self.tb.TINT_VAR, tab.windows[0].user_vars)
+
+    def test_a_restored_tab_takes_its_windows_colour_and_new_panes_follow(self):
+        a = self.coloured(FakeTab(FakeWindow(), FakeWindow()), "green")
+        self.assertEqual(self.tb._tint_of(a), "green")
+        moved_in = self.coloured(FakeTab(), "red").windows[0]
+        a.windows.append(moved_in)                                # the tab decides, not the pane
+        self.assertEqual(self.tb._tint_of(a), "green")
+        self.assertEqual(moved_in.user_vars[self.tb.TINT_VAR], "green")
+
+    def test_only_known_names_count(self):
+        a = self.coloured(FakeTab(), "red --hold evil")
+        self.window(a)
+        self.assertEqual(self.tb._tint_of(a), "")
+        self.assertEqual(a.windows[0].user_vars, {})
+        self.tb._tint_set(a.id, "beige")
+        self.assertEqual(self.tb._tint_of(a), "")
+
+    def test_picker_fits_every_width(self):
+        for width in (12, 20, 30):
+            rows = self.tb._tint_rows(width, "teal")
+            for r in rows:
+                self.assertEqual(sum(self.tb._cells(x[1]) for x in r), width)
+            names = [x[2] for r in rows for x in r if x[2] is not None]
+            self.assertEqual(names, list(self.tb.TINTS) + [""])
+            self.assertEqual([x[2] for r in rows for x in r if "✓" in x[1]], ["teal"])
+
+    def test_click_a_dot(self):
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.GLFW_MOUSE_BUTTON_LEFT, fdt.GLFW_MOUSE_BUTTON_RIGHT, fdt.GLFW_PRESS, fdt.GLFW_RELEASE = 0, 1, 1, 0
+        a = self.coloured(FakeTab())
+        tm = self.window(a)
+        R = types.SimpleNamespace
+        tm.tab_bar = R(window_geometry=R(left=0, right=310, top=0, bottom=800), cell_width=10, cell_height=20,
+                       os_window_id=1, tab_extents=[R(tab_id=a.id, y=R(start=0, end=1))],
+                       screen=R(columns=31, lines=40, cursor=R(x=0, y=0, reset_display_attrs=lambda: None)))
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: None
+        self.boss.active_tab_manager = tm
+        click = lambda x, y, act: self.tb._sidebar_click(tm, x, y, 0, act)
+
+        def spot(name):
+            self.tb._shown_marks[a.id] = {"number": 1, "folder": "w/x"}
+            self.tb._tip_show(tm, a.id)
+            self.tb._tip_draw(tm.tab_bar)
+            row, c0, _, _ = next(s for s in self.tb._tip["spots"] if s[3] == name)
+            return c0 * 10 + 15, row * 20 + 10
+        x, y = spot("green")
+        self.assertTrue(click(x, y, 1))
+        self.assertTrue(self.tb._tip)                              # still open until the release
+        self.assertTrue(click(x, y, 0))
+        self.assertEqual((self.tb._tint_of(a), self.tb._tip), ("green", {}))
+        x, y = spot("red")
+        click(x, y, 1)
+        self.assertTrue(click(x + 30, y, 0))                       # let go on another dot: nothing changes
+        self.assertEqual((self.tb._tint_of(a), self.tb._tip), ("green", {}))
+        x, y = spot("")
+        click(x, y, 1), click(x, y, 0)
+        self.assertEqual(self.tb._tint_of(a), "")
+
+
+class History(TabBarCase):
+    """kitty-away's history: off unless history-on exists, tab names only, and when you were away."""
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.tmp.name, "state", "history.tsv")
+        self.switch = os.path.join(self.tmp.name, "history-on")
+        for name, value in (("HISTORY_ON", self.switch),):
+            p = mock.patch.object(self.tb, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def lines(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                rows = [x.rstrip("\n").split("\t") for x in f]
+            self.assertTrue(all(len(r) == 5 for r in rows), rows)
+            return [[r[1]] + r[3:] for r in rows]
+        except FileNotFoundError:
+            return None
+
+    def test_off_writes_nothing(self):
+        a = FakeTab(FakeWindow("working"))
+        self.window(a)
+        self.tb._tick()
+        a.windows[0].program_status.state = "blocked"
+        self.tb._tick()
+        self.tb._hist["seen"] = 1.0
+        self.tb._history_active()
+        self.tb._tick()
+        self.assertIsNone(self.lines())
+
+    def test_what_happened_to_each_tab(self):
+        open(self.switch, "w").close()
+        a, b = FakeTab(FakeWindow("working")), FakeTab(FakeWindow("working"))
+        a.name, b.name = "Fix\tthe \x1b[31mlogin", "Deploy"
+        tm = self.window(a, b)
+        self.tb._tick()
+        for state in ("blocked", "working", "done"):
+            a.windows[0].program_status.state = state
+            self.tb._tick()
+        b.windows[0].program_status.state = "error"
+        self.tb._tick()
+        b.windows[0].program_status.state = "blocked"
+        self.tb._tick()
+        tm.tabs.remove(b)
+        self.tb._tick()
+        x, y = str(a.windows[0].id), str(b.windows[0].id)
+        self.assertEqual(self.lines(), [
+            ["waits", x, "Fix the [31mlogin"], ["answered", x, ""], ["done", x, "Fix the [31mlogin"],
+            ["failed", y, "Deploy"], ["waits", y, "Deploy"], ["closed", y, ""]])
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+    def test_a_command_line_is_cut_short_even_with_full_commands(self):
+        a = FakeTab()
+        w = a.windows[0]
+        w.title = w.last_cmd_cmdline = "npm run deploy --token=hunter2"
+        self.window(a)
+        with mock.patch.dict(self.tb._full, on=True):
+            name = self.tb._history_name(a)
+        self.assertTrue(name.startswith("npm run deploy"), name)
+        self.assertNotIn("hunter2", name)
+
+    def test_a_plain_command_is_named_by_its_program_never_its_title(self):
+        a = FakeTab()
+        w = a.windows[0]
+        w.title, w.last_cmd_cmdline = "box: mysql -phunter2 customers", "ssh box"      # a remote shell set it
+        self.assertEqual(self.tb._history_command(a, w), "ssh")
+        self.assertNotIn("hunter2", self.tb._history_command(a, w))
+        w.last_cmd_cmdline = "TOKEN=hunter2 npm run build --key=hunter2"
+        self.assertEqual(self.tb._history_command(a, w), "npm run build")
+        with mock.patch.object(self.tb, "_ct", None):
+            for f in (self.tb._history_command, self.tb._history_name):
+                self.assertNotIn("hunter2", f(a, w))
+
+    def test_each_pane_has_its_own_command_and_result(self):
+        open(self.switch, "w").close()
+        a = FakeTab(FakeWindow(), FakeWindow())
+        build, idle = a.windows
+        build.last_cmd_cmdline, build.last_cmd_exit_status, idle.last_cmd_exit_status = "npm run build", 0, 1
+        self.window(a)
+        busy, clock = {build.id}, [1000.0]
+
+        def tick(at):
+            clock[0] = at
+            self.tb._tick()
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: w.id in busy), \
+                mock.patch.object(self.tb.time, "monotonic", lambda: clock[0]):
+            tick(1000)
+            a.active_window = idle                                 # you click the other pane
+            tick(1020)
+            tick(1022)
+            self.assertIsNone(self.lines())
+            busy.clear()
+            tick(1030)
+            build.last_cmd_exit_status = 2                         # reported a moment after the end
+            tick(1030.5)
+            self.assertIsNone(self.lines())
+            tick(1031.1)
+            busy.add(build.id)                                     # "a; b": a short stop isn't an end
+            tick(1040)
+            busy.clear()
+            tick(1050)
+            busy.add(build.id)
+            tick(1050.2)
+            busy.clear()
+            tick(1060)
+            build.last_cmd_exit_status = 130                       # Ctrl+C: not worth a line
+            tick(1062)
+        self.assertEqual(self.lines(), [["failed", str(build.id), "npm run build"]])
+
+    def test_commands_inside_one_ssh_session_are_one_command(self):
+        self.tb._hist["on"] = True
+        w = FakeWindow()
+        tab, busy, group = FakeTab(w), [True], [50]
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: busy[0]), \
+                mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: group[0]):
+            for at, line in ((0, "ssh box"), (60, "ls"), (120, "mysql -phunter2"), (180, "cat x")):
+                w.last_cmd_cmdline = line                          # the shell over there reports its own
+                self.tb._history_run(tab, w, False, at + 1000)
+            self.assertIsNone(self.lines())
+            busy[0] = False
+            self.tb._history_run(tab, w, False, 1200)
+            self.tb._history_run(tab, w, False, 1202)
+            w.last_cmd_cmdline, busy[0] = "sleep 5; make", True    # "a; b": two groups, one command
+            for at in (1300, 1330, 1360):
+                group[0] += 1
+                self.tb._history_run(tab, w, False, at)
+            busy[0] = False
+            self.tb._history_run(tab, w, False, 1370)
+            self.tb._history_run(tab, w, False, 1372)
+        self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"], ["done", self.tb._ct.short_command("sleep 5; make")]])
+
+    def test_only_an_ended_kittys_waits_are_over(self):
+        with open(self.path, "w") as f:
+            f.write(f"1\twaits\t{os.getppid()}\t1\tx\n1\twaits\t999999999\t1\tx\n1\twaits\t77\t1\tx\njunk\n")
+        open(self.switch, "w").close()
+        real = self.tb._kitty_runs
+        self.assertFalse(real(os.getppid()))                       # running, but no kitty: a number used again
+        with mock.patch.object(self.tb, "_kitty_runs", lambda pid: pid == 77 or real(pid)):
+            self.tb._history_tick()
+        with open(self.path) as f:
+            self.assertEqual([x.split("\t")[1:3] for x in f][4:], [["gone", str(os.getppid())], ["gone", "999999999"]])
+
+    def test_a_command_typed_ahead_keeps_the_first_ones_result(self):
+        for gap in (0.3, 0):                                       # the prompt between them seen, or too quick
+            with self.subTest(gap=gap):
+                self.tb._hist["on"] = True
+                w = FakeWindow()
+                tab, busy, group = FakeTab(w), [True], [50]
+                w.last_cmd_cmdline, w.last_cmd_exit_status = "ls", 0                # (the one before it)
+                with mock.patch.object(self.tb, "_plain_command_running", lambda w: busy[0]), \
+                        mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: group[0]):
+                    run = lambda at: self.tb._history_run(tab, w, False, at)
+                    run(100)
+                    w.last_cmd_cmdline = "make test"               # reported a moment after the start
+                    run(100.2)
+                    run(120)
+                    w.last_cmd_exit_status = 2
+                    if gap:
+                        busy[0] = False
+                        run(120.1)
+                        busy[0] = True
+                    group[0] = 51
+                    run(120.1 + gap)                               # (its line comes a moment later)
+                    w.last_cmd_cmdline = "git push"
+                    run(120.3 + gap)
+                    run(140)
+                    w.last_cmd_exit_status, busy[0] = 0, False
+                    run(141)
+                    run(143)
+                self.assertEqual([x[0::2] for x in self.lines()[-2:]], [["failed", "make test"], ["done", "git push"]])
+
+    def test_a_restart_or_another_kitty_keeps_when_you_left(self):
+        open(self.switch, "w").close()
+        seen, now = self.tb._history_file("seen"), time.time()
+        open(seen, "w").close()
+        os.utime(seen, (now - 5000, now - 5000))
+        self.tb._history_tick()                                    # a new kitty, while you're away
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.assertEqual(self.lines(), [["back", str(int(now - 5000)), ""]])
+        self.tb._hist["seen"] = now - 5000
+        os.utime(seen, (now - 60, now - 60))                       # you typed in the other kitty a minute ago
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_back_after_a_break(self):
+        open(self.switch, "w").close()
+        self.window(FakeTab())
+        self.tb._tick()
+        self.tb._history_active()                                  # just typing: no break
+        self.tb._tick()
+        self.assertIsNone(self.lines())
+        os.unlink(self.tb._history_file("seen"))
+        left = time.time() - self.tb.AWAY_MIN - 5
+        self.tb._hist["seen"] = left
+        self.tb._history_active()
+        self.tb._history_active()
+        self.tb._tick()
+        self.assertEqual(self.lines(), [["back", str(int(left)), ""]])
+
+    def test_turning_it_off_deletes_it(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        self.tb._history_add("done", 1, "x")
+        self.assertTrue(self.lines())
+        os.unlink(self.switch)
+        self.tb._history_tick()
+        self.assertEqual([f for f in os.listdir(os.path.dirname(self.path)) if f.startswith("history")], [])
+
+    def test_stays_small(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        with mock.patch.object(self.tb, "HISTORY_MAX", 2000):
+            for i in range(300):
+                self.tb._history_add("done", i, "name")
+        self.assertLess(os.path.getsize(self.path), 2100)
+        self.assertEqual(self.lines()[-1], ["done", "299", "name"])
+
+
 class NarrowSidebar(TabBarCase):
     """A small window or a big font makes kitty's sidebar narrower (at most a third of the window):
     the search row, its buttons, "+ New tab" and the × follow the real width."""
@@ -1158,6 +1478,54 @@ class NarrowSidebar(TabBarCase):
                         self.assertEqual(row[c0 + 1], self.tb.GLYPHS[name], (name,) + where)
                 self.assertEqual(cols[-1][2], "new", where)
                 self.assertEqual(cols[-1][1], width, where)           # + reaches the sidebar's edge
+
+    def test_the_voice_button_fits_every_width_and_stays_while_it_listens(self):
+        for voice, glyph in (("", "●"), ("listening", "■"), ("writing", "…")):
+            for waiting in (0, 12):
+                for width in range(5, 41):
+                    text, cols = self.tb._row_layout(width, waiting, voice=voice)
+                    row = self.tb._visible(text)
+                    where = (voice, width, waiting, row)
+                    self.assertEqual(self.tb._cells(row), width, where)
+                    self.assertEqual(row[width - 2], "+", where)
+                    at = {n: c0 + 1 for c0, _c1, n in cols}
+                    if "voice" in at:
+                        self.assertEqual(row[at["voice"]], glyph, where)
+                    if width >= (16 if voice == "" else 8):
+                        self.assertIn("voice", at, where)            # it closes the microphone: it stays
+                    if width >= 10 and not voice:
+                        self.assertIn("settings", at, where)
+        self.assertIn("Listening…", self.tb._visible(self.tb._row_layout(30, 0, voice="listening")[0]))
+        self.assertNotIn("voice", [n for *_, n in self.tb._row_layout(30, 2)[1]])      # off: as before
+
+    def test_the_voice_button_follows_the_switch_and_voice_py(self):
+        tm = self.window(FakeTab())
+        self.tb._tick()
+        self.assertIsNone(self.tb._voice["shown"])
+        open(self.kitty_path("voice-on"), "w").close()
+        before = tm.dirty
+        self.tb._tick()
+        self.assertEqual(self.tb._voice["shown"], "")
+        self.assertGreater(tm.dirty, before)
+        self.assertIn("●", self.tb._visible(self.tb._search_row(30, 1)))
+        note = os.path.join(self.tb.QUEST_DIR, "voice.txt")
+        os.makedirs(self.tb.QUEST_DIR, exist_ok=True)
+        with open(note, "w") as f:
+            f.write("listening\n")
+        self.tb._tick()
+        self.assertIn("■", self.tb._visible(self.tb._search_row(30, 1)))
+        os.remove(self.kitty_path("voice-on"))                       # switched off while it listens: still shown
+        self.tb._tick()
+        self.assertEqual(self.tb._voice["shown"], "listening")
+        old = os.stat(note).st_mtime - 60                            # voice.py died: no longer listening
+        os.utime(note, (old, old))
+        self.tb._tick()
+        self.assertIsNone(self.tb._voice["shown"])
+
+    def test_the_voice_key_and_button_do_the_same(self):
+        with open(os.path.join(os.path.dirname(self.tb.__file__), "kitty.conf"), encoding="utf-8") as f:
+            line = next(x for x in f if x.startswith("map ctrl+alt+v "))
+        self.assertEqual(line.split(None, 2)[2].strip(), self.tb.ACTIONS["voice"])
 
     def test_shorter_words_then_smaller_chips(self):
         rows = {w: self.tb._visible(self.tb._row_layout(w, 1)[0]) for w in (30, 25, 21, 16, 12)}

@@ -1,0 +1,42 @@
+namespace away
+
+/// The two fields read from each of HOL Guard's receipts. Nothing else is kept: the rest can hold
+/// commands and file names.
+@derive(std.Json)
+struct Receipt { timestamp: str, policy_decision: str }
+
+@derive(std.Json)
+struct Receipts { items: Vec<Receipt> }
+
+/// `hol-guard receipts --json` lists only its newest 50.
+const GUARD_PAGE: u64 = 50
+
+/// How many receipts fall in `from..to`, by decision. `.None` when the text isn't what we know.
+pub fn count_receipts(text: str, from_at: i64, to: i64) -> Option<Guard> {
+    let all = try { std.json.decode<Receipts>(text)? } catch { std.json.Bad { .. } => return .None }
+    let g = Guard {}
+    let oldest = std.i64.MAX
+    for r in all.items {
+        let t = try { std.time.parse_rfc3339(r.timestamp)? } catch { std.Malformed { .. } => return .None }
+        let at = t.ns / 1000000000
+        oldest = std.num.min(oldest, at)
+        if at < from_at || at > to { continue }
+        match r.policy_decision {
+            "allow" => { g.allowed = g.allowed + 1 },
+            "block" => { g.stopped = g.stopped + 1 },
+            "require-reapproval" => { g.asked = g.asked + 1 },
+            _ => { g.other = g.other + 1 },
+        }
+    }
+    g.more = all.items.len() >= GUARD_PAGE && oldest > from_at
+    .Some(g)
+}
+
+/// Ask the installed HOL Guard. It only reads: no receipt is changed and nothing is approved.
+pub fn ask_guard(from_at: i64, to: i64) -> Option<Guard> needs { std.sys.Process } {
+    let cmd = std.sys.command("hol-guard")
+    cmd.args = ["receipts", "--json"]
+    cmd.timeout_ns = 15000000000
+    let ran = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return .None }
+    count_receipts(ran.stdout, from_at, to)
+}

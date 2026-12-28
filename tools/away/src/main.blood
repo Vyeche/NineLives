@@ -1,0 +1,58 @@
+namespace away
+
+const HELP: str = "ninelives-away: what your NineLives tabs did while you were away
+
+  ninelives-away                your last absence
+  ninelives-away --since 2h     the last two hours (s, m, h or d)
+  ninelives-away --no-guard     without HOL Guard's line
+  ninelives-away FILE           another history file
+
+It only reads. Turn the history on with: kitty-away on
+"
+
+fn history_file() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("NINELIVES_STATE") is .Some(dir) {
+        if !dir.is_empty() { return std.path.join(dir, "history.tsv") }
+    }
+    std.path.join(std.sys.Env.var("HOME") ?? "", ".local/state/ninelives/history.tsv")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let since: Option<i64> = .None
+        let guard = true
+        let file = history_file()
+        let args = std.os.args()
+        let i: u64 = 0
+        while i < args.len() {
+            let arg = args[i].clone()
+            i = i + 1
+            if arg == "--help" || arg == "-h" { std.sys.Stdio.write_out(HELP)?; return 0 }
+            if arg == "--no-guard" { guard = false; continue }
+            if arg == "--since" {
+                since = if i < args.len() { parse_span(args[i]) } else { .None }
+                i = i + 1
+                if since.is_none() { std.sys.Stdio.eprintln("--since needs a time, such as 90m, 2h or 1d"); return 2 }
+                continue
+            }
+            if arg.starts_with("-") { std.sys.Stdio.eprintln("unknown option: ${clean(arg)}\n\n$HELP"); return 2 }
+            file = arg
+        }
+        let text = try { std.sys.Fs.read(file)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("No history yet. Turn it on with: kitty-away on"); return 1 },
+        }
+        let events = parse(text)
+        let wall = std.sys.Clock.wall()
+        let now = wall.ns / 1000000000
+        let zone = std.sys.Clock.zone_offset(wall) ?? 0
+        let range = if since is .Some(s) { Option.Some((now - s, now)) } else { last_away(events) }
+        let .Some(r) = range else {
+            std.sys.Stdio.write_out("You haven't been away since the history was turned on. Try: --since 2h\n")?
+            return 0
+        }
+        let title = if since.is_some() { "What your tabs did" } else { "While you were away" }
+        let seen: Option<Guard> = if guard { ask_guard(r.0, r.1) } else { .None }
+        std.sys.Stdio.write_out(report(title, events, r.0, r.1, zone, now, seen))?
+        0
+    }
+}
