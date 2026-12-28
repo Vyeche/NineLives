@@ -42,9 +42,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("No history yet. Turn it on with: kitty-away on"); return 1 },
         }
         let events = parse(text)
-        let wall = std.sys.Clock.wall()
-        let now = wall.ns / 1000000000
-        let zone = std.sys.Clock.zone_offset(wall) ?? 0
+        let now = std.sys.Clock.wall().ns / 1000000000
         let range = if since is .Some(s) { Option.Some((now - s, now)) } else { last_away(events) }
         let .Some(r) = range else {
             std.sys.Stdio.write_out("You haven't been away since the history was turned on. Try: --since 2h\n")?
@@ -52,7 +50,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         let title = if since.is_some() { "What your tabs did" } else { "While you were away" }
         let seen: Option<Guard> = if guard { ask_guard(r.0, r.1) } else { .None }
-        std.sys.Stdio.write_out(report(title, events, r.0, r.1, zone, now, seen))?
+        std.sys.Stdio.write_out(report(title, events, r.0, r.1, {
+            at => std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1000000000 }) ?? 0
+        }, now, seen))?
         0
     }
 }

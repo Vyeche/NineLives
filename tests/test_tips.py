@@ -203,7 +203,7 @@ class Switches(TipsCase):
         self.assertIn("Ctrl+Alt+V", self.sh("kitty-voice on"))
         self.assertTrue(self.exists("voice-on"))
         self.assertRegex(self.sh("ninelives"), r"voice\s+on: Ctrl\+Alt\+V")
-        self.sh("kitty-voice off")
+        self.assertIn("Ctrl+Alt+V ends that one", self.sh("kitty-voice off"))      # (a recording goes on)
         self.assertFalse(self.exists("voice-on"))
 
     def test_full_commands(self):

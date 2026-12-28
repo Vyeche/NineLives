@@ -28,7 +28,7 @@ pub fn count_receipts(text: str, from_at: i64, to: i64) -> Option<Guard> {
             _ => { g.other = g.other + 1 },
         }
     }
-    g.more = all.items.len() >= GUARD_PAGE && oldest > from_at
+    g.more = all.items.len() >= GUARD_PAGE && oldest >= from_at       // (more in that same second, maybe)
     .Some(g)
 }
 

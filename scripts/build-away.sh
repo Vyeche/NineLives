@@ -6,6 +6,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/away}"
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac     # (we change folders below)
 BLOOD="$(command -v blood || true)"
 [ -n "$BLOOD" ] || BLOOD="$HOME/.blood/bin/blood"
 [ -x "$BLOOD" ] || { echo "Blood isn't installed: https://github.com/anomalyco/blood (this needs 0.0.25)" >&2; exit 1; }

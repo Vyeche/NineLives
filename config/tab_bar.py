@@ -33,6 +33,7 @@
 # kitty only redraws the tab bar when something changes and templates have no clock, so a timer
 # (8 times a second) watches the tabs' states and redraws only when a frame actually changes.
 # Animations count timer ticks, not the clock, so every frame is shown once, in order.
+import fcntl
 import os
 import random
 import re
@@ -1007,7 +1008,7 @@ AWAY_MIN = 600.0             # seconds without a key or click in kitty that coun
 SEEN_EVERY = 30.0            # seconds: how often history.seen is brought up to date
 HISTORY_MAX = 256 * 1024     # bytes: then the older half goes
 RUN_SETTLE = 1.0             # seconds a command's end may take to report how it went
-_hist: dict = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}}
+_hist: dict = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}, "unsaved": []}
 
 
 def _history_file(end: str = "tsv") -> str:
@@ -1050,11 +1051,25 @@ def _history_command(tab, w) -> str:
 def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0) -> None:
     if not _hist["on"]:
         return
+    _hist["unsaved"].append(f"{int(time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n")
+    del _hist["unsaved"][:-500]                     # (a folder that can't be written to)
+    _history_save()
+
+
+def _history_save() -> None:
+    """Write the new lines. One kitty at a time (a lock on the state folder): another may be dropping
+    the older half just now. Never waits for it: the timer tries again."""
+    if not _hist["unsaved"]:
+        return
+    lock = -1
     try:
+        lock = os.open(QUEST_DIR, os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path = _history_file()
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)      # yours alone
         try:
-            os.write(fd, f"{int(time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n".encode("utf-8", "replace"))
+            os.write(fd, "".join(_hist["unsaved"]).encode("utf-8", "replace"))
+            _hist["unsaved"].clear()
             size = os.fstat(fd).st_size
         finally:
             os.close(fd)
@@ -1069,6 +1084,9 @@ def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0) -> N
             os.replace(_history_file("tmp"), path)
     except Exception:
         pass
+    finally:
+        if lock >= 0:
+            os.close(lock)
 
 
 def _kitty_runs(pid: int) -> bool:
@@ -1118,17 +1136,23 @@ def _history_tick() -> None:
         if not getattr(kt, "_vye_history_started", False):          # once per kitty, not per config reload
             kt._vye_history_started = True
             _history_gone()
-        _hist["seen"] = min(saved, time.time()) or time.time()
+        before = getattr(kt, "_vye_history", None)                   # the config was reloaded: go on from there
+        if before:
+            _hist.update({k: before[k] for k in ("seen", "back", "saved", "runs", "unsaved") if k in before})
+        kt._vye_history = _hist
+        if _hist["seen"] is None:
+            _hist["seen"] = min(saved, time.time()) or time.time()
     elif _hist["on"] and not on:                    # turned off, here or in the settings: it's deleted
         for end in ("tsv", "tmp", "seen"):
             try:
                 os.unlink(_history_file(end))
             except OSError:
                 pass
-        _hist.update(seen=None, back=None, saved=0.0, runs={})
+        _hist.update(seen=None, back=None, saved=0.0, runs={}, unsaved=[])
     _hist["on"] = on
     if not on:
         return
+    _history_save()
     if _hist["back"] is not None:
         left, _hist["back"] = max(_hist["back"], saved), None        # (saved: you used another kitty meanwhile)
         if time.time() - left >= AWAY_MIN:
@@ -1549,7 +1573,7 @@ def _patch_drag_visuals() -> None:
                 clean = _ICON_RE.sub("", re.sub("\x1b\\[.+?[a-zA-Z]", "", text))
                 # (the folder line may end in the elapsed time, "   12m": not part of the card)
                 parts = [" ".join(re.sub(r"\s{2,}\d+(m|h\d\d)\s*$", "", p).split())
-                         for p in clean.split("\n") if p.strip()]
+                         for p in (p.lstrip().removeprefix(STRIPE) for p in clean.split("\n")) if p.strip()]
                 first = parts[0] if parts else ""
                 index, _, name = first.partition(" ")
                 if not index.isdigit():
@@ -2078,8 +2102,6 @@ def _buttons_on() -> bool:
 
 def _voice_now():
     """What the ● button shows (see _voice), from the switch and voice.py's voice.txt."""
-    if not os.path.exists(VOICE_ON) and not _voice["shown"]:
-        return None
     try:
         path = os.path.join(QUEST_DIR, "voice.txt")
         if time.time() - os.stat(path).st_mtime < VOICE_STALE:

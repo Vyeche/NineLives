@@ -169,7 +169,8 @@ kitty-voice() {
   case "${1:-}" in
     on)  touch "$_nl_conf"/voice-on && echo "voice input on: Ctrl+Alt+V (or ● in the sidebar), talk, then the same again"
          python3 "$_nl_conf/voice.py" status | sed 1d;;
-    off) rm -f "$_nl_conf"/voice-on && echo "voice input off: Ctrl+Alt+V only says so, the ● is gone";;
+    off) rm -f "$_nl_conf"/voice-on && echo "voice input off: Ctrl+Alt+V only says so, the ● is gone" \
+           && echo "(if it was listening, it still is: Ctrl+Alt+V ends that one, and its words are still written)";;
     *)   printf '%s\n' "Talk instead of typing, to Claude, omp or any tab:" \
            "  Ctrl+Alt+V (or ● in the sidebar)   start listening; the same again stops (2 minutes at most)" \
            "  Your words appear in the tab you started in. Nothing is sent until you press Enter." \

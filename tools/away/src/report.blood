@@ -129,11 +129,12 @@ pub fn clock(at: i64, zone: i64) -> str {
 }
 
 /// The time of day, with the date in front when that isn't today.
-pub fn moment(at: i64, zone: i64, now: i64) -> str {
-    let day = (at + zone) / 86400
-    if day == (now + zone) / 86400 { return clock(at, zone) }
+/// `zone` gives the local time's offset at a moment: it differs either side of a clock change.
+pub fn moment(at: i64, zone: i64 -> i64, now: i64) -> str {
+    let day = (at + zone(at)) / 86400
+    if day == (now + zone(now)) / 86400 { return clock(at, zone(at)) }
     let d = std.time.civil_from_days(day)
-    "${std.time.month_short(d.month)} ${d.day.to_i64()} ${clock(at, zone)}"
+    "${std.time.month_short(d.month)} ${d.day.to_i64()} ${clock(at, zone(at))}"
 }
 
 /// One tab's waits together: when the first began, how long in all, how many, and if it still waits.
@@ -165,7 +166,7 @@ fn by_tab(all: Vec<Wait>, to: i64) -> Vec<Waited> {
 fn tabs(n: u64) -> str { if n == 1 { "1 tab" } else { "$n tabs" } }
 
 /// The whole report for `from..to`, in plain words.
-pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64, now: i64, guard: Option<Guard>) -> str {
+pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -> i64, now: i64, guard: Option<Guard>) -> str {
     let out = "$title (${moment(from_at, zone, now)} to ${moment(to, zone, now)}, ${span(to - from_at)})\n"
     let quiet = true
     for (kind, mark, words) in [(Kind.Failed, "✗", "failed"), (Kind.Done, "✓", "finished")] {

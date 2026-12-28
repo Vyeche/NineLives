@@ -8,7 +8,7 @@ test "the last absence, in plain words" {
     let events = read(DAY)
     let .Some(r) = last_away(events) else { assert false; return }
     assert r.0 == 1500 && r.1 == 4000
-    let text = report("While you were away", events, r.0, r.1, 0, 4000, .None)
+    let text = report("While you were away", events, r.0, r.1, { _ => 0 }, 4000, .None)
     assert text == "While you were away (00:25 to 01:06, 41 min)
 
 ✗ 1 failed
@@ -25,7 +25,7 @@ test "the last absence, in plain words" {
 
 test "a quiet absence says so" {
     let events = read("10\tdone\t9\t1\tbuild\n5000\tback\t9\t1000\t\n")
-    assert report("T", events, 1000, 5000, 0, 5000, .None).contains("Nothing finished, failed or needed you.")
+    assert report("T", events, 1000, 5000, { _ => 0 }, 5000, .None).contains("Nothing finished, failed or needed you.")
 }
 
 test "never away, no report" {
@@ -51,14 +51,19 @@ test "a closed tab, or its own kitty ending, ends a wait" {
 
 test "one tab that asked twice is one line" {
     let events = read("60\twaits\t9\t1\ta\n120\tanswered\t9\t1\t\n180\twaits\t9\t1\ta\n360\tanswered\t9\t1\t\n")
-    let text = report("T", events, 0, 600, 0, 600, .None)
+    let text = report("T", events, 0, 600, { _ => 0 }, 600, .None)
     assert text.contains("⚠ 1 tab waited for you\n    00:01  a: 4 min in 2 waits\n")
 }
 
 test "another day says which" {
-    assert moment(1500, 0, 4000) == "00:25"
-    assert moment(1500, 0, 90000) == "Jan 1 00:25"
-    assert moment(86400 * 59, 0, 0) == "Mar 1 00:00"
+    assert moment(1500, { _ => 0 }, 4000) == "00:25"
+    assert moment(1500, { _ => 0 }, 90000) == "Jan 1 00:25"
+    assert moment(86400 * 59, { _ => 0 }, 0) == "Mar 1 00:00"
+}
+
+test "each time in the hour it had then, either side of a clock change" {
+    assert moment(7200, { at => if at < 7200 { 7200 } else { 3600 } }, 9000) == "03:00"
+    assert moment(7199, { at => if at < 7200 { 7200 } else { 3600 } }, 9000) == "03:59"
 }
 
 test "one bad byte costs one line" {

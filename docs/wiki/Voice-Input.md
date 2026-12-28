@@ -11,7 +11,8 @@ Read them, change them if you like, and press **Enter** yourself: NineLives neve
 
 ## Turning it on
 It's off until you turn it on: `kitty-voice on`, or **Voice input** in the settings
-(**Ctrl+Shift+F2**). `kitty-voice off` turns it off again, and `kitty-voice` shows what is set up.
+(**Ctrl+Shift+F2**). `kitty-voice off` turns it off again (a recording that's already
+running goes on: press **Ctrl+Alt+V** to end it), and `kitty-voice` shows what is set up.
 
 It needs two programs on your computer:
 
@@ -20,8 +21,9 @@ It needs two programs on your computer:
   hasn't been tried on a real Mac yet.
 - **A speech program.** NineLives doesn't come with one and never downloads one. Either:
   - [whisper.cpp](https://github.com/ggml-org/whisper.cpp): put a model (`ggml-*.bin`) in
-    `~/.local/share/ninelives/voice`, and `whisper-cli` there too or on your `PATH`. With several
-    models, the one added last is used. It listens for your desktop's language; to talk in another
+    `~/.local/share/ninelives/voice` (or `$XDG_DATA_HOME/ninelives/voice`, if you set that), and
+    `whisper-cli` there too or on your `PATH`. With several models, the file with the newest
+    modification date is used (a copy can keep an old one: `touch` it). It listens for your desktop's language; to talk in another
     one, write its two letters (`de`, `fr`…) in the file `voice-language` in kitty's config folder, or
     `auto` for any language (slower).
   - or any command that prints the words in a sound file. Write it in the file `voice-command` in

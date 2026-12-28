@@ -555,8 +555,9 @@ def parse_tip(text: str) -> dict:
     if out["open"]:
         out["rows"] = _ints(kv.get("rows"))
         # where each colour's dot is, as (column, row) in the sidebar's cells
-        out["picks"] = {k[5:]: _ints(v)[:2] for k, v in kv.items() if k.startswith("pick ")}
-        out["text"] = [ln for ln in lines if not ln.startswith(("tab: ", "rows: ", "pick "))]
+        dots = [(ln, re.fullmatch(r"pick ([a-z]+): (\d+) (\d+)", ln)) for ln in lines]
+        out["picks"] = {m[1]: [int(m[2]), int(m[3])] for _, m in dots if m}
+        out["text"] = [ln for ln, m in dots if not m and not ln.startswith(("tab: ", "rows: "))]
     return out
 
 

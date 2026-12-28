@@ -608,7 +608,8 @@ print(f"{n}/{len(rows) * ch * w}")' "$(( ${gw:-10} * ${gc:-31} ))" "${gy:-0}" "$
     bash scripts/test-kitty.sh k set-tab-title --match "window_id:$hid" "Away test" >/dev/null 2>&1
     bash scripts/test-kitty.sh k send-text --match "id:$hid" "st states working blocked working done\n" >/dev/null 2>&1; sleep 3.5
     got="$(awk -F'\t' -v w="$hid" '$4 == w {printf "%s:%s ", $2, $5}' "$hist" 2>/dev/null)"
-    [ -n "$AWAY" ] && said="$("$AWAY" --no-guard --since 1h "$hist" 2>&1)" || said="(not built) Away test"
+    said="(not built) Away test"
+    [ -z "$AWAY" ] || said="$("$AWAY" --no-guard --since 1h "$hist" 2>&1)" || said="the report failed"
     bash scripts/test-kitty.sh k close-window --match "id:$hid" >/dev/null 2>&1; rm -f "$vconf/history-on"; sleep 0.6
     if [ "$h0" = no ] && [ "$got" = "waits:Away test answered: done:Away test " ] && [ ! -e "$hist" ] && [[ "$said" == *"Away test"* ]]; then
       ok "tab history: off by default, notes waits and finishes when on, deleted when off"

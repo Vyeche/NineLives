@@ -1230,6 +1230,17 @@ class TabColour(TabBarCase):
         self.assertEqual(self.tb._tint_of(a), "")
 
 
+class DragCard(TabBarCase):
+    def test_a_coloured_tabs_card_has_its_number_and_no_stripe(self):
+        tabs = sys.modules["kitty.tabs"]
+        tabs.apply_title_template = lambda: "\x1b[31m▌\x1b[39m 2 notes\n\x1b[31m▌\x1b[39m  code/webapp   12m"
+        sys.modules["kitty.tab_bar"].TabBar = getattr(sys.modules["kitty.tab_bar"], "TabBar", type("TabBar", (), {}))
+        for name in [n for n in dir(self.tb) if n.startswith("_patch") and "drag" in n]:
+            getattr(self.tb, name)()
+        self.assertEqual(tabs.apply_title_template(), "2  notes")
+        self.assertEqual(self.tb._drag_lines, ["2", "notes", "code/webapp"])
+
+
 class History(TabBarCase):
     """kitty-away's history: off unless history-on exists, tab names only, and when you were away."""
     def setUp(self):
@@ -1361,6 +1372,39 @@ class History(TabBarCase):
             self.tb._history_run(tab, w, False, 1370)
             self.tb._history_run(tab, w, False, 1372)
         self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"], ["done", self.tb._ct.short_command("sleep 5; make")]])
+
+    def test_a_config_reload_keeps_the_running_command(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        w = FakeWindow()
+        w.last_cmd_cmdline, w.last_cmd_exit_status = "make", 0
+        tab = FakeTab(w)
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: True):
+            self.tb._history_run(tab, w, False, 100)
+        self.tb._hist = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}, "unsaved": []}      # (a new module's)
+        self.tb._history_tick()
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: False):
+            self.tb._history_run(tab, w, False, 130)
+            self.tb._history_run(tab, w, False, 132)
+        self.assertEqual([x[0::2] for x in self.lines()], [["done", "make"]])
+        os.unlink(self.switch)
+        self.tb._history_tick()
+        self.assertEqual(self.tb._hist["runs"], {})
+
+    def test_two_kittys_never_write_at_once(self):
+        import fcntl
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        other = os.open(self.tb.QUEST_DIR, os.O_RDONLY)
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            self.tb._history_add("done", 1, "a")                   # (returns at once)
+            self.tb._history_add("done", 2, "b")
+            self.assertIsNone(self.lines())
+        finally:
+            os.close(other)
+        self.tb._history_tick()
+        self.assertEqual(self.lines(), [["done", "1", "a"], ["done", "2", "b"]])
 
     def test_only_an_ended_kittys_waits_are_over(self):
         with open(self.path, "w") as f:
@@ -1517,6 +1561,8 @@ class NarrowSidebar(TabBarCase):
         os.remove(self.kitty_path("voice-on"))                       # switched off while it listens: still shown
         self.tb._tick()
         self.assertEqual(self.tb._voice["shown"], "listening")
+        self.tb._voice["shown"] = None                               # and the config was reloaded meanwhile
+        self.assertEqual(self.tb._voice_now(), "listening")
         old = os.stat(note).st_mtime - 60                            # voice.py died: no longer listening
         os.utime(note, (old, old))
         self.tb._tick()
