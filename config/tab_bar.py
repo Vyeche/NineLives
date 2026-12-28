@@ -1052,7 +1052,7 @@ def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0) -> N
     if not _hist["on"]:
         return
     _hist["unsaved"].append(f"{int(time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n")
-    del _hist["unsaved"][:-500]                     # (a folder that can't be written to)
+    del _hist["unsaved"][:-500]                     # (a folder that can't be written to mustn't fill the memory)
     _history_save()
 
 
@@ -1125,6 +1125,7 @@ def _history_active() -> None:
 
 
 def _history_tick() -> None:
+    import kitty.tab_bar as kt
     on = os.path.exists(HISTORY_ON)
     try:
         saved = os.stat(_history_file("seen")).st_mtime if on and (_hist["seen"] is None or _hist["back"] is not None) else 0.0
@@ -1132,7 +1133,6 @@ def _history_tick() -> None:
         saved = 0.0
     if on and not _hist["on"]:
         _hist["on"] = True
-        import kitty.tab_bar as kt
         if not getattr(kt, "_vye_history_started", False):          # once per kitty, not per config reload
             kt._vye_history_started = True
             _history_gone()
@@ -1142,13 +1142,15 @@ def _history_tick() -> None:
         kt._vye_history = _hist
         if _hist["seen"] is None:
             _hist["seen"] = min(saved, time.time()) or time.time()
-    elif _hist["on"] and not on:                    # turned off, here or in the settings: it's deleted
+    elif not on and (_hist["on"] or getattr(kt, "_vye_history", None)):
+        # turned off, here or in the settings (maybe just before a config reload): it's deleted
         for end in ("tsv", "tmp", "seen"):
             try:
                 os.unlink(_history_file(end))
             except OSError:
                 pass
         _hist.update(seen=None, back=None, saved=0.0, runs={}, unsaved=[])
+        kt._vye_history = None
     _hist["on"] = on
     if not on:
         return

@@ -1391,6 +1391,21 @@ class History(TabBarCase):
         self.tb._history_tick()
         self.assertEqual(self.tb._hist["runs"], {})
 
+    def test_switched_off_just_before_a_config_reload_forgets_it_all(self):
+        new = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}, "unsaved": []}
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        self.tb._history_add("done", 1, "x")
+        self.tb._hist["runs"][5] = {"name": "old"}
+        self.tb._hist["unsaved"].append("old\n")
+        os.unlink(self.switch)
+        self.tb._hist = dict(new, runs={}, unsaved=[])             # the reload, before the timer saw the switch
+        self.tb._history_tick()
+        self.assertIsNone(self.lines())
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        self.assertEqual((self.tb._hist["runs"], self.tb._hist["unsaved"]), ({}, []))
+
     def test_two_kittys_never_write_at_once(self):
         import fcntl
         open(self.switch, "w").close()
