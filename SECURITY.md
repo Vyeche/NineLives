@@ -59,6 +59,7 @@ Realistic problems we want to hear about:
   hidden test kitty, the restart) and `scripts/check-macos.sh` on macOS, and the Tripwire holds a
   pull request from outside the project that changes the files guarding the checks until a maintainer
   has looked. Also on: CodeQL code scanning, [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Vyeche/NineLives),
+  [Blood Scanner](https://github.com/hashgraph-online/blood-scanner) (secrets, unsafe workflows and the Blood code in `tools/away`),
   Dependabot security updates (and pinned-action updates), and secret scanning with push protection.
 
 ## Supported versions

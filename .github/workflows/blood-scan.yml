@@ -1,0 +1,32 @@
+# HOL's Blood Scanner over the whole project, on every pull request and push to main: secrets, unpinned
+# downloads, unsafe workflows and what the Blood code in tools/away may touch. It fails on a finding
+# of high severity or worse; the rest is in the run's summary. Awesome Blood runs the same scan nightly.
+# Safety as in gauntlet.yml: read-only token, no secrets, pinned to a commit (the action checks the
+# SHA-256 of what it downloads), and nothing is sent to hol.org (report_to_hol stays off).
+name: Blood scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: blood-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  blood-scan:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: hashgraph-online/blood-scanner@e4cdb8c5026dd5368b07e0cb48bccf8a88cbc8d4  # action-v0.15.0
+        with:
+          plugin_dir: .
+          fail_on_severity: high

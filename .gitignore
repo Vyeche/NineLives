@@ -6,3 +6,4 @@ sounds-off
 .env
 *.token
 .private-words
+.blood/
