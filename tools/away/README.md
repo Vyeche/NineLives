@@ -18,7 +18,7 @@ HOL Guard: 40 allowed, 1 held for your OK, 2 blocked
 
 It is optional: NineLives works the same without it. It is written in
 [Blood](https://github.com/anomalyco/blood), a new language that is still changing, so the version is
-pinned (0.0.25). Building needs Blood and Clang 16 or newer.
+pinned (0.0.26). Building needs Blood and Clang 16 or newer.
 
 - **Build and install:** `bash scripts/build-away.sh` from the NineLives folder, then `kitty-away on`.
 - **Test:** `blood test` in this folder.
