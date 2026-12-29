@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-away.sh — test, build and install the report behind `kitty-away` (tools/away, written in
-# Blood). Optional: NineLives works without it. Downloads nothing; needs Blood 0.0.25 and Clang 16+.
+# Blood). Optional: NineLives works without it. Downloads nothing; needs Blood 0.0.26 and Clang 16+.
 #   bash scripts/build-away.sh            install to ~/.local/share/ninelives/away
 #   bash scripts/build-away.sh FOLDER     put the program in FOLDER instead
 set -euo pipefail
@@ -9,7 +9,7 @@ OUT="${1:-${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/away}"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac     # (we change folders below)
 BLOOD="$(command -v blood || true)"
 [ -n "$BLOOD" ] || BLOOD="$HOME/.blood/bin/blood"
-[ -x "$BLOOD" ] || { echo "Blood isn't installed: https://github.com/anomalyco/blood (this needs 0.0.25)" >&2; exit 1; }
+[ -x "$BLOOD" ] || { echo "Blood isn't installed: https://github.com/anomalyco/blood (this needs 0.0.26)" >&2; exit 1; }
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 # its own copy and work store: nothing is left in the repo or in your other Blood projects' store
 cp -R "$REPO/tools/away" "$WORK/away"

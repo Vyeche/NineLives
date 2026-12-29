@@ -14,7 +14,7 @@ While you were away (12:50 to 14:59, 2 h 8 min)
 
 ## Turn it on
 1. Build the report once, from the NineLives folder: `bash scripts/build-away.sh`. It needs
-   [Blood](https://github.com/anomalyco/blood) 0.0.25 and Clang 16 or newer, and downloads nothing.
+   [Blood](https://github.com/anomalyco/blood) 0.0.26 and Clang 16 or newer, and downloads nothing.
 2. `kitty-away on` (or **Tab history** in the settings, ⚙).
 
 It can only tell you about the time since you turned it on. NineLives works the same without any of this.
