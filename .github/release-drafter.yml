@@ -4,20 +4,27 @@ name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
 categories:
   - title: "New"
-    labels: [enhancement]
+    semver-increment: minor
+    when:
+      labels: [enhancement]
   - title: "Fixes"
-    labels: [bug]
+    when:
+      labels: [bug]
   - title: "Docs"
-    labels: [documentation]
+    when:
+      labels: [documentation]
   - title: "Accessibility"
-    labels: [accessibility]
+    when:
+      labels: [accessibility]
   - title: "Maintenance"
-    labels: [dependencies, ci]
-change-template: "- $TITLE (#$NUMBER, @$AUTHOR)"
-exclude-labels: [skip-changelog]
-version-resolver:
-  minor:
-    labels: [enhancement]
-  default: patch
+    when:
+      labels: [dependencies, ci]
+  - type: pre-exclude
+    when:
+      labels: [skip-changelog]
+  # Anything else raises the last number only.
+  - type: version-resolver
+    semver-increment: patch
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE, @$CHANGE_AUTHOR)"
 template: |
   $CHANGES
