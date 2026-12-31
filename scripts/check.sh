@@ -119,6 +119,9 @@ for p in glob.glob("docs/wiki/*.md"):
 for t in re.findall(r"\]\(((?:docs|config|scripts)/[^)#]+)", open("README.md", encoding="utf-8").read()):
     if not os.path.exists(t):
         bad.append(f"README->{t}")
+# GitHub shows this page only to maintainers; everyone else gets "page not found"
+if re.search(r"\]\([^)]*/security/code-scanning", open("README.md", encoding="utf-8").read()):
+    bad.append("README->/security/code-scanning (only maintainers can open it)")
 print(" ".join(bad))
 EOF
 )" && [ -z "$out" ]; then ok "wiki and README links resolve"; else fail "broken links: $out"; fi
