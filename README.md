@@ -3,7 +3,7 @@
 [![release](https://img.shields.io/github/v/release/Vyeche/NineLives?include_prereleases&sort=semver)](https://github.com/Vyeche/NineLives/releases)
 [![License](https://img.shields.io/github/license/Vyeche/NineLives)](LICENSE)
 [![checks](https://github.com/Vyeche/NineLives/actions/workflows/gauntlet.yml/badge.svg?branch=main)](https://github.com/Vyeche/NineLives/actions/workflows/gauntlet.yml)
-[![CodeQL](https://github.com/Vyeche/NineLives/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Vyeche/NineLives/security/code-scanning)
+[![CodeQL](https://github.com/Vyeche/NineLives/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Vyeche/NineLives/actions/workflows/github-code-scanning/codeql)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Vyeche/NineLives/badge)](https://scorecard.dev/viewer/?uri=github.com/Vyeche/NineLives)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 [![Sponsor](https://img.shields.io/github/sponsors/Vyeche?label=Sponsor&logo=GitHub)](https://github.com/sponsors/Vyeche)
