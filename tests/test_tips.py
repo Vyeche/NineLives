@@ -193,8 +193,26 @@ class Switches(TipsCase):
         self.assertTrue(self.exists("history-on"))
         self.assertRegex(self.sh("ninelives"), r"history\s+on")
         self.assertIn("Now: on", self.sh("kitty-away help"))
+        self.assertIn("--no-guard", self.sh("kitty-away help"))
+        # on, and nothing noted yet: it says so (not "turn it on"), built or not
+        self.assertIn("nothing is noted yet", self.sh("kitty-away"))
+        away = os.path.join(self.tmp.name, ".local", "share", "ninelives", "away")
+        os.makedirs(away)
+        with open(os.path.join(away, "ninelives-away"), "w") as f:
+            f.write('#!/bin/sh\necho "REPORT $*"\n')
+        os.chmod(os.path.join(away, "ninelives-away"), 0o755)
+        self.assertIn("nothing is noted yet", self.sh("kitty-away"))
+        self.assertIn("REPORT --since 2h", self.sh("kitty-away --since 2h"))
+        os.makedirs(self.state, exist_ok=True)
+        open(os.path.join(self.state, "history.tsv"), "w").close()
+        self.assertEqual(self.sh("kitty-away").strip(), "REPORT")
         self.sh("kitty-away off")
         self.assertFalse(self.exists("history-on"))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "history.tsv")))
+        self.assertEqual(self.sh("kitty-away 2>&1 || echo rc=$?").strip(), "Tab history is off. Turn it on with: kitty-away on\nrc=1")
+        # a switch that can't be written says nothing of being on
+        self.assertEqual(self.sh("touch() { return 1; }; kitty-away on; echo rc=$?").strip(), "rc=1")
+        self.assertEqual(self.sh("touch() { return 1; }; kitty-voice on; echo rc=$?").strip(), "rc=1")
 
     def test_voice(self):
         shutil.copy(os.path.join(os.path.dirname(TIPS), "voice.py"), self.conf)

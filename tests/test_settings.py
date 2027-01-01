@@ -75,6 +75,19 @@ class Reading(SettingsCase):
         self.assertEqual(got, {"sounds": "on", "volume": "100%", "soundset": "NineLives", "cat": "shown",
                                "catsize": "large", "catgender": "she", "cattalk": "on", "catsounds": "on", "cateyes": "on", "quests": "on", "buttons": "shown", "voice": "off", "history": "off", "commands": "off", "tips": "on"})
 
+    def test_history_off_deletes_what_it_noted(self):
+        # also with no kitty running to notice (settings.py from another terminal)
+        self.touch("history-on")
+        os.makedirs(self.state, exist_ok=True)
+        for end in ("tsv", "tmp", "seen", "alive"):
+            open(os.path.join(self.state, "history." + end), "w").close()
+        open(os.path.join(self.state, "other.txt"), "w").close()
+        self.assertTrue(self.s.change("history", self.conf, 1))
+        self.assertFalse(os.path.exists(os.path.join(self.conf, "history-on")))
+        self.assertEqual(os.listdir(self.state), ["other.txt"])
+        self.assertTrue(self.s.change("history", self.conf, 1))            # on again: nothing to delete, no error
+        self.assertTrue(os.path.exists(os.path.join(self.conf, "history-on")))
+
     def test_switch_files_read_back(self):
         for key, (_label, name, (on, off), _d) in self.s.TOGGLES.items():
             self.touch(name)

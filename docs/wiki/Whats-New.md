@@ -3,6 +3,13 @@
 Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then restart kitty with
 `bash scripts/kitty-relaunch.sh --when-idle` (see [Installing](Installing)).
 
+## 2027-01-01
+- **Fixes from a bug hunt in what's new: the away report, voice input and tab colours.**
+  - *While you were away:* a question you answered as you left is no longer listed as having waited for you. A tab that was waiting when kitty closed (say, the computer went off for the night) counts as waiting until then, not until the next morning. A long command is no longer marked "failed" when a full-screen program opens inside it (an editor over `ssh`, a pager). The report now prints first and adds HOL Guard's line after, so a slow Guard can't hold it up; dates from another year show the year; `kitty-away` right after `kitty-away on` says that nothing is noted yet instead of telling you to turn it on; `--since=2h` works too. Already built the report? Build it again to get these: `bash scripts/build-away.sh` in the NineLives folder.
+  - *Voice input:* it no longer starts inside NineLives' own panels (the settings, the search box, the F1 sheet, the cat's helper), where your words acted as key presses and could change settings. If the first recorder on your computer won't start, the next one is tried. Changing the computer's clock while it listens no longer makes the second press do nothing. A `voice-command` whose program isn't installed is reported before you talk, not after. `voice-language` also takes `de_DE` or `pt-BR`.
+  - *Tab colours:* in the panel that opens on a right-click, the colour dots now sit inside it, with "click anywhere to close" last, and the panel no longer leaves half a tab showing under it.
+  - Turning the tab history off in the settings deletes what it noted even when no kitty is running.
+
 ## 2026-12-29
 - **Building the "While you were away" report now needs Blood 0.0.26** (it was 0.0.25). If you've already built the report, it keeps working. See [While you were away](While-You-Were-Away).
 

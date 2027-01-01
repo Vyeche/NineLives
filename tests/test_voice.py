@@ -3,6 +3,7 @@
 their own stand in for the recorder, the speech program, kitty and the notifications.
     python3 tests/test_voice.py"""
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -61,7 +62,7 @@ class VoiceCase(unittest.TestCase):
             f.write(text)
         os.chmod(path, 0o755)
 
-    def setup_stubs(self, says="hello there", frames=b"\x00\x20\x00\xe0", kitty_ls=0, speech_exit=0):
+    def setup_stubs(self, says="hello there", frames=b"\x00\x20\x00\xe0", kitty_ls=0, speech_exit=0, ls_says=None):
         for name in ("pw-record", "parecord", "arecord", "rec"):
             self.stub(name, RECORDER.format(py=sys.executable, log=self.log, frames=frames, ready=self.ready))
         self.stub("speech", f"#!/bin/sh\n[ -s \"$1\" ] || exit 9\necho \"speech $1\" >> '{self.log}'\n"
@@ -69,7 +70,9 @@ class VoiceCase(unittest.TestCase):
         with open(os.path.join(self.t, "says"), "w", encoding="utf-8") as f:
             f.write(says)
         self.stub("kitty", f"#!/bin/sh\necho \"kitty $*\" >> '{self.log}'\n"
-                           f"case \"$2\" in ls) exit {kitty_ls};; send-text) cat > '{self.t}/typed';; esac\n")
+                           f"case \"$2\" in ls) cat '{self.t}/ls'; exit {kitty_ls};; send-text) cat > '{self.t}/typed';; esac\n")
+        with open(os.path.join(self.t, "ls"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(ls_says) if ls_says is not None else "")
         for name in ("gdbus", "osascript"):
             self.stub(name, f"#!/bin/sh\necho \"notify $*\" >> '{self.log}'\n")
         with open(os.path.join(self.conf, "voice-command"), "w") as f:
@@ -192,7 +195,8 @@ class Programs(VoiceCase):
                           ({"LANG": "C.UTF-8"}, "auto"), ({"LANG": "POSIX"}, "auto"), ({}, "auto")):
             with mock.patch.dict(os.environ, env):
                 self.assertEqual(self.v.language(self.conf), want, env)
-        for text, want in (("nl\n", "nl"), ("AUTO", "auto"), ("--x", "auto")):
+        for text, want in (("nl\n", "nl"), ("AUTO", "auto"), ("--x", "auto"), ("de_DE\n", "de"), ("pt-BR", "pt"),
+                           ("de_DE.UTF-8", "de")):
             with open(os.path.join(self.conf, "voice-language"), "w") as f:
                 f.write(text)
             with mock.patch.dict(os.environ, {"LANG": "en_US.UTF-8"}):
@@ -298,6 +302,111 @@ class Talking(VoiceCase):
                 out.write(text)
             self.assertEqual(self.v.pressed_again(f, 5), yes, text)
 
+    def test_a_clock_set_back_between_the_presses_still_stops_it(self):
+        # the second press notes a time the computer's clock can't change (one that only goes forward)
+        import fcntl
+        with open(os.path.join(self.state, "voice.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)                                   # (one is listening)
+            with mock.patch.object(self.v.time, "time_ns", side_effect=AssertionError("the wall clock")), \
+                    mock.patch.object(self.v.time, "time", side_effect=AssertionError("the wall clock")), \
+                    mock.patch.object(self.v.time, "monotonic_ns", side_effect=AssertionError("each program's own on macOS before Python 3.10")):
+                self.assertEqual(self.v.toggle("42"), 0)
+        noted = int(self.read(os.path.join(self.state, "voice.stop")))
+        self.assertLess(abs(noted - time.clock_gettime_ns(time.CLOCK_MONOTONIC)), 5_000_000_000)
+
+    def test_a_stop_left_by_a_crash_before_a_restart_stops_nothing(self):
+        self.setup_stubs()
+        self.on()
+        with open(os.path.join(self.state, "voice.stop"), "w") as f:
+            f.write(str(time.clock_gettime_ns(time.CLOCK_MONOTONIC) + 10 ** 15))                       # (that clock starts over at boot)
+        p = self.start()
+        self.assertTrue(self.wait(lambda: os.path.exists(self.ready) and self.phase() == "listening"))
+        time.sleep(0.4)
+        self.assertIsNone(p.poll())                                            # still listening
+        self.assertEqual(self.start().wait(10), 0)
+        self.assertEqual(p.wait(15), 0)
+        self.assertEqual(self.typed(), "hello there ")
+
+    def test_a_leftover_stop_is_ignored_and_never_deletes_a_new_one(self):
+        f = os.path.join(self.state, "voice.stop")
+        self.assertEqual(self.v.left_over(f), 0)                               # none there
+        later = self.v.clock_ns() + 10 ** 15
+        with open(f, "w") as out:
+            out.write(str(later))
+        self.assertEqual(self.v.left_over(f), later)
+        self.assertTrue(os.path.exists(f))                                     # (deleting could take a new press along)
+        self.assertFalse(self.v.pressed_again(f, 5, later))
+        now = self.v.clock_ns()
+        with open(f, "w") as out:
+            out.write(str(now))                                                # the second press, already there
+        self.assertEqual(self.v.left_over(f), 0)
+        self.assertTrue(self.v.pressed_again(f, now - 1, later))
+
+    def test_a_ninelives_panel_is_not_typed_into(self):
+        # the settings list, the search box, the F1 sheet and the cat's helper read single keys:
+        # your words would press them
+        for cmdline in (["python3", os.path.join(self.conf, "settings.py")], ["python3", os.path.join(self.conf, "tab-finder.py"), "search"],
+                        ["python3", os.path.join(self.conf, "cat-helper.py")], ["bash", os.path.join(self.conf, "shortcuts.sh")]):
+            self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": cmdline}]}]}]}])
+            self.on()
+            self.v.remove(self.log)
+            self.assertEqual(self.start().wait(10), 1, cmdline)
+            self.assertNotIn("rec ", self.read(self.log))
+            self.assertIn("Close this panel first", self.read(self.log))
+            self.assert_clean()
+        for cmdline, panel in ((["python3", "-I", os.path.join(self.conf, "settings.py")], True),
+                               (["python3", "-I", "report.py", os.path.join(self.conf, "settings.py")], False)):
+            self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": cmdline}]}]}]}])
+            with mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}):
+                self.assertEqual(self.v.in_a_panel("42", self.conf), panel, cmdline)
+        # the panel's file open in an editor, or named to an agent, is no panel
+        for cmdline in (["vim", "settings.py"], ["vim", os.path.join(self.conf, "settings.py")],
+                        ["claude", "--file", os.path.join(self.conf, "tab-finder.py")]):
+            self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": cmdline}]}]}]}])
+            for f in (self.ready, self.log, os.path.join(self.t, "typed")):
+                self.v.remove(f)
+            self.assertEqual(self.talk(), 0, cmdline)
+            self.assertEqual(self.typed(), "hello there ")
+
+    def test_a_recorder_that_wont_start_hands_over_to_the_next(self):
+        self.setup_stubs()
+        self.stub("pw-record", "#!/bin/sh\nexit 1\n")                          # installed, but this desktop runs PulseAudio
+        self.on()
+        self.assertEqual(self.talk(), 0)
+        self.assertEqual(self.typed(), "hello there ")
+        self.assertNotIn("notify", self.read(self.log))
+        self.assert_clean()
+
+    def test_no_recorder_works_is_told(self):
+        self.setup_stubs()
+        for name in ("pw-record", "parecord", "arecord", "rec"):
+            self.stub(name, "#!/bin/sh\nexit 1\n")
+        self.on()
+        self.assertEqual(self.start().wait(10), 1)
+        self.assertIn("microphone didn't open", self.read(self.log))
+        self.assert_clean()
+
+    def test_a_speech_program_that_isnt_installed_is_told_before_you_talk(self):
+        self.setup_stubs()
+        self.on()
+        with open(os.path.join(self.conf, "voice-command"), "w") as f:
+            f.write("no-such-speech-program {file}\n")
+        self.assertEqual(self.start().wait(10), 1)
+        self.assertNotIn("rec ", self.read(self.log))
+        self.assertIn("no-such-speech-program", self.read(self.log))
+        self.assertIn("not found", self.v.status())
+
+    def test_kitty_closing_while_you_talk_tells_nothing(self):
+        self.setup_stubs()
+        self.on()
+        sh = subprocess.Popen(["sh", "-c", f'"{sys.executable}" "{VOICE}" toggle 42 & while [ ! -e "{self.ready}" ]; do sleep 0.05; done; sleep 0.3'],
+                              env=self.vars)
+        self.assertEqual(sh.wait(15), 0)                                       # the one that started it is gone
+        self.assertTrue(self.wait(lambda: sorted(os.listdir(self.state)) == ["voice.lock"]))
+        time.sleep(0.3)
+        self.assertNotIn("notify", self.read(self.log))
+        self.assertEqual(self.typed(), "")
+
     def test_two_presses_at_once_never_leave_it_listening(self):
         self.setup_stubs()
         self.on()
@@ -310,7 +419,7 @@ class Talking(VoiceCase):
     def test_a_speech_program_that_vanished_is_a_trouble_not_a_crash(self):
         path = os.path.join(self.run, "said.wav")
         self.assertIsNone(self.v.write_down(self.conf, path, self.v.Phase(self.state)))
-        with mock.patch.object(self.v, "recorder", lambda p: []):
+        with mock.patch.object(self.v, "recorders", lambda p: []):
             self.assertFalse(self.v.record(path, os.path.join(self.state, "voice.stop"), self.v.Phase(self.state)))
 
     def test_a_hung_wrapper_goes_with_everything_it_started(self):

@@ -30,13 +30,19 @@ It can only tell you about the time since you turned it on. NineLives works the 
 - **Finished** and **failed** are your agents, and plain commands that ran 15 seconds or more.
   A command you stopped with Ctrl+C isn't listed. (Telling failed from finished needs kitty's shell
   integration, which is on by default; without it every command counts as finished.)
-- **Waited for you** counts from when the tab asked until you answered or closed it.
+  Not listed yet: a script you start by its own name (`./deploy.sh`), and a pipeline whose first
+  program ends before the rest (`cat list | xargs …`). A command typed inside a shell you started
+  yourself (`nix-shell`, `sudo -s`) is listed under that shell's name.
+- **Waited for you** counts from when the tab asked until you answered or closed it. A question you
+  answered as you left isn't listed: it didn't wait for you.
 - **HOL Guard**, if you have it, adds a line: how many actions it allowed, held for your OK or blocked.
-  Guard lists only its newest 50, so after a busy time the line says "at least".
+  Guard lists only its newest 50, so after a busy time the line says "at least". The line comes last,
+  so the report never waits for it; if Guard doesn't answer in 15 seconds, the report says so.
 
 ## What it keeps
 One small file on this computer, `~/.local/state/ninelives/history.tsv`, that only you can read: the
 time, what happened and a name. A command is noted by its program and subcommand (`npm run build`),
 even with `kitty-commands full`, because the rest can hold a password; a name you or an agent gave the
-tab is noted as it is. `history.seen` next to it only holds when you last used kitty. Old lines go when it reaches
+tab is noted as it is. `history.seen` and `history.alive` next to it are empty: their dates say when you last used kitty and
+when it last ran. Old lines go when it reaches
 256 KB. The report only reads: it changes nothing and approves nothing.

@@ -167,7 +167,8 @@ kitty-buttons() {
 }
 kitty-voice() {
   case "${1:-}" in
-    on)  touch "$_nl_conf"/voice-on && echo "voice input on: Ctrl+Alt+V (or ● in the sidebar), talk, then the same again"
+    on)  touch "$_nl_conf"/voice-on || return 1
+         echo "voice input on: Ctrl+Alt+V (or ● in the sidebar), talk, then the same again"
          python3 "$_nl_conf/voice.py" status | sed 1d;;
     off) rm -f "$_nl_conf"/voice-on && echo "voice input off: Ctrl+Alt+V only says so, the ● is gone" \
            && echo "(if it was listening, it still is: Ctrl+Alt+V ends that one, and its words are still written)";;
@@ -185,16 +186,21 @@ kitty-voice() {
 kitty-away() {
   local away="${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/away/ninelives-away"
   case "${1:-}" in
-    on)  touch "$_nl_conf"/history-on && echo "tab history on: after a break of 10 minutes or more, kitty-away says what your tabs did"
+    on)  touch "$_nl_conf"/history-on || return 1
+         echo "tab history on: after a break of 10 minutes or more, kitty-away says what your tabs did"
          [ -x "$away" ] || echo "One more step, the report itself: bash scripts/build-away.sh in the NineLives folder (needs Blood)";;
-    off) rm -f "$_nl_conf"/history-on "$_nl_state"/history.{tsv,tmp,seen} && echo "tab history off, and what it had noted is deleted";;
+    off) rm -f "$_nl_conf"/history-on "$_nl_state"/history.{tsv,tmp,seen,alive} && echo "tab history off, and what it had noted is deleted";;
     help|-h|--help) printf '%s\n' "What your tabs did while you were away: finished, failed, waited for you." \
            "  kitty-away              your last break of 10 minutes or more" \
            "  kitty-away --since 2h   the last two hours" \
+           "  kitty-away --no-guard   without HOL Guard's line" \
            "With HOL Guard installed it also counts what Guard allowed, held for your OK or blocked." \
            "kitty-away on keeps the history it needs (on this computer, tab names only)," \
            "kitty-away off stops and deletes it. Now: $([ -e "$_nl_conf/history-on" ] && echo on || echo off)";;
-    *)   if [ -x "$away" ]; then NINELIVES_STATE="$_nl_state" "$away" "$@"
+    *)   if [ $# -eq 0 ] && [ ! -e "$_nl_state/history.tsv" ]; then   # nothing to read yet: say why
+           if [ -e "$_nl_conf/history-on" ]; then echo "Tab history is on, and nothing is noted yet: it starts when a tab finishes, fails or waits for you."
+           else echo "Tab history is off. Turn it on with: kitty-away on" >&2; return 1; fi
+         elif [ -x "$away" ]; then NINELIVES_STATE="$_nl_state" "$away" "$@"
          else echo "The report isn't built yet: bash scripts/build-away.sh in the NineLives folder (needs Blood)" >&2; return 1; fi;;
   esac
 }

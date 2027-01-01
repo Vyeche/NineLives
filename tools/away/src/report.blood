@@ -77,33 +77,44 @@ pub fn parse(bytes: [u8]) -> Vec<Event> {
 pub fn last_away(events: Vec<Event>) -> Option<(i64, i64)> {
     let found: Option<(i64, i64)> = .None
     for e in events {
-        if e.kind == Kind.Back && e.tab <= e.at { found = .Some((e.tab, e.at)) }
+        if e.kind == Kind.Back && e.tab > 0 && e.tab <= e.at { found = .Some((e.tab, e.at)) }
     }
     found
 }
 
 /// A time of waiting. `until` is `.None` while the tab still waits.
 @derive(Eq)
-pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64, pub until: Option<i64> }
+pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64, pub until: Option<i64>, pub answered: bool = false }
 
-/// Every wait that touches `from..to`, oldest first. A closed tab or a kitty that ended ends one.
-pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
+/// A wait that ends this soon after you left didn't wait for you: the key that answered it is also
+/// the moment you left, and its line is written a second or two later.
+const AS_YOU_LEFT: i64 = 5
+
+/// Every wait that runs into `from..to`, oldest first. A closed tab or a kitty that ended ends one.
+/// `away`: `from` is the moment you left (with `--since` it's just a time, and nothing is left out).
+pub fn waits(events: Vec<Event>, from_at: i64, to: i64, away: bool) -> Vec<Wait> {
     let all: Vec<Wait> = []
     for e in events {
         if e.at > to { continue }
         match e.kind {
             .Waits => { all.push(Wait { kitty: e.kitty, tab: e.tab, name: e.name.clone(), from_at: e.at, until: .None }) },
-            .Answered | .Closed => { end_waits(mut all, e.kitty, .Some(e.tab), e.at) },
-            .Gone => { end_waits(mut all, e.kitty, .None, e.at) },
+            .Answered => { end_waits(mut all, e.kitty, .Some(e.tab), e.at, true) },
+            .Closed => { end_waits(mut all, e.kitty, .Some(e.tab), e.at, false) },
+            .Gone => { end_waits(mut all, e.kitty, .None, e.at, false) },
             .Done | .Failed | .Back => {},
         }
     }
-    [w.clone() for w in all if (w.until ?? to) >= from_at]
+    let late = if away { from_at + AS_YOU_LEFT + 1 } else { from_at }
+    // (over before `from` is never in it, even if the clock was set back in between)
+    [w.clone() for w in all if (w.until ?? to) >= (if w.answered && w.from_at < from_at { late } else { from_at })]
 }
 
-fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64) {
+fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64, answered: bool) {
     for w in mut all {
-        if w.until.is_none() && w.kitty == kitty && (tab ?? w.tab) == w.tab { w.until = .Some(at) }
+        if w.until.is_none() && w.kitty == kitty && (tab ?? w.tab) == w.tab {
+            w.until = .Some(at)
+            w.answered = answered
+        }
     }
 }
 
@@ -128,13 +139,18 @@ pub fn clock(at: i64, zone: i64) -> str {
     "${two(day / 3600)}:${two(day % 3600 / 60)}"
 }
 
-/// The time of day, with the date in front when that isn't today.
+/// The day a local time falls on, counted from 1970 (before it too: rounded down, not toward zero).
+fn day_of(local: i64) -> i64 { (local - (((local % 86400) + 86400) % 86400)) / 86400 }
+
+/// The time of day, with the date in front when that isn't today, and the year when it isn't this one.
 /// `zone` gives the local time's offset at a moment: it differs either side of a clock change.
 pub fn moment(at: i64, zone: i64 -> i64, now: i64) -> str {
-    let day = (at + zone(at)) / 86400
-    if day == (now + zone(now)) / 86400 { return clock(at, zone(at)) }
+    let day = day_of(at + zone(at))
+    let today = day_of(now + zone(now))
+    if day == today { return clock(at, zone(at)) }
     let d = std.time.civil_from_days(day)
-    "${std.time.month_short(d.month)} ${d.day.to_i64()} ${clock(at, zone(at))}"
+    let year = if d.year == std.time.civil_from_days(today).year { "" } else { ", ${d.year}" }
+    "${std.time.month_short(d.month)} ${d.day.to_i64()}$year ${clock(at, zone(at))}"
 }
 
 /// One tab's waits together: when the first began, how long in all, how many, and if it still waits.
@@ -166,7 +182,7 @@ fn by_tab(all: Vec<Wait>, to: i64) -> Vec<Waited> {
 fn tabs(n: u64) -> str { if n == 1 { "1 tab" } else { "$n tabs" } }
 
 /// The whole report for `from..to`, in plain words.
-pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -> i64, now: i64, guard: Option<Guard>) -> str {
+pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -> i64, now: i64, guard: Option<Guard>, away: bool) -> str {
     let out = "$title (${moment(from_at, zone, now)} to ${moment(to, zone, now)}, ${span(to - from_at)})\n"
     let quiet = true
     for (kind, mark, words) in [(Kind.Failed, "✗", "failed"), (Kind.Done, "✓", "finished")] {
@@ -176,7 +192,7 @@ pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -
         out.push("\n$mark ${hits.len()} $words\n")
         for e in hits { out.push("    ${moment(e.at, zone, now)}  ${e.name}\n") }
     }
-    let waiting = by_tab(waits(events, from_at, to), to)
+    let waiting = by_tab(waits(events, from_at, to, away), to)
     if !waiting.is_empty() {
         quiet = false
         out.push("\n⚠ ${tabs(waiting.len())} waited for you\n")
@@ -205,6 +221,7 @@ pub fn guard_line(g: Guard) -> str {
 /// "90m", "2h", "1d" or "45s" in seconds.
 pub fn parse_span(text: str) -> Option<i64> {
     if text.len() < 2 || !text.is_char_boundary(text.len() - 1) { return .None }
+    for b in std.bytes.of_str(text[0..text.len() - 1]) { if b < 0x30 || b > 0x39 { return .None } }
     let n = std.num.parse_i64(text[0..text.len() - 1]) ?? -1
     if n <= 0 || n > 100000 { return .None }
     match text[text.len() - 1..text.len()] {

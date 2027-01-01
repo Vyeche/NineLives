@@ -22,4 +22,6 @@ cd "$WORK/away"
 "$BLOOD" build away.main --release -o "$WORK/ninelives-away"
 mkdir -p "$OUT"
 install -m 755 "$WORK/ninelives-away" "$OUT/ninelives-away"
-echo "Installed $OUT/ninelives-away. Turn the history on with: kitty-away on"
+HOME_OF_IT="${XDG_DATA_HOME:-$HOME/.local/share}/ninelives/away"
+if [ "$OUT" = "$HOME_OF_IT" ]; then echo "Installed $OUT/ninelives-away. Turn the history on with: kitty-away on"
+else echo "Built $OUT/ninelives-away. kitty-away looks for it in $HOME_OF_IT: run this without a folder to install it there."; fi
