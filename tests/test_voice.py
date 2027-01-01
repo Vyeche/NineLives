@@ -308,16 +308,17 @@ class Talking(VoiceCase):
         with open(os.path.join(self.state, "voice.lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)                                   # (one is listening)
             with mock.patch.object(self.v.time, "time_ns", side_effect=AssertionError("the wall clock")), \
-                    mock.patch.object(self.v.time, "time", side_effect=AssertionError("the wall clock")):
+                    mock.patch.object(self.v.time, "time", side_effect=AssertionError("the wall clock")), \
+                    mock.patch.object(self.v.time, "monotonic_ns", side_effect=AssertionError("each program's own on macOS before Python 3.10")):
                 self.assertEqual(self.v.toggle("42"), 0)
         noted = int(self.read(os.path.join(self.state, "voice.stop")))
-        self.assertLess(abs(noted - time.monotonic_ns()), 5_000_000_000)
+        self.assertLess(abs(noted - time.clock_gettime_ns(time.CLOCK_MONOTONIC)), 5_000_000_000)
 
     def test_a_stop_left_by_a_crash_before_a_restart_stops_nothing(self):
         self.setup_stubs()
         self.on()
         with open(os.path.join(self.state, "voice.stop"), "w") as f:
-            f.write(str(time.monotonic_ns() + 10 ** 15))                       # (that clock starts over at boot)
+            f.write(str(time.clock_gettime_ns(time.CLOCK_MONOTONIC) + 10 ** 15))                       # (that clock starts over at boot)
         p = self.start()
         self.assertTrue(self.wait(lambda: os.path.exists(self.ready) and self.phase() == "listening"))
         time.sleep(0.4)
@@ -325,6 +326,21 @@ class Talking(VoiceCase):
         self.assertEqual(self.start().wait(10), 0)
         self.assertEqual(p.wait(15), 0)
         self.assertEqual(self.typed(), "hello there ")
+
+    def test_a_leftover_stop_is_ignored_and_never_deletes_a_new_one(self):
+        f = os.path.join(self.state, "voice.stop")
+        self.assertEqual(self.v.left_over(f), 0)                               # none there
+        later = self.v.clock_ns() + 10 ** 15
+        with open(f, "w") as out:
+            out.write(str(later))
+        self.assertEqual(self.v.left_over(f), later)
+        self.assertTrue(os.path.exists(f))                                     # (deleting could take a new press along)
+        self.assertFalse(self.v.pressed_again(f, 5, later))
+        now = self.v.clock_ns()
+        with open(f, "w") as out:
+            out.write(str(now))                                                # the second press, already there
+        self.assertEqual(self.v.left_over(f), 0)
+        self.assertTrue(self.v.pressed_again(f, now - 1, later))
 
     def test_a_ninelives_panel_is_not_typed_into(self):
         # the settings list, the search box, the F1 sheet and the cat's helper read single keys:
@@ -398,7 +414,7 @@ class Talking(VoiceCase):
     def test_a_speech_program_that_vanished_is_a_trouble_not_a_crash(self):
         path = os.path.join(self.run, "said.wav")
         self.assertIsNone(self.v.write_down(self.conf, path, self.v.Phase(self.state)))
-        with mock.patch.object(self.v, "recorder", lambda p: []):
+        with mock.patch.object(self.v, "recorders", lambda p: []):
             self.assertFalse(self.v.record(path, os.path.join(self.state, "voice.stop"), self.v.Phase(self.state)))
 
     def test_a_hung_wrapper_goes_with_everything_it_started(self):

@@ -168,3 +168,8 @@ test "a tab still waiting when its kitty closed waited for you, however close to
         assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login") == (at != "1490")
     }
 }
+
+test "--since leaves no wait out: its start isn't the moment you left" {
+    let events = read("600\twaits\t9\t3\tFix login\n1502\tanswered\t9\t3\t\n")
+    assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login: 15 min")
+}

@@ -288,30 +288,35 @@ def stop(proc) -> None:
         pass
 
 
-def pressed_again(stop_file: str, since: int) -> bool:
-    """The second press came: voice.stop holds a time after `since`. (An older one was left by a
-    crash; nothing deletes the file as listening starts, so a very quick second press isn't lost.)
-    The times are time.monotonic_ns(): one clock for every program, which setting the date can't move."""
+def clock_ns() -> int:
+    """A clock that only goes forward (setting the date can't move it) and is the same in every
+    program. Not time.monotonic_ns(): on macOS before Python 3.10 that one starts over in each."""
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+def _stop_time(stop_file: str) -> int:
     try:
         with open(stop_file, encoding="ascii") as f:
-            return int(f.read(30) or 0) >= since
+            return int(f.read(30) or 0)
     except (OSError, ValueError):
-        return False
+        return 0
 
 
-def forget_another_boots_stop(stop_file: str) -> None:
-    """That clock starts over when the computer does: a stop a crash left before then could read as a
-    time still to come, and end a recording when the clock reaches it."""
-    try:
-        with open(stop_file, encoding="ascii") as f:
-            later = int(f.read(30) or 0) > time.monotonic_ns()
-    except (OSError, ValueError):
-        later = True
-    if later:
-        remove(stop_file)
+def pressed_again(stop_file: str, since: int, stale: int = 0) -> bool:
+    """The second press came: voice.stop holds a clock_ns() after `since`. (An older one was left by a
+    crash; nothing deletes the file as listening starts, so a very quick second press isn't lost.)"""
+    at = _stop_time(stop_file)
+    return at >= since and at != stale and at > 0
 
 
-def record(path: str, stop_file: str, phase: Phase, since: int = 0) -> bool:
+def left_over(stop_file: str) -> int:
+    """That clock starts over when the computer does: a stop that a crash left before then can hold a
+    time still to come, and would end a recording when the clock reaches it. That time, or 0."""
+    at = _stop_time(stop_file)
+    return at if at > clock_ns() else 0
+
+
+def record(path: str, stop_file: str, phase: Phase, since: int = 0, stale: int = 0) -> bool:
     """Listen until the second press (stop_file) or MAX_SECONDS. False if it didn't work, or kitty
     went away meanwhile. A recorder that gives up within WONT_START hands over to the next one."""
     parent = os.getppid()
@@ -325,7 +330,7 @@ def record(path: str, stop_file: str, phase: Phase, since: int = 0) -> bool:
         began = time.monotonic()
         try:
             phase.set("listening")
-            while time.monotonic() < end and not pressed_again(stop_file, since):
+            while time.monotonic() < end and not pressed_again(stop_file, since, stale):
                 if os.getppid() != parent:
                     return False                    # kitty is gone
                 if proc.poll() is not None:
@@ -395,24 +400,23 @@ def toggle(window: str) -> int:
     conf, state = conf_dir(), state_dir()
     os.makedirs(state, exist_ok=True)
     stop_file = os.path.join(state, "voice.stop")
-    since = time.monotonic_ns()
+    since = clock_ns()
     with open(os.path.join(state, "voice.lock"), "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:                             # one is listening: this is the second press
             with open(stop_file + ".tmp", "w", encoding="ascii") as f:
-                f.write(str(time.monotonic_ns()))
+                f.write(str(clock_ns()))
             os.replace(stop_file + ".tmp", stop_file)
             return 0
         sweep(state)
-        forget_another_boots_stop(stop_file)
-        code, trouble = _listen_and_write(window, conf, state, stop_file, since)
+        code, trouble = _listen_and_write(window, conf, state, stop_file, since, left_over(stop_file))
     if trouble:
         notify(trouble)                             # (the lock is free: a new press starts at once)
     return code
 
 
-def _listen_and_write(window: str, conf: str, state: str, stop_file: str, since: int) -> tuple:
+def _listen_and_write(window: str, conf: str, state: str, stop_file: str, since: int, stale: int = 0) -> tuple:
     """(exit code, what to tell you or "")."""
     if os.environ.get("NINELIVES_QUIET"):           # the dev kitty never opens the microphone
         return 0, ""
@@ -438,7 +442,7 @@ def _listen_and_write(window: str, conf: str, state: str, stop_file: str, since:
     try:
         with private_dir(state) as tmp:
             path = os.path.join(tmp, "said.wav")
-            if not record(path, stop_file, phase, since):
+            if not record(path, stop_file, phase, since, stale):
                 if os.getppid() != parent:
                     return 1, ""                    # kitty closed: nothing to tell, nobody to tell it to
                 return 1, "The microphone didn't open, or stopped by itself"

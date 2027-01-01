@@ -103,8 +103,11 @@ pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
             .Done | .Failed | .Back => {},
         }
     }
-    [w.clone() for w in all if w.from_at >= from_at || (w.until ?? to) > from_at + AS_YOU_LEFT
-        || (!w.answered && (w.until ?? to) >= from_at)]
+    // (`--since` starts at a time of its own, not at the moment you left: nothing is left out there)
+    let left = false
+    for e in events { if e.kind == Kind.Back && e.tab == from_at { left = true } }
+    let late = if left { from_at + AS_YOU_LEFT + 1 } else { from_at }
+    [w.clone() for w in all if w.from_at >= from_at || (w.until ?? to) >= (if w.answered { late } else { from_at })]
 }
 
 fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64, answered: bool) {
