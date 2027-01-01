@@ -1181,6 +1181,7 @@ def _history_tick() -> None:
             except OSError:
                 pass
         _hist.update(seen=None, back=None, saved=0.0, runs={}, unsaved=[])
+        _hist.pop("alive", None)                    # (on again within the minute: written at once)
         kt._vye_history = None
     _hist["on"] = on
     if not on:
@@ -1211,6 +1212,8 @@ def _history_tick() -> None:
 
 def _history_ended(w, run: dict, now: float) -> None:
     """One plain command is over: a line for it if it ran LONG_JOB or more."""
+    if run.get("screen"):
+        return                                      # an editor or a pager, not a job
     code = getattr(w, "last_cmd_exit_status", 0) or 0
     if (run["end"] or now) - run["at"] >= LONG_JOB and code != 130:          # (130: you stopped it, Ctrl+C)
         _history_add("failed" if code else "done", w.id, run["name"])
@@ -1228,9 +1231,15 @@ def _history_run(tab, w, status: bool, now: float) -> None:
             running = not w.screen.is_main_linebuf() and os.tcgetpgrp(w.child.child_fd) == run["group"] != 0
         except Exception:
             running = False
-        if running and now - run["at"] < FULL_SCREEN_AFTER:
-            del runs[w.id]                          # it took the screen at once: an editor, not a job
-            return
+        if running:
+            if now - run["at"] < FULL_SCREEN_AFTER:
+                run["screen"] = True                # it took the screen at once: an editor, not a job...
+            run["main_at"] = None
+    elif running and run is not None and run.get("screen"):
+        # ...unless it gives the screen back and goes on (an editor only does so to end)
+        run["main_at"] = run.get("main_at") or now
+        if now - run["main_at"] >= FULL_SCREEN_AFTER:
+            run["screen"] = False
     if not status and running:
         # A new command line in a new process group is a new command: one you typed ahead can start too
         # soon after the last for the timer to see the prompt between them. "a; b" keeps its line; an

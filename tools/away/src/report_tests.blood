@@ -8,7 +8,7 @@ test "the last absence, in plain words" {
     let events = read(DAY)
     let .Some(r) = last_away(events) else { assert false; return }
     assert r.0 == 1500 && r.1 == 4000
-    let text = report("While you were away", events, r.0, r.1, { _ => 0 }, 4000, .None)
+    let text = report("While you were away", events, r.0, r.1, { _ => 0 }, 4000, .None, true)
     assert text == "While you were away (00:25 to 01:06, 41 min)
 
 ✗ 1 failed
@@ -25,7 +25,7 @@ test "the last absence, in plain words" {
 
 test "a quiet absence says so" {
     let events = read("10\tdone\t9\t1\tbuild\n5000\tback\t9\t1000\t\n")
-    assert report("T", events, 1000, 5000, { _ => 0 }, 5000, .None).contains("Nothing finished, failed or needed you.")
+    assert report("T", events, 1000, 5000, { _ => 0 }, 5000, .None, true).contains("Nothing finished, failed or needed you.")
 }
 
 test "never away, no report" {
@@ -41,17 +41,17 @@ test "broken lines are skipped, the rest is kept" {
 
 test "a closed tab, or its own kitty ending, ends a wait" {
     let events = read("10\twaits\t9\t1\ta\n20\twaits\t9\t2\tb\n25\twaits\t8\t1\tother\n30\tclosed\t9\t1\t\n40\tgone\t9\t0\t\n")
-    let all = waits(events, 0, 100)
+    let all = waits(events, 0, 100, true)
     assert all.len() == 3
     assert (all[0].until ?? 0) == 30
     assert (all[1].until ?? 0) == 40
     assert all[2].until.is_none()                            // another kitty, same window number
-    assert waits(events, 33, 100).len() == 2                 // the first ended before
+    assert waits(events, 33, 100, true).len() == 2                 // the first ended before
 }
 
 test "one tab that asked twice is one line" {
     let events = read("60\twaits\t9\t1\ta\n120\tanswered\t9\t1\t\n180\twaits\t9\t1\ta\n360\tanswered\t9\t1\t\n")
-    let text = report("T", events, 0, 600, { _ => 0 }, 600, .None)
+    let text = report("T", events, 0, 600, { _ => 0 }, 600, .None, true)
     assert text.contains("⚠ 1 tab waited for you\n    00:01  a: 4 min in 2 waits\n")
 }
 
@@ -131,12 +131,12 @@ test "a prompt you answered as you left didn't wait for you" {
     // the key that answers it is also the moment you left (1500), give or take a second or two
     for at in ["1499", "1500", "1502"] {
         let events = read("600\twaits\t9\t3\tFix login\n$at\tanswered\t9\t3\t\n4000\tback\t9\t1500\t\n")
-        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Nothing finished, failed or needed you.")
+        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Nothing finished, failed or needed you.")
     }
     let later = read("600\twaits\t9\t3\tFix login\n1560\tanswered\t9\t3\t\n4000\tback\t9\t1500\t\n")
-    assert report("T", later, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login: 16 min")
+    assert report("T", later, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Fix login: 16 min")
     let inside = read("2000\twaits\t9\t3\tShort\n2002\tanswered\t9\t3\t\n")
-    assert report("T", inside, 1500, 4000, { _ => 0 }, 4000, .None).contains("Short: 2 s")
+    assert report("T", inside, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Short: 2 s")
 }
 
 test "another year says which, and so does a time before 1970" {
@@ -165,11 +165,23 @@ test "a tab still waiting when its kitty closed waited for you, however close to
     // only an answer can be the key you left on: a kitty that ended isn't one
     for at in ["1490", "1500", "1503"] {
         let events = read("600\twaits\t9\t3\tFix login\n$at\tgone\t9\t0\t\n4000\tback\t9\t1500\t\n")
-        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login") == (at != "1490")
+        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Fix login") == (at != "1490")
     }
 }
 
 test "--since leaves no wait out: its start isn't the moment you left" {
-    let events = read("600\twaits\t9\t3\tFix login\n1502\tanswered\t9\t3\t\n")
-    assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login: 15 min")
+    // not even when you did leave at that very second
+    let events = read("600\twaits\t9\t3\tFix login\n1502\tanswered\t9\t3\t\n3000\tback\t9\t1500\t\n")
+    assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None, false).contains("Fix login: 15 min")
+    assert !report("T", events, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Fix login")
+}
+
+test "a wait that was over before you left isn't listed, even if the clock was set back" {
+    let events = read("2000\twaits\t9\t3\tFix login\n1000\tanswered\t9\t3\t\n4000\tback\t9\t1500\t\n")
+    assert !report("T", events, 1500, 4000, { _ => 0 }, 4000, .None, true).contains("Fix login")
+}
+
+test "a tab never answered is still waiting after a second break" {
+    let events = read("600\twaits\t9\t3\tFix login\n4000\tback\t9\t1500\t\n9000\tback\t9\t5000\t\n")
+    assert report("T", events, 5000, 9000, { _ => 0 }, 9000, .None, true).contains("still waiting")
 }

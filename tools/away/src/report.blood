@@ -91,7 +91,8 @@ pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64,
 const AS_YOU_LEFT: i64 = 5
 
 /// Every wait that runs into `from..to`, oldest first. A closed tab or a kitty that ended ends one.
-pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
+/// `away`: `from` is the moment you left (with `--since` it's just a time, and nothing is left out).
+pub fn waits(events: Vec<Event>, from_at: i64, to: i64, away: bool) -> Vec<Wait> {
     let all: Vec<Wait> = []
     for e in events {
         if e.at > to { continue }
@@ -103,11 +104,9 @@ pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
             .Done | .Failed | .Back => {},
         }
     }
-    // (`--since` starts at a time of its own, not at the moment you left: nothing is left out there)
-    let left = false
-    for e in events { if e.kind == Kind.Back && e.tab == from_at { left = true } }
-    let late = if left { from_at + AS_YOU_LEFT + 1 } else { from_at }
-    [w.clone() for w in all if w.from_at >= from_at || (w.until ?? to) >= (if w.answered { late } else { from_at })]
+    let late = if away { from_at + AS_YOU_LEFT + 1 } else { from_at }
+    // (over before `from` is never in it, even if the clock was set back in between)
+    [w.clone() for w in all if (w.until ?? to) >= (if w.answered && w.from_at < from_at { late } else { from_at })]
 }
 
 fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64, answered: bool) {
@@ -183,7 +182,7 @@ fn by_tab(all: Vec<Wait>, to: i64) -> Vec<Waited> {
 fn tabs(n: u64) -> str { if n == 1 { "1 tab" } else { "$n tabs" } }
 
 /// The whole report for `from..to`, in plain words.
-pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -> i64, now: i64, guard: Option<Guard>) -> str {
+pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -> i64, now: i64, guard: Option<Guard>, away: bool) -> str {
     let out = "$title (${moment(from_at, zone, now)} to ${moment(to, zone, now)}, ${span(to - from_at)})\n"
     let quiet = true
     for (kind, mark, words) in [(Kind.Failed, "✗", "failed"), (Kind.Done, "✓", "finished")] {
@@ -193,7 +192,7 @@ pub fn report(title: str, events: Vec<Event>, from_at: i64, to: i64, zone: i64 -
         out.push("\n$mark ${hits.len()} $words\n")
         for e in hits { out.push("    ${moment(e.at, zone, now)}  ${e.name}\n") }
     }
-    let waiting = by_tab(waits(events, from_at, to), to)
+    let waiting = by_tab(waits(events, from_at, to, away), to)
     if !waiting.is_empty() {
         quiet = false
         out.push("\n⚠ ${tabs(waiting.len())} waited for you\n")

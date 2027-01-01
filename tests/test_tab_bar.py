@@ -1457,6 +1457,17 @@ class History(TabBarCase):
                 self.tb._history_run(tab, w, False, 2703)
         self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"]])
         self.assertEqual(self.tb._hist["runs"], {})
+        # but a command that only shows a full screen for a moment as it starts keeps its start time
+        with mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: 80):
+            w.last_cmd_cmdline = "make world"
+            with mock.patch.object(self.tb, "_plain_command_running", lambda w: main[0]):
+                for at, on_main in ((1800, True), (1802, False), (1802.2, True), (1806, True), (1815, True)):
+                    main[0] = on_main
+                    self.tb._history_run(tab, w, False, at)
+            with mock.patch.object(self.tb, "_plain_command_running", lambda w: False):
+                self.tb._history_run(tab, w, False, 1816)
+                self.tb._history_run(tab, w, False, 1818)
+        self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"], ["done", "make world"]])
         # a full-screen program started at the prompt (an editor) is no job, as before
         main[0] = False
         with mock.patch.object(self.tb, "_plain_command_running", lambda w: False), \
@@ -1611,9 +1622,15 @@ class History(TabBarCase):
         self.tb._history_active()
         self.tb._history_tick()
         self.assertEqual([r[0] for r in self.lines()], ["waits", "back"])
+        self.tb._hist["seen"] = time.time() - 1000                 # a second break, still not answered
+        os.utime(self.tb._history_file("seen"), (left, left))
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.tb._history_tick()
+        self.assertEqual([r[0] for r in self.lines()], ["waits", "back", "back"])
         self.tb._history_gone(starting=True)                       # a new kitty with this one's number: then it is
         self.tb._history_tick()
-        self.assertEqual([r[0] for r in self.lines()], ["waits", "back", "gone"])
+        self.assertEqual([r[0] for r in self.lines()], ["waits", "back", "back", "gone"])
 
     def test_the_alive_mark_is_written_right_after_the_computer_starts(self):
         with mock.patch.object(self.tb.time, "monotonic", lambda: 30.0):     # (that clock counts from the start)
@@ -1640,6 +1657,9 @@ class History(TabBarCase):
         os.unlink(self.switch)
         self.tb._history_tick()
         self.assertFalse(os.path.exists(self.tb._history_file("alive")))
+        open(self.switch, "w").close()                             # on again within the minute
+        self.tb._history_tick()
+        self.assertTrue(os.path.exists(self.tb._history_file("alive")))
 
     def test_a_command_typed_ahead_keeps_the_first_ones_result(self):
         for gap in (0.3, 0):                                       # the prompt between them seen, or too quick

@@ -60,7 +60,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let title = if since.is_some() { "What your tabs did" } else { "While you were away" }
         std.sys.Stdio.write_out(report(title, events, r.0, r.1, {
             at => std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1000000000 }) ?? 0
-        }, now, .None))?
+        }, now, .None, since.is_none()))?
         // Guard's line comes last: the report never waits for it
         if guard { if guard_words(r.0, r.1) is .Some(line) { std.sys.Stdio.write_out("\n$line\n")? } }
         0
