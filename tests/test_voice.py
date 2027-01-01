@@ -354,6 +354,11 @@ class Talking(VoiceCase):
             self.assertNotIn("rec ", self.read(self.log))
             self.assertIn("Close this panel first", self.read(self.log))
             self.assert_clean()
+        for cmdline, panel in ((["python3", "-I", os.path.join(self.conf, "settings.py")], True),
+                               (["python3", "-I", "report.py", os.path.join(self.conf, "settings.py")], False)):
+            self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": cmdline}]}]}]}])
+            with mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}):
+                self.assertEqual(self.v.in_a_panel("42", self.conf), panel, cmdline)
         # the panel's file open in an editor, or named to an agent, is no panel
         for cmdline in (["vim", "settings.py"], ["vim", os.path.join(self.conf, "settings.py")],
                         ["claude", "--file", os.path.join(self.conf, "tab-finder.py")]):

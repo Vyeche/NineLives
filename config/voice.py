@@ -196,7 +196,8 @@ def in_a_panel(window: str, conf: str) -> bool:
                              stderr=subprocess.DEVNULL, pass_fds=fds, timeout=10).stdout
         ours = {os.path.join(os.path.realpath(conf), name) for name in PANELS}
         # the script a python or a shell runs (or the script itself), not a file named to an editor
-        runs = lambda argv: argv[:1] + (argv[1:2] if re.match(r"^(python[\d.]*|sh|bash)$", os.path.basename(argv[0])) else [])
+        runs = lambda argv: argv[:1] + ([a for a in argv[1:] if not a.startswith("-")][:1]       # (python3 -I …)
+                                        if re.match(r"^(python[\d.]*|sh|bash)$", os.path.basename(argv[0])) else [])
         return any(os.path.realpath(arg) in ours
                    for os_window in json.loads(out) for tab in os_window["tabs"] for w in tab["windows"]
                    if str(w.get("id")) == window
