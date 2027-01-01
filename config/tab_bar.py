@@ -1006,6 +1006,7 @@ def _recheck_mark(tab_id, wid, now: float) -> bool:
 HISTORY_ON = os.path.join(CONFIG_DIR, "history-on")
 AWAY_MIN = 600.0             # seconds without a key or click in kitty that count as being away
 SEEN_EVERY = 30.0            # seconds: how often history.seen is brought up to date
+ALIVE_EVERY = 60.0           # seconds: how often history.alive is (a kitty with the history on is running)
 HISTORY_MAX = 256 * 1024     # bytes: then the older half goes
 RUN_SETTLE = 1.0             # seconds a command's end may take to report how it went
 _hist: dict = {"on": False, "seen": None, "back": None, "saved": 0.0, "runs": {}, "unsaved": []}
@@ -1043,15 +1044,19 @@ def _history_command(tab, w) -> str:
         name = getattr(tab, "name", "") or ""
         if not name and _ct is not None:
             name = _ct.short_command(getattr(w, "last_cmd_cmdline", "") or "")
-        return _history_clean(name or _foreground_name(w) or "") or "a command"
+        if not name:
+            # a program can write anything into its own name, its arguments too: its first word only
+            name = os.path.basename((_foreground_name(w) or "").split(" ", 1)[0])
+            name = name if re.match(r"^\w[\w.+@-]*$", name) else ""
+        return _history_clean(name) or "a command"
     except Exception:
         return "a command"
 
 
-def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0) -> None:
+def _history_add(kind: str, which: int = 0, name: str = "", kitty: int = 0, at: float = 0.0) -> None:
     if not _hist["on"]:
         return
-    _hist["unsaved"].append(f"{int(time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n")
+    _hist["unsaved"].append(f"{int(at or time.time())}\t{kind}\t{kitty or os.getpid()}\t{which}\t{name}\n")
     del _hist["unsaved"][:-500]                     # (a folder that can't be written to mustn't fill the memory)
     _history_save()
 
@@ -1096,21 +1101,37 @@ def _kitty_runs(pid: int) -> bool:
             out = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=2).stdout
             return os.path.basename(out.strip()) == "kitty"
         with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as f:
-            return f.read().strip() == "kitty"
+            if f.read().strip() == "kitty":
+                return True
+        # started under another name (x-terminal-emulator -> kitty): the same program as this one
+        return os.path.samefile(f"/proc/{pid}/exe", "/proc/self/exe")
     except (OSError, subprocess.SubprocessError):
         return False
 
 
 def _history_gone() -> None:
-    """A new kitty: whatever waited in one that has ended is over."""
+    """A new kitty, or you're back: whatever waited in a kitty that has ended is over, from when that
+    kitty last ran, as near as we know: history.alive's date (every kitty with the history on brings it
+    up to date, so with one kitty that is when it ended; a night with the computer off isn't waiting),
+    or that kitty's own last line if that is later. One line per ended kitty."""
+    now = time.time()
     try:
         with open(_history_file(), encoding="utf-8", errors="replace") as f:
-            pids = {p[2] for p in (line.split("\t") for line in f) if len(p) == 5 and p[1] != "gone" and p[2].isdigit()}
+            lines = f.readlines()
     except OSError:
         return
-    for pid in sorted(pids, key=int):
-        if int(pid) == os.getpid() or not _kitty_runs(int(pid)):
-            _history_add("gone", kitty=int(pid))
+    try:
+        alive = min(os.stat(_history_file("alive")).st_mtime, now)
+    except OSError:
+        alive = now                                 # (a history from before there was one)
+    last = {}                                       # kitty -> (its last line's time, was that "gone")
+    for p in (line.split("\t") for line in lines + _hist["unsaved"]):
+        if len(p) == 5 and p[2].isdigit() and p[0].isdigit():
+            last[p[2]] = (int(p[0]), p[1] == "gone")
+    for pid in sorted(last, key=int):
+        at, gone = last[pid]
+        if not gone and (int(pid) == os.getpid() or not _kitty_runs(int(pid))):
+            _history_add("gone", kitty=int(pid), at=min(now, max(alive, at)))
 
 
 def _history_active() -> None:
@@ -1131,11 +1152,15 @@ def _history_tick() -> None:
         saved = os.stat(_history_file("seen")).st_mtime if on and (_hist["seen"] is None or _hist["back"] is not None) else 0.0
     except OSError:
         saved = 0.0
+    if saved > time.time() + 1:
+        saved = 0.0                                 # noted before the clock was set back: it says nothing now
+        _hist["saved"] = 0.0                        # (and is written again, below)
     if on and not _hist["on"]:
         _hist["on"] = True
         if not getattr(kt, "_vye_history_started", False):          # once per kitty, not per config reload
             kt._vye_history_started = True
             _history_gone()
+            _hist["alive"] = 0.0                    # (and now this one runs: said below)
         before = getattr(kt, "_vye_history", None)                   # the config was reloaded: go on from there
         if before:
             _hist.update({k: before[k] for k in ("seen", "back", "saved", "runs", "unsaved") if k in before})
@@ -1144,7 +1169,7 @@ def _history_tick() -> None:
             _hist["seen"] = min(saved, time.time()) or time.time()
     elif not on and (_hist["on"] or getattr(kt, "_vye_history", None)):
         # turned off, here or in the settings (maybe just before a config reload): it's deleted
-        for end in ("tsv", "tmp", "seen"):
+        for end in ("tsv", "tmp", "seen", "alive"):
             try:
                 os.unlink(_history_file(end))
             except OSError:
@@ -1158,8 +1183,17 @@ def _history_tick() -> None:
     if _hist["back"] is not None:
         left, _hist["back"] = max(_hist["back"], saved), None        # (saved: you used another kitty meanwhile)
         if time.time() - left >= AWAY_MIN:
+            _history_gone()                         # (another kitty may have ended meanwhile)
             _history_add("back", int(left))
-    if _hist["seen"] - _hist["saved"] >= SEEN_EVERY:
+    if time.monotonic() - _hist.get("alive", 0.0) >= ALIVE_EVERY:
+        _hist["alive"] = time.monotonic()
+        try:
+            path = _history_file("alive")
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+            os.utime(path, None)
+        except OSError:
+            pass
+    if abs(_hist["seen"] - _hist["saved"]) >= SEEN_EVERY:     # (abs: the clock may have been set back)
         _hist["saved"] = _hist["seen"]
         try:
             path = _history_file("seen")
@@ -1180,7 +1214,15 @@ def _history_run(tab, w, status: bool, now: float) -> None:
     """Plain commands, per window (a split tab has several)."""
     runs = _hist["runs"]
     run = runs.get(w.id)
-    if not status and _plain_command_running(w):
+    running = _plain_command_running(w)
+    if not running and run is not None and not status:
+        # a full-screen program inside it (an editor over ssh, a pager) isn't its end: the same
+        # process group still has the terminal
+        try:
+            running = not w.screen.is_main_linebuf() and os.tcgetpgrp(w.child.child_fd) == run["group"] != 0
+        except Exception:
+            running = False
+    if not status and running:
         # A new command line in a new process group is a new command: one you typed ahead can start too
         # soon after the last for the timer to see the prompt between them. "a; b" keeps its line; an
         # ssh session keeps its group while the shell over there reports a line for each command.
@@ -2538,7 +2580,8 @@ def _tip_lines(info: dict) -> list:
 def _tint_rows(width: int, now: str) -> list:
     """The tooltip's colour picker: lines of [(SGR, text, colour name or None)], each filling `width`
     cells. A dot per colour (✓ on the one the tab has) and ○ for no colour, three cells each to click,
-    on the tabs' own background, so each dot looks as it will on the tab."""
+    on the tabs' own background, so each dot looks as it will on the tab. (The first line is their
+    label; the tooltip draws that one in its own colours: _tip_draw.)"""
     t = _theme()
     card, fg = t["inactive_tab_background"], t["inactive_tab_foreground"]
     base = _sgr_bg(card)
@@ -2690,17 +2733,30 @@ def _tip_draw(bar) -> None:
         if len(rows) + len(picks) > s.lines:
             picks = []                              # a very short window: the words come first
         tall = len(rows) + len(picks)
-        top = _tip_spot(tall, ext.y.start, ext.y.end, s.lines, _tip_cat_rows(bar))
+        keep = _tip_cat_rows(bar)
+        top = _tip_spot(tall, ext.y.start, ext.y.end, s.lines, keep)
+        # never half a tab left showing at its edges: a tab it covers one line of, it covers whole
+        # (blank lines in its own colour), unless that would run off the sidebar or over the cat
+        free = lambda first, last: 0 <= first and last < s.lines and all(last < a or first > b for a, b in keep)
+        under = next((e.y.end - (top + tall - 1) for e in bar.tab_extents if e.y.start <= top + tall - 1 < e.y.end), 0)
+        over = next((top - e.y.start for e in bar.tab_extents if e.y.start < top <= e.y.end), 0)
+        under = under if free(top + tall, top + tall - 1 + under) else 0
+        over = over if free(top - over, top - 1) else 0
+        top, tall = top - over, tall + over + under
         words, quiet = _tip_colours()
-        _box_draw(kt, s, top, [[(quiet if i == len(rows) - 1 else words, text)] for i, text in enumerate(rows)]
-                  + [[(sgr, text) for sgr, text, _ in r] for r in picks], width)
+        # the words, then the colours (their label in the tooltip's colours, the dots on the tabs' own,
+        # so each looks as it will on the tab), and the way out last
+        lines = [[(words, "")]] * over + [[(words, text)] for text in rows[:-1]]
+        lines += [[(words if i == 0 else sgr, text) for sgr, text, _ in r] for i, r in enumerate(picks)]
+        lines += [[(quiet, rows[-1])]] + [[(words, "")]] * under
+        _box_draw(kt, s, top, lines, width)
         _tip["rows"] = (top, top + tall - 1)
         spots = _tip["spots"] = []                  # (row, first column, last column, colour name)
         for i, r in enumerate(picks):
             col = 0
             for _, text, name in r:
                 if name is not None:
-                    spots.append((top + len(rows) + i, col, col + _cells(text) - 1, name))
+                    spots.append((top + over + len(rows) - 1 + i, col, col + _cells(text) - 1, name))
                 col += _cells(text)
         note = f"tab: {info.get('number')}\nrows: {top} {top + tall - 1}\n"
         note += "".join(f"pick {name or 'none'}: {c0 + 1} {row}\n" for row, c0, _, name in spots)   # column, row

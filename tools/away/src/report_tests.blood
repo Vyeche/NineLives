@@ -46,7 +46,7 @@ test "a closed tab, or its own kitty ending, ends a wait" {
     assert (all[0].until ?? 0) == 30
     assert (all[1].until ?? 0) == 40
     assert all[2].until.is_none()                            // another kitty, same window number
-    assert waits(events, 35, 100).len() == 2                 // the first ended before
+    assert waits(events, 33, 100).len() == 2                 // the first ended before
 }
 
 test "one tab that asked twice is one line" {
@@ -125,4 +125,38 @@ test "Guard's answer in another shape is left out" {
     for bad in ["", "oops", "{}", "{\"items\":[{\"timestamp\":\"yesterday\",\"policy_decision\":\"allow\"}]}"] {
         assert count_receipts(bad, 0, 10).is_none()
     }
+}
+
+test "a prompt you answered as you left didn't wait for you" {
+    // the key that answers it is also the moment you left (1500), give or take a second or two
+    for at in ["1499", "1500", "1502"] {
+        let events = read("600\twaits\t9\t3\tFix login\n$at\tanswered\t9\t3\t\n4000\tback\t9\t1500\t\n")
+        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Nothing finished, failed or needed you.")
+    }
+    let later = read("600\twaits\t9\t3\tFix login\n1560\tanswered\t9\t3\t\n4000\tback\t9\t1500\t\n")
+    assert report("T", later, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login: 16 min")
+    let inside = read("2000\twaits\t9\t3\tShort\n2002\tanswered\t9\t3\t\n")
+    assert report("T", inside, 1500, 4000, { _ => 0 }, 4000, .None).contains("Short: 2 s")
+}
+
+test "another year says which, and so does a time before 1970" {
+    assert moment(1500, { _ => 0 }, 86400 * 400) == "Jan 1, 1970 00:25"
+    assert moment(-60, { _ => 0 }, 4000) == "Dec 31, 1969 23:59"
+    assert moment(86400 * 365 + 60, { _ => 0 }, 86400 * 400) == "Jan 1 00:01"
+}
+
+test "--since takes digits only" {
+    for bad in ["+2h", " 2h", "2 h", "0x2h"] { assert parse_span(bad).is_none() }
+}
+
+test "a receipt without a decision is counted as other" {
+    let one = r#"{"timestamp":"1970-01-01T00:30:00Z","policy_decision":"allow"}"#
+    let odd = r#"{"timestamp":"1970-01-01T00:31:00Z","policy_decision":null}"#
+    let bare = r#"{"timestamp":"1970-01-01T00:32:00Z"}"#
+    let .Some(g) = count_receipts("{\"items\":[$one,$odd,$bare]}", 1500, 4000) else { assert false; return }
+    assert guard_line(g) == "HOL Guard: 1 allowed, 0 held for your OK, 0 blocked, 2 other"
+}
+
+test "a left time of nothing is a broken line" {
+    assert last_away(read("5000\tback\t9\t0\t\n")).is_none()
 }

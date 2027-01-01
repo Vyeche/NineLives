@@ -22,6 +22,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let since: Option<i64> = .None
         let guard = true
         let file = history_file()
+        let given = false
         let args = std.os.args()
         let i: u64 = 0
         while i < args.len() {
@@ -29,17 +30,25 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             i = i + 1
             if arg == "--help" || arg == "-h" { std.sys.Stdio.write_out(HELP)?; return 0 }
             if arg == "--no-guard" { guard = false; continue }
-            if arg == "--since" {
-                since = if i < args.len() { parse_span(args[i]) } else { .None }
-                i = i + 1
+            if arg == "--since" || arg.starts_with("--since=") {
+                since = if arg != "--since" { parse_span(arg[8..arg.len()]) } else if i < args.len() { parse_span(args[i]) } else { .None }
+                if arg == "--since" { i = i + 1 }
                 if since.is_none() { std.sys.Stdio.eprintln("--since needs a time, such as 90m, 2h or 1d"); return 2 }
                 continue
             }
             if arg.starts_with("-") { std.sys.Stdio.eprintln("unknown option: ${clean(arg)}\n\n$HELP"); return 2 }
             file = arg
+            given = true
         }
         let text = try { std.sys.Fs.read(file)? } catch {
-            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("No history yet. Turn it on with: kitty-away on"); return 1 },
+            std.sys.IoError { kind, .. } => {
+                if !given && kind == std.sys.IoKind.NotFound {
+                    std.sys.Stdio.eprintln("No history yet. It starts once it's on (kitty-away on) and a tab finishes, fails or waits.")
+                } else {
+                    std.sys.Stdio.eprintln("Can't read the history file: ${clean(file)}\nFor the last two hours: --since 2h")
+                }
+                return 1
+            },
         }
         let events = parse(text)
         let now = std.sys.Clock.wall().ns / 1000000000
@@ -49,10 +58,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return 0
         }
         let title = if since.is_some() { "What your tabs did" } else { "While you were away" }
-        let seen: Option<Guard> = if guard { ask_guard(r.0, r.1) } else { .None }
         std.sys.Stdio.write_out(report(title, events, r.0, r.1, {
             at => std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1000000000 }) ?? 0
-        }, now, seen))?
+        }, now, .None))?
+        // Guard's line comes last: the report never waits for it
+        if guard { if guard_words(r.0, r.1) is .Some(line) { std.sys.Stdio.write_out("\n$line\n")? } }
         0
     }
 }

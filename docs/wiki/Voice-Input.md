@@ -42,10 +42,13 @@ It listens to your default microphone, the one chosen in your desktop's sound se
   too. A `voice-command` of your own does whatever that program does.
 - Your words arrive as one line with control characters taken out, so talking can't press Enter or any
   other key.
+- NineLives' own panels (the settings, the search box, the F1 sheet, the cat's helper) read single
+  keys, so there your words would act as key presses. Voice input doesn't start in one: close the panel first.
 
 ## A button on your desk
 Any key or button that can send **Ctrl+Alt+V** to kitty works: once to start, once to stop.
 
 ## When it doesn't work
 A notification says what went wrong. *I didn't hear anything* usually means another microphone is the
-default one, or it's muted.
+default one, or it's muted. *Close this panel first* means a NineLives panel was open in that tab.
+*The speech program isn't installed* names the program your `voice-command` asks for.

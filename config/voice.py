@@ -26,6 +26,7 @@ import array
 import fcntl
 import glob
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -45,6 +46,7 @@ MIN_SECONDS = 0.3            # shorter: a slip of the finger
 WRITE_SECONDS = 180.0        # how long the speech program may take
 BEAT = 0.5                   # how often the state file is touched (tab_bar.py: VOICE_STALE)
 POLL = 0.05
+WONT_START = 1.0             # a recorder that ends sooner than this never had the microphone: try the next
 QUIET_PEAK = 200             # of 32768: nothing louder than this is silence (whisper makes up words for it)
 RATE = "16000"               # what whisper wants
 # what whisper writes for sounds that aren't words: [BLANK_AUDIO], (music), *coughs*
@@ -72,15 +74,19 @@ def is_on(conf: str) -> bool:
 
 
 # ---- the programs that do the work ---------------------------------------------------------------
+def recorders(path: str) -> list:
+    """The installed commands that record the default microphone into `path` until they get SIGINT,
+    the likeliest first. (Installed isn't running: pw-record is often there on a PulseAudio desktop.)"""
+    return [[name] + args for name, args in (
+        ("pw-record", ["--rate", RATE, "--channels", "1", "--format", "s16", path]),
+        ("parecord", ["--rate=" + RATE, "--channels=1", "--format=s16le", "--file-format=wav", path]),
+        ("arecord", ["-q", "-r", RATE, "-c", "1", "-f", "S16_LE", "-t", "wav", path]),
+        ("rec", ["-q", "-r", RATE, "-c", "1", "-b", "16", path])) if shutil.which(name)]      # rec: SoX (macOS)
+
+
 def recorder(path: str) -> list:
-    """The command that records the default microphone into `path` until it gets SIGINT ([]: none)."""
-    for name, args in (("pw-record", ["--rate", RATE, "--channels", "1", "--format", "s16", path]),
-                       ("parecord", ["--rate=" + RATE, "--channels=1", "--format=s16le", "--file-format=wav", path]),
-                       ("arecord", ["-q", "-r", RATE, "-c", "1", "-f", "S16_LE", "-t", "wav", path]),
-                       ("rec", ["-q", "-r", RATE, "-c", "1", "-b", "16", path])):      # SoX (macOS)
-        if shutil.which(name):
-            return [name] + args
-    return []
+    """The first of them ([]: none)."""
+    return (recorders(path) or [[]])[0]
 
 
 # what whisper calls its languages; a desktop language it doesn't know would make it give up
@@ -95,12 +101,13 @@ def language(conf: str) -> str:
     auto (whisper then goes through the recording twice: once to tell the language)."""
     try:
         with open(os.path.join(conf, "voice-language"), encoding="utf-8") as f:
-            word = f.read(20).strip().lower()
+            word = f.read(20).strip()
     except (OSError, ValueError):
         word = ""
     if not word:
         env = os.environ
-        word = re.split(r"[_.@]", env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or "")[0].lower()
+        word = env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
+    word = re.split(r"[-_.@]", word)[0].lower()     # de_DE.UTF-8, pt-BR: the language is the first part
     word = SAME_LANGUAGE.get(word, word)
     return word if word in LANGUAGES else "auto"
 
@@ -174,6 +181,26 @@ def kitty(*args, text=None) -> bool:
                               stderr=subprocess.DEVNULL, pass_fds=fds, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+PANELS = ("settings.py", "tab-finder.py", "cat-helper.py", "shortcuts.sh")
+
+
+def in_a_panel(window: str, conf: str) -> bool:
+    """Is that window one of NineLives' own panels (the settings, the search box, the F1 sheet, the
+    cat's helper)? They read single keys, so your words would press them: "hello" changes settings."""
+    listen = os.environ.get("KITTY_LISTEN_ON", "")
+    fds = (int(listen[3:]),) if listen.startswith("fd:") and listen[3:].isdigit() else ()
+    try:
+        out = subprocess.run(["kitty", "@", "ls", "--match", f"id:{window}"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, pass_fds=fds, timeout=10).stdout
+        ours = {os.path.join(os.path.realpath(conf), name) for name in PANELS}
+        return any(os.path.realpath(arg) in ours
+                   for os_window in json.loads(out) for tab in os_window["tabs"] for w in tab["windows"]
+                   if str(w.get("id")) == window
+                   for proc in w.get("foreground_processes") or () for arg in proc.get("cmdline") or ())
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return False                                # can't tell: as before
 
 
 def type_into(window: str, text: str) -> bool:
@@ -260,7 +287,8 @@ def stop(proc) -> None:
 
 def pressed_again(stop_file: str, since: int) -> bool:
     """The second press came: voice.stop holds a time after `since`. (An older one was left by a
-    crash; nothing deletes the file as listening starts, so a very quick second press isn't lost.)"""
+    crash; nothing deletes the file as listening starts, so a very quick second press isn't lost.)
+    The times are time.monotonic_ns(): one clock for every program, which setting the date can't move."""
     try:
         with open(stop_file, encoding="ascii") as f:
             return int(f.read(30) or 0) >= since
@@ -268,26 +296,47 @@ def pressed_again(stop_file: str, since: int) -> bool:
         return False
 
 
+def forget_another_boots_stop(stop_file: str) -> None:
+    """That clock starts over when the computer does: a stop a crash left before then could read as a
+    time still to come, and end a recording when the clock reaches it."""
+    try:
+        with open(stop_file, encoding="ascii") as f:
+            later = int(f.read(30) or 0) > time.monotonic_ns()
+    except (OSError, ValueError):
+        later = True
+    if later:
+        remove(stop_file)
+
+
 def record(path: str, stop_file: str, phase: Phase, since: int = 0) -> bool:
     """Listen until the second press (stop_file) or MAX_SECONDS. False if it didn't work, or kitty
-    went away meanwhile."""
+    went away meanwhile. A recorder that gives up within WONT_START hands over to the next one."""
     parent = os.getppid()
-    try:
-        proc = subprocess.Popen(recorder(path), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, preexec_fn=_die_with_us, start_new_session=True)
-    except (OSError, ValueError, IndexError):       # (IndexError: uninstalled since we looked)
-        return False
-    try:
-        phase.set("listening")
-        end = time.monotonic() + MAX_SECONDS
-        while time.monotonic() < end and not pressed_again(stop_file, since):
-            if proc.poll() is not None or os.getppid() != parent:
-                return False                        # no microphone, or kitty is gone
-            phase.beat()
-            time.sleep(POLL)
-        return True
-    finally:
-        stop(proc)
+    end = time.monotonic() + MAX_SECONDS
+    for cmd in recorders(path):
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, preexec_fn=_die_with_us, start_new_session=True)
+        except (OSError, ValueError):               # (uninstalled since we looked)
+            continue
+        began = time.monotonic()
+        try:
+            phase.set("listening")
+            while time.monotonic() < end and not pressed_again(stop_file, since):
+                if os.getppid() != parent:
+                    return False                    # kitty is gone
+                if proc.poll() is not None:
+                    break                           # no microphone for this one
+                phase.beat()
+                time.sleep(POLL)
+            else:
+                return True
+        finally:
+            stop(proc)
+        if time.monotonic() - began >= WONT_START:
+            return False                            # it was recording, and stopped by itself
+        remove(path)                                # (what it may have begun)
+    return False
 
 
 def write_down(conf: str, path: str, phase: Phase):
@@ -343,16 +392,17 @@ def toggle(window: str) -> int:
     conf, state = conf_dir(), state_dir()
     os.makedirs(state, exist_ok=True)
     stop_file = os.path.join(state, "voice.stop")
-    since = time.time_ns()
+    since = time.monotonic_ns()
     with open(os.path.join(state, "voice.lock"), "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:                             # one is listening: this is the second press
             with open(stop_file + ".tmp", "w", encoding="ascii") as f:
-                f.write(str(time.time_ns()))
+                f.write(str(time.monotonic_ns()))
             os.replace(stop_file + ".tmp", stop_file)
             return 0
         sweep(state)
+        forget_another_boots_stop(stop_file)
         code, trouble = _listen_and_write(window, conf, state, stop_file, since)
     if trouble:
         notify(trouble)                             # (the lock is free: a new press starts at once)
@@ -370,8 +420,14 @@ def _listen_and_write(window: str, conf: str, state: str, stop_file: str, since:
     if not recorder(""):
         return 1, ("Nothing here can record: install PipeWire's pw-record" if not IS_MACOS else
                    "Nothing here can record: install SoX (brew install sox)")
-    if not writer(conf, ""):
+    speech = writer(conf, "")
+    if not speech:
         return 1, "No speech program yet. How to add one: kitty-voice"
+    if not shutil.which(speech[0]):
+        return 1, f"The speech program isn't installed: {os.path.basename(speech[0])[:60]}. Check it with: kitty-voice"
+    if in_a_panel(window, conf):
+        return 1, "Close this panel first: your words go into a tab, and here they would press keys"
+    parent = os.getppid()
     phase = Phase(state)
     # (killed, or kitty closing: clean up on the way out)
     for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -380,6 +436,8 @@ def _listen_and_write(window: str, conf: str, state: str, stop_file: str, since:
         with private_dir(state) as tmp:
             path = os.path.join(tmp, "said.wav")
             if not record(path, stop_file, phase, since):
+                if os.getppid() != parent:
+                    return 1, ""                    # kitty closed: nothing to tell, nobody to tell it to
                 return 1, "The microphone didn't open, or stopped by itself"
             if not heard(path):
                 return 1, "I didn't hear anything. Is the right microphone your default one?"
@@ -401,6 +459,8 @@ def status() -> str:
     rec, wri = recorder(""), writer(conf, "RECORDING")
     if not wri:
         said = f"none yet: put whisper-cli and a ggml-*.bin model in {voice_dir()}"
+    elif not shutil.which(wri[0]):
+        said = f"{os.path.basename(wri[0])} (from voice-command): not found, so nothing would be written"
     elif os.path.basename(wri[0]) == "whisper-cli" and "-m" in wri:
         said = f"whisper-cli, {os.path.basename(wri[wri.index('-m') + 1])}"
     else:

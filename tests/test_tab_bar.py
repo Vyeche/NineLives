@@ -10,7 +10,9 @@ the promise that it degrades safely when a kitty update renames them.
 import collections
 import importlib.util
 import os
+import re
 import random
+import subprocess
 import sys
 import tempfile
 import time
@@ -1197,6 +1199,46 @@ class TabColour(TabBarCase):
             self.assertEqual(names, list(self.tb.TINTS) + [""])
             self.assertEqual([x[2] for r in rows for x in r if "✓" in x[1]], ["teal"])
 
+    def test_the_tooltip_ends_with_the_way_out_and_never_leaves_half_a_tab(self):
+        a, b = FakeTab(), FakeTab()
+        tm = self.window(a, b)
+        R = types.SimpleNamespace
+        drawn = []
+        screen = R(columns=31, lines=40, cursor=R(x=0, y=0, reset_display_attrs=lambda: None))
+        bar = R(os_window_id=1, screen=screen, tab_extents=[R(tab_id=a.id, y=R(start=4, end=5))])
+        sys.modules["kitty.tab_bar"].draw_attributed_string = lambda text, s: drawn.append(text)
+        self.boss.active_tab_manager = tm
+        self.tb._shown_marks[a.id] = {"number": 1, "folder": "w/x"}
+        self.tb._tip_show(tm, a.id)
+        self.tb._tip_draw(bar)
+        top, last = self.tb._tip["rows"]
+        self.assertEqual(top, 6)                                   # right under its tab
+        said = [re.sub(r"\x1b\[[0-9;:]*m", "", d).strip() for d in drawn]
+        self.assertEqual(said[-1], "click anywhere to close")       # after the colours, not between
+        self.assertIn("●", said[-2])
+        self.assertTrue(said[-3].startswith("Colour"))
+        paper = self.tb._tip_colours()[0]
+        self.assertTrue(drawn[-3].startswith(paper))               # the label is the tooltip's, the dots the tabs'
+        self.assertFalse(drawn[-2].startswith(paper))
+        # a tab it would cover the first line of is covered whole, below and above
+        for cut, rows in ((R(start=last, end=last + 1), (top, last + 1)), (R(start=last - 1, end=last), (top, last)),
+                          (R(start=last + 1, end=last + 2), (top, last))):
+            bar.tab_extents = [R(tab_id=a.id, y=R(start=4, end=5)), R(tab_id=b.id, y=cut)]
+            drawn.clear()
+            self.tb._tip_draw(bar)
+            self.assertEqual(self.tb._tip["rows"], rows, cut)
+            self.assertEqual(len(drawn), rows[1] - rows[0] + 1)
+            row = next(s for s in self.tb._tip["spots"] if s[3] == "green")[0]
+            self.assertIn("●", re.sub(r"\x1b\[[0-9;:]*m", "", drawn[row - rows[0]]))     # the dots are where it says
+        tall = last - top + 1
+        bar.tab_extents = [R(tab_id=a.id, y=R(start=30, end=31)), R(tab_id=b.id, y=R(start=29 - tall, end=30 - tall))]
+        bar.screen.lines = 33                                      # no room below: above, and over all of b
+        drawn.clear()
+        self.tb._tip_draw(bar)
+        self.assertEqual(self.tb._tip["rows"], (29 - tall, 29))
+        row = next(s for s in self.tb._tip["spots"] if s[3] == "green")[0]
+        self.assertIn("●", re.sub(r"\x1b\[[0-9;:]*m", "", drawn[row - (29 - tall)]))
+
     def test_click_a_dot(self):
         fdt = sys.modules["kitty.fast_data_types"]
         fdt.GLFW_MOUSE_BUTTON_LEFT, fdt.GLFW_MOUSE_BUTTON_RIGHT, fdt.GLFW_PRESS, fdt.GLFW_RELEASE = 0, 1, 1, 0
@@ -1373,6 +1415,69 @@ class History(TabBarCase):
             self.tb._history_run(tab, w, False, 1372)
         self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"], ["done", self.tb._ct.short_command("sleep 5; make")]])
 
+    def test_a_full_screen_program_inside_a_command_doesnt_end_it(self):
+        # ssh box, then vim over there: the editor's screen isn't the end of ssh (and ssh didn't fail)
+        self.tb._hist["on"] = True
+        w = FakeWindow()
+        w.last_cmd_exit_status = 1                                 # (the command before ssh)
+        main = [True]
+        w.screen = types.SimpleNamespace(is_main_linebuf=lambda: main[0])
+        tab = FakeTab(w)
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: main[0]), \
+                mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: 50):
+            run = lambda at: self.tb._history_run(tab, w, False, at)
+            w.last_cmd_cmdline = "ssh box"
+            run(1000)
+            run(1100)
+            main[0] = False                                        # vim
+            for at in (1101, 1103, 1200):
+                run(at)
+            self.assertIsNone(self.lines())
+            main[0] = True
+            run(1201)
+            self.assertIsNone(self.lines())
+        w.last_cmd_exit_status = 0
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: False), \
+                mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: 7):      # the shell is back
+            self.tb._history_run(tab, w, False, 1300)
+            self.tb._history_run(tab, w, False, 1302)
+        self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"]])
+        # a full-screen program started at the prompt (an editor) is no job, as before
+        main[0] = False
+        with mock.patch.object(self.tb, "_plain_command_running", lambda w: False), \
+                mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: 60):
+            self.tb._history_run(tab, w, False, 2000)
+            self.tb._history_run(tab, w, False, 2100)
+        self.assertEqual(self.tb._hist["runs"], {})
+
+    def test_a_program_that_renamed_itself_is_noted_by_its_first_word_only(self):
+        # no command line from the shell, and the program wrote its arguments into its own name
+        w = FakeWindow()
+        tab = FakeTab(w)
+        for name, want in (("tool deploy --api-key SECRET", "tool"), ("/opt/x/tool --key=1", "tool"), ("htop", "htop"),
+                           ("--key=SECRET", "a command"), ("", "a command")):
+            with mock.patch.object(self.tb, "_foreground_name", lambda w: name):
+                self.assertEqual(self.tb._history_command(tab, w), want, name)
+
+    def test_a_kitty_under_another_name_still_runs(self):
+        self.assertFalse(self.tb._kitty_runs(1))                   # running, but no kitty
+        if sys.platform.startswith("linux"):
+            # x-terminal-emulator -> kitty: the name differs, the program is ours
+            with mock.patch.object(self.tb.os.path, "samefile", lambda a, b: True):
+                self.assertTrue(self.tb._kitty_runs(1))
+        self.assertFalse(self.tb._kitty_runs(999999999))
+
+    def test_a_clock_set_back_doesnt_hide_a_break(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        now = time.time()
+        os.utime(self.tb._history_file("seen"), (now + 3000, now + 3000))      # noted before the clock went back
+        self.tb._hist["seen"] = now - 1000
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.assertEqual([r[0] for r in self.lines() or []], ["back"])
+        self.assertLess(os.stat(self.tb._history_file("seen")).st_mtime, now + 5)   # and it's put right
+
     def test_a_config_reload_keeps_the_running_command(self):
         open(self.switch, "w").close()
         self.tb._history_tick()
@@ -1426,11 +1531,65 @@ class History(TabBarCase):
             f.write(f"1\twaits\t{os.getppid()}\t1\tx\n1\twaits\t999999999\t1\tx\n1\twaits\t77\t1\tx\njunk\n")
         open(self.switch, "w").close()
         real = self.tb._kitty_runs
-        self.assertFalse(real(os.getppid()))                       # running, but no kitty: a number used again
-        with mock.patch.object(self.tb, "_kitty_runs", lambda pid: pid == 77 or real(pid)):
+        with mock.patch.object(self.tb.os.path, "samefile", lambda a, b: False):
+            self.assertFalse(real(os.getppid()))                   # running, but no kitty: a number used again
+        with mock.patch.object(self.tb, "_kitty_runs", lambda pid: pid == 77 or real(pid)), \
+                mock.patch.object(self.tb.os.path, "samefile", lambda a, b: False):     # (the tests' parent may be a python too)
             self.tb._history_tick()
         with open(self.path) as f:
             self.assertEqual([x.split("\t")[1:3] for x in f][4:], [["gone", str(os.getppid())], ["gone", "999999999"]])
+
+    def test_an_ended_kitty_is_gone_from_when_it_last_ran_not_from_now(self):
+        # a tab waits, the computer is switched off for the night: it waited until then, not until morning
+        now = time.time()
+        with open(self.path, "w") as f:
+            f.write(f"{int(now) - 50000}\twaits\t999999999\t1\tx\n")
+        alive = self.tb._history_file("alive")
+        open(alive, "w").close()
+        os.utime(alive, (now - 40000, now - 40000))
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        with open(self.path) as f:
+            rows = [x.split("\t") for x in f]
+        self.assertEqual(rows[-1][1:3], ["gone", "999999999"])
+        self.assertAlmostEqual(int(rows[-1][0]), now - 40000, delta=2)
+        self.assertGreater(os.stat(alive).st_mtime, now - 5)           # and this kitty says it runs
+        # once is enough: the next kitty, or the next time you come back, adds no second line
+        self.tb._history_gone()
+        self.tb._history_tick()
+        self.assertEqual(sum(r == ["gone", "0", ""] for r in self.lines()), 1)
+
+    def test_a_kitty_that_wrote_after_that_is_gone_from_its_last_line(self):
+        now = time.time()
+        with open(self.path, "w") as f:
+            f.write(f"{int(now) - 300}\twaits\t999999999\t1\tx\n")
+        alive = self.tb._history_file("alive")
+        open(alive, "w").close()
+        os.utime(alive, (now - 40000, now - 40000))                    # (another kitty's, long before)
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        with open(self.path) as f:
+            self.assertEqual(int(f.readlines()[-1].split("\t")[0]), int(now) - 300)
+
+    def test_another_kitty_that_ended_while_you_were_away_is_gone_when_you_are_back(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        with open(self.path, "a") as f:
+            f.write(f"{int(time.time()) - 900}\twaits\t999999999\t1\tx\n")
+        left = time.time() - 1000
+        os.utime(self.tb._history_file("seen"), (left, left))
+        self.tb._hist["seen"] = left
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.assertEqual([r[0] for r in self.lines()], ["waits", "gone", "back"])
+
+    def test_off_deletes_the_alive_mark_too(self):
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        self.assertTrue(os.path.exists(self.tb._history_file("alive")))
+        os.unlink(self.switch)
+        self.tb._history_tick()
+        self.assertFalse(os.path.exists(self.tb._history_file("alive")))
 
     def test_a_command_typed_ahead_keeps_the_first_ones_result(self):
         for gap in (0.3, 0):                                       # the prompt between them seen, or too quick

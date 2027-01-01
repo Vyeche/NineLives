@@ -3,7 +3,7 @@ namespace away
 /// The two fields read from each of HOL Guard's receipts. Nothing else is kept: the rest can hold
 /// commands and file names.
 @derive(std.Json)
-struct Receipt { timestamp: str, policy_decision: str }
+struct Receipt { timestamp: str, policy_decision: Option<str> = .None }
 
 @derive(std.Json)
 struct Receipts { items: Vec<Receipt> }
@@ -21,7 +21,7 @@ pub fn count_receipts(text: str, from_at: i64, to: i64) -> Option<Guard> {
         let at = t.ns / 1000000000
         oldest = std.num.min(oldest, at)
         if at < from_at || at > to { continue }
-        match r.policy_decision {
+        match r.policy_decision ?? "" {
             "allow" => { g.allowed = g.allowed + 1 },
             "block" => { g.stopped = g.stopped + 1 },
             "require-reapproval" => { g.asked = g.asked + 1 },
@@ -32,11 +32,16 @@ pub fn count_receipts(text: str, from_at: i64, to: i64) -> Option<Guard> {
     .Some(g)
 }
 
-/// Ask the installed HOL Guard. It only reads: no receipt is changed and nothing is approved.
-pub fn ask_guard(from_at: i64, to: i64) -> Option<Guard> needs { std.sys.Process } {
+/// Ask the installed HOL Guard, and say it in one line; `.None` when it isn't installed or its answer
+/// isn't one we know. It only reads: no receipt is changed and nothing is approved.
+pub fn guard_words(from_at: i64, to: i64) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("hol-guard")
     cmd.args = ["receipts", "--json"]
     cmd.timeout_ns = 15000000000
-    let ran = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return .None }
-    count_receipts(ran.stdout, from_at, to)
+    let ran = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, .. } => {
+            return if kind == std.sys.IoKind.TimedOut { .Some("HOL Guard didn't answer in 15 seconds, so its line is left out") } else { .None }
+        },
+    }
+    if count_receipts(ran.stdout, from_at, to) is .Some(g) { .Some(guard_line(g)) } else { .None }
 }

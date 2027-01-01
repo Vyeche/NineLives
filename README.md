@@ -22,9 +22,6 @@ brings every tab back. Nine lives, one cat.
 sounds and the music are NineLives' own. New here? The [Getting started](docs/wiki/Getting-Started.md)
 walkthrough goes from install to your first "needs you" in pictures.
 
-**On the blog:**
-[Kitty terminal setup for AI agents: how I built NineLives](https://vyechi.com/2026/11/22/kitty-terminal-setup-for-ai-agents-how-i-built-ninelives/).
-
 ![The sidebar in the dark and light themes: working tabs spin, a finished one has ✓, the one waiting for you has an amber block, an error has ✗, and Nine, a drawn silver tabby, sits on the floor under the tabs](docs/images/sidebar.png)
 
 Spinning ◐ = working · ✓ = finished · amber block ⚠ = **needs you** · ✗ = error · • = new output ·

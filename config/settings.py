@@ -358,6 +358,12 @@ def change(key: str, conf: str, step: int = 1, wrap: bool = False) -> bool:
         return False
     on = not is_on(key, conf)
     set_on(key, conf, on)
+    if key == "history" and is_on(key, conf):       # off: what it noted goes too, as with kitty-away off
+        for end in ("tsv", "tmp", "seen", "alive"):          # (a running kitty does the same; none may be running)
+            try:
+                os.remove(os.path.join(state_dir(), "history." + end))
+            except OSError:
+                pass
     if (key == "sounds" and on) or key == "soundset":
         preview(conf)
     return True
