@@ -9,9 +9,7 @@ Changes you'd notice, newest first. To get them: `bash scripts/install.sh`, then
   - *Voice input:* it no longer starts inside NineLives' own panels (the settings, the search box, the F1 sheet, the cat's helper), where your words acted as key presses and could change settings. If the first recorder on your computer won't start, the next one is tried. Changing the computer's clock while it listens no longer makes the second press do nothing. A `voice-command` whose program isn't installed is reported before you talk, not after. `voice-language` also takes `de_DE` or `pt-BR`.
   - *Tab colours:* in the panel that opens on a right-click, the colour dots now sit inside it, with "click anywhere to close" last, and the panel no longer leaves half a tab showing under it.
   - Turning the tab history off in the settings deletes what it noted even when no kitty is running.
-
-## 2026-12-29
-- **Building the "While you were away" report now needs Blood 0.0.26** (it was 0.0.25). If you've already built the report, it keeps working. See [While you were away](While-You-Were-Away).
+- **Building the "While you were away" report now needs Blood 0.0.30.** On ARM computers it also needs Clang 18 or newer (Apple Clang 17 or newer on Apple silicon Macs). A report you've already built keeps working. See [While you were away](While-You-Were-Away).
 
 ## 2026-12-28
 - **While you were away.** After a break of 10 minutes or more, `kitty-away` tells you which tabs finished, which failed, and which waited for you and for how long; with HOL Guard installed, also what it allowed, held for your OK or blocked. It's off until you turn it on (`kitty-away on`, or ⚙), and what it notes stays on this computer. The report is a small extra program you build once with `bash scripts/build-away.sh`. See [While you were away](While-You-Were-Away).
