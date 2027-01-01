@@ -160,3 +160,11 @@ test "a receipt without a decision is counted as other" {
 test "a left time of nothing is a broken line" {
     assert last_away(read("5000\tback\t9\t0\t\n")).is_none()
 }
+
+test "a tab still waiting when its kitty closed waited for you, however close to your leaving" {
+    // only an answer can be the key you left on: a kitty that ended isn't one
+    for at in ["1490", "1500", "1503"] {
+        let events = read("600\twaits\t9\t3\tFix login\n$at\tgone\t9\t0\t\n4000\tback\t9\t1500\t\n")
+        assert report("T", events, 1500, 4000, { _ => 0 }, 4000, .None).contains("Fix login") == (at != "1490")
+    }
+}

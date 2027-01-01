@@ -84,7 +84,7 @@ pub fn last_away(events: Vec<Event>) -> Option<(i64, i64)> {
 
 /// A time of waiting. `until` is `.None` while the tab still waits.
 @derive(Eq)
-pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64, pub until: Option<i64> }
+pub struct Wait { pub kitty: i64, pub tab: i64, pub name: str, pub from_at: i64, pub until: Option<i64>, pub answered: bool = false }
 
 /// A wait that ends this soon after you left didn't wait for you: the key that answered it is also
 /// the moment you left, and its line is written a second or two later.
@@ -97,17 +97,22 @@ pub fn waits(events: Vec<Event>, from_at: i64, to: i64) -> Vec<Wait> {
         if e.at > to { continue }
         match e.kind {
             .Waits => { all.push(Wait { kitty: e.kitty, tab: e.tab, name: e.name.clone(), from_at: e.at, until: .None }) },
-            .Answered | .Closed => { end_waits(mut all, e.kitty, .Some(e.tab), e.at) },
-            .Gone => { end_waits(mut all, e.kitty, .None, e.at) },
+            .Answered => { end_waits(mut all, e.kitty, .Some(e.tab), e.at, true) },
+            .Closed => { end_waits(mut all, e.kitty, .Some(e.tab), e.at, false) },
+            .Gone => { end_waits(mut all, e.kitty, .None, e.at, false) },
             .Done | .Failed | .Back => {},
         }
     }
-    [w.clone() for w in all if w.until.is_none() || (w.until ?? to) > from_at + AS_YOU_LEFT || w.from_at >= from_at]
+    [w.clone() for w in all if w.from_at >= from_at || (w.until ?? to) > from_at + AS_YOU_LEFT
+        || (!w.answered && (w.until ?? to) >= from_at)]
 }
 
-fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64) {
+fn end_waits(mut all: Vec<Wait>, kitty: i64, tab: Option<i64>, at: i64, answered: bool) {
     for w in mut all {
-        if w.until.is_none() && w.kitty == kitty && (tab ?? w.tab) == w.tab { w.until = .Some(at) }
+        if w.until.is_none() && w.kitty == kitty && (tab ?? w.tab) == w.tab {
+            w.until = .Some(at)
+            w.answered = answered
+        }
     }
 }
 

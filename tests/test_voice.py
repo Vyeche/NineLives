@@ -338,10 +338,14 @@ class Talking(VoiceCase):
             self.assertNotIn("rec ", self.read(self.log))
             self.assertIn("Close this panel first", self.read(self.log))
             self.assert_clean()
-        self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": ["vim", "settings.py"]}]}]}]}])
-        self.v.remove(self.log)
-        self.assertEqual(self.talk(), 0)                                       # your own settings.py in an editor is fine
-        self.assertEqual(self.typed(), "hello there ")
+        # the panel's file open in an editor, or named to an agent, is no panel
+        for cmdline in (["vim", "settings.py"], ["vim", os.path.join(self.conf, "settings.py")],
+                        ["claude", "--file", os.path.join(self.conf, "tab-finder.py")]):
+            self.setup_stubs(ls_says=[{"tabs": [{"windows": [{"id": 42, "foreground_processes": [{"cmdline": cmdline}]}]}]}])
+            for f in (self.ready, self.log, os.path.join(self.t, "typed")):
+                self.v.remove(f)
+            self.assertEqual(self.talk(), 0, cmdline)
+            self.assertEqual(self.typed(), "hello there ")
 
     def test_a_recorder_that_wont_start_hands_over_to_the_next(self):
         self.setup_stubs()

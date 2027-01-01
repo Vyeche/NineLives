@@ -1442,6 +1442,21 @@ class History(TabBarCase):
             self.tb._history_run(tab, w, False, 1300)
             self.tb._history_run(tab, w, False, 1302)
         self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"]])
+        # an editor seen for a moment before it took the whole screen is no job either
+        main[0] = True
+        with mock.patch.object(self.tb.os, "tcgetpgrp", lambda fd: 70):
+            w.last_cmd_cmdline = "vim notes"
+            with mock.patch.object(self.tb, "_plain_command_running", lambda w: main[0]):
+                self.tb._history_run(tab, w, False, 1500)
+                main[0] = False
+                for at in (1500.2, 1600, 2700):
+                    self.tb._history_run(tab, w, False, at)
+                main[0] = True
+            with mock.patch.object(self.tb, "_plain_command_running", lambda w: False):
+                self.tb._history_run(tab, w, False, 2701)
+                self.tb._history_run(tab, w, False, 2703)
+        self.assertEqual([x[0::2] for x in self.lines()], [["done", "ssh"]])
+        self.assertEqual(self.tb._hist["runs"], {})
         # a full-screen program started at the prompt (an editor) is no job, as before
         main[0] = False
         with mock.patch.object(self.tb, "_plain_command_running", lambda w: False), \
@@ -1582,6 +1597,41 @@ class History(TabBarCase):
         self.tb._history_active()
         self.tb._history_tick()
         self.assertEqual([r[0] for r in self.lines()], ["waits", "gone", "back"])
+        with open(self.path) as f:
+            self.assertEqual(f.readlines()[1].split("\t")[2], "999999999")
+
+    def test_coming_back_never_ends_this_kittys_own_waits(self):
+        # a tab here still waits as you come back: "still waiting", not over
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        self.tb._history_add("waits", 3, "Fix login")
+        left = time.time() - 1000
+        os.utime(self.tb._history_file("seen"), (left, left))
+        self.tb._hist["seen"] = left
+        self.tb._history_active()
+        self.tb._history_tick()
+        self.assertEqual([r[0] for r in self.lines()], ["waits", "back"])
+        self.tb._history_gone(starting=True)                       # a new kitty with this one's number: then it is
+        self.tb._history_tick()
+        self.assertEqual([r[0] for r in self.lines()], ["waits", "back", "gone"])
+
+    def test_the_alive_mark_is_written_right_after_the_computer_starts(self):
+        with mock.patch.object(self.tb.time, "monotonic", lambda: 30.0):     # (that clock counts from the start)
+            open(self.switch, "w").close()
+            self.tb._history_tick()
+        self.assertTrue(os.path.exists(self.tb._history_file("alive")))
+
+    def test_an_ended_kitty_is_gone_no_earlier_than_you_were_last_seen(self):
+        now = time.time()
+        with open(self.path, "w") as f:
+            f.write(f"{int(now) - 5000}\twaits\t999999999\t1\tx\n")
+        for end, age in (("alive", 1050), ("seen", 1000)):             # (each is brought up to date on its own beat)
+            open(self.tb._history_file(end), "w").close()
+            os.utime(self.tb._history_file(end), (now - age, now - age))
+        open(self.switch, "w").close()
+        self.tb._history_tick()
+        with open(self.path) as f:
+            self.assertAlmostEqual(int(f.readlines()[-1].split("\t")[0]), now - 1000, delta=2)
 
     def test_off_deletes_the_alive_mark_too(self):
         open(self.switch, "w").close()

@@ -195,10 +195,13 @@ def in_a_panel(window: str, conf: str) -> bool:
         out = subprocess.run(["kitty", "@", "ls", "--match", f"id:{window}"], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, pass_fds=fds, timeout=10).stdout
         ours = {os.path.join(os.path.realpath(conf), name) for name in PANELS}
+        # the script a python or a shell runs (or the script itself), not a file named to an editor
+        runs = lambda argv: argv[:1] + (argv[1:2] if re.match(r"^(python[\d.]*|sh|bash)$", os.path.basename(argv[0])) else [])
         return any(os.path.realpath(arg) in ours
                    for os_window in json.loads(out) for tab in os_window["tabs"] for w in tab["windows"]
                    if str(w.get("id")) == window
-                   for proc in w.get("foreground_processes") or () for arg in proc.get("cmdline") or ())
+                   for proc in w.get("foreground_processes") or () if proc.get("cmdline")
+                   for arg in runs(list(proc["cmdline"])))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         return False                                # can't tell: as before
 

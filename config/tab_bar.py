@@ -1006,6 +1006,7 @@ def _recheck_mark(tab_id, wid, now: float) -> bool:
 HISTORY_ON = os.path.join(CONFIG_DIR, "history-on")
 AWAY_MIN = 600.0             # seconds without a key or click in kitty that count as being away
 SEEN_EVERY = 30.0            # seconds: how often history.seen is brought up to date
+FULL_SCREEN_AFTER = 3.0      # seconds: a program that takes the whole screen sooner than this isn't a job
 ALIVE_EVERY = 60.0           # seconds: how often history.alive is (a kitty with the history on is running)
 HISTORY_MAX = 256 * 1024     # bytes: then the older half goes
 RUN_SETTLE = 1.0             # seconds a command's end may take to report how it went
@@ -1109,11 +1110,13 @@ def _kitty_runs(pid: int) -> bool:
         return False
 
 
-def _history_gone() -> None:
+def _history_gone(starting: bool = False) -> None:
     """A new kitty, or you're back: whatever waited in a kitty that has ended is over, from when that
     kitty last ran, as near as we know: history.alive's date (every kitty with the history on brings it
     up to date, so with one kitty that is when it ended; a night with the computer off isn't waiting),
-    or that kitty's own last line if that is later. One line per ended kitty."""
+    or when you were last seen, or that kitty's own last line, whichever is latest. One line per
+    ended kitty. `starting`: this kitty has just started, so lines under its own number are an older
+    kitty's; later they are its own, and it runs."""
     now = time.time()
     try:
         with open(_history_file(), encoding="utf-8", errors="replace") as f:
@@ -1124,13 +1127,17 @@ def _history_gone() -> None:
         alive = min(os.stat(_history_file("alive")).st_mtime, now)
     except OSError:
         alive = now                                 # (a history from before there was one)
+    try:
+        alive = max(alive, min(os.stat(_history_file("seen")).st_mtime, now))
+    except OSError:
+        pass
     last = {}                                       # kitty -> (its last line's time, was that "gone")
     for p in (line.split("\t") for line in lines + _hist["unsaved"]):
         if len(p) == 5 and p[2].isdigit() and p[0].isdigit():
             last[p[2]] = (int(p[0]), p[1] == "gone")
     for pid in sorted(last, key=int):
         at, gone = last[pid]
-        if not gone and (int(pid) == os.getpid() or not _kitty_runs(int(pid))):
+        if not gone and (starting if int(pid) == os.getpid() else not _kitty_runs(int(pid))):
             _history_add("gone", kitty=int(pid), at=min(now, max(alive, at)))
 
 
@@ -1159,8 +1166,7 @@ def _history_tick() -> None:
         _hist["on"] = True
         if not getattr(kt, "_vye_history_started", False):          # once per kitty, not per config reload
             kt._vye_history_started = True
-            _history_gone()
-            _hist["alive"] = 0.0                    # (and now this one runs: said below)
+            _history_gone(starting=True)
         before = getattr(kt, "_vye_history", None)                   # the config was reloaded: go on from there
         if before:
             _hist.update({k: before[k] for k in ("seen", "back", "saved", "runs", "unsaved") if k in before})
@@ -1185,7 +1191,7 @@ def _history_tick() -> None:
         if time.time() - left >= AWAY_MIN:
             _history_gone()                         # (another kitty may have ended meanwhile)
             _history_add("back", int(left))
-    if time.monotonic() - _hist.get("alive", 0.0) >= ALIVE_EVERY:
+    if time.monotonic() - _hist.get("alive", float("-inf")) >= ALIVE_EVERY:
         _hist["alive"] = time.monotonic()
         try:
             path = _history_file("alive")
@@ -1222,6 +1228,9 @@ def _history_run(tab, w, status: bool, now: float) -> None:
             running = not w.screen.is_main_linebuf() and os.tcgetpgrp(w.child.child_fd) == run["group"] != 0
         except Exception:
             running = False
+        if running and now - run["at"] < FULL_SCREEN_AFTER:
+            del runs[w.id]                          # it took the screen at once: an editor, not a job
+            return
     if not status and running:
         # A new command line in a new process group is a new command: one you typed ahead can start too
         # soon after the last for the timer to see the prompt between them. "a; b" keeps its line; an
